@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>LLM 底座与训练全栈 · 数学系申请者的建模 × AI 训练课</title>
 <meta name="description" content="从 token 到自主智能体：LLM 基础、预训练、对齐、推理部署、算力与订阅经济学、以及接回 Mathematical Crossfade Modelling 的完整路线。" />
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+<meta name="theme-color" content="#0f6b63" />
 <link rel="stylesheet" href="assets/katex/katex.min.css" />
 <style>
 /* ============================================================
@@ -1259,6 +1261,7 @@ window.COURSE = (function () {
      数学只渲染可见章，首屏不再一次性算 3967 个公式 */
   var secCache = {};
   var currentMod = null;
+  var totalHCache = 0;
   function modIndex(id) {
     for (let i = 0; i < COURSE.items.length; i++) if (COURSE.items[i].id === id) return i;
     return -1;
@@ -1276,6 +1279,12 @@ window.COURSE = (function () {
   }
     var animFlip = false;
 
+  function scrollToTopNow() {
+    try { window.scrollTo(0, 0); } catch (e) {}
+    try { document.documentElement.scrollTop = 0; } catch (e) {}
+    try { document.body.scrollTop = 0; } catch (e) {}
+  }
+
   function showHome() {
     const root = $('#content');
     if (root.firstChild) root.innerHTML = '';
@@ -1288,7 +1297,7 @@ window.COURSE = (function () {
     const sp = $('#scrollPct'); if (sp) sp.textContent = '0%';
     const pb = $('#progBar'); if (pb) pb.style.width = '0%';
     if (window.__refreshTotalH) requestAnimationFrame(() => { window.__refreshTotalH(); });
-    window.scrollTo(0, 0);
+    scrollToTopNow();
 
     // 首页逐层文字加入动画：双轨交替重播，0 延迟、0 丢帧，播放完毕永远常驻显示
     const homeEl = $('#home');
@@ -1313,19 +1322,20 @@ window.COURSE = (function () {
     setActiveNav(m.id);
     paintRead();
 
-    // 延迟异步更新总高度，绝不阻塞点击瞬间与动画首帧
-    if (window.__refreshTotalH) requestAnimationFrame(() => {
-      window.__refreshTotalH();
-      const curFraction = (totalHCache > 0) ? Math.min(1, Math.max(0, window.scrollY / totalHCache)) : ((PROG.data.read && typeof PROG.data.read[m.id] === 'number') ? PROG.data.read[m.id] : 0);
-      const cp = $('#chapPct');
-      if (cp) cp.textContent = Math.round(curFraction * 100) + '%';
-      const curGlobal = calcGlobalProgress(curFraction) + '%';
-      const sp = $('#scrollPct'); if (sp) sp.textContent = curGlobal;
-      const pb = $('#progBar'); if (pb) pb.style.width = curGlobal;
-    });
+    // 同步刷新总高度：刚换上新章节 DOM，缓存还是上一章的，必须先更新再算进度
+    if (window.__refreshTotalH) window.__refreshTotalH();
 
-    if (sub) scrollToId(sub);
-    else window.scrollTo(0, 0);
+    if (sub) { paintLiveProgress(); scrollToId(sub); }
+    else {
+      // 切章一律回到顶部：同步一次 + 下一帧再断言一次（防浏览器异步恢复滚动位）
+      scrollToTopNow();
+      paintLiveProgress();
+      requestAnimationFrame(() => {
+        scrollToTopNow();
+        if (window.__refreshTotalH) window.__refreshTotalH();
+        paintLiveProgress();
+      });
+    }
 
     // 章节逐层文字入场动画：无论是新章节还是切回上一个章节，双轨交替即时触发
     animFlip = !animFlip;
@@ -1813,6 +1823,29 @@ window.COURSE = (function () {
     if (pct) pct.textContent = globalPercent;
     paintProgress();
   }
+  /* 全局 + 本章进度统一重绘：scroll 节流、切章、5s 定时器共用同一份计算 */
+  function paintLiveProgress() {
+    const bar = $('#readbar');
+    const totalH = totalHCache;
+    const v = totalH > 0 ? Math.min(1, Math.max(0, window.scrollY / totalH)) : 0;
+    if (bar) bar.style.width = (v * 100).toFixed(1) + '%';
+    const cp = $('#chapPct');
+    if (cp) cp.textContent = Math.round(v * 100) + '%';
+    if (currentMod) {
+      const liveGlobal = calcGlobalProgress(v) + '%';
+      const sp = $('#scrollPct');
+      if (sp) sp.textContent = liveGlobal;
+      const pb = $('#progBar');
+      if (pb) pb.style.width = liveGlobal;
+      if (!PROG.data.read) PROG.data.read = {};
+      const oldV = PROG.data.read[currentMod] || 0;
+      const effectiveV = v >= 0.88 ? 1 : v;
+      if (effectiveV > oldV) {
+        PROG.data.read[currentMod] = effectiveV;
+        PROG.schedule();
+      }
+    }
+  }
   // 目录柔边：只在目录可滚动时显示，不到顶/底才在对应方向露出边缘
   function paintNavEdge() {
     const nav = $('#nav'); if (!nav) return;
@@ -1996,37 +2029,17 @@ window.COURSE = (function () {
 
     $$('.mod').forEach(m => { spyObs.observe(m); });
 
-    const bar = $('#readbar');
     // 总高度缓存：scrollHeight 会强制整页回流，滚动中不再逐帧读取，
-    // 只在布局可能变化时刷新（resize/load/字体就绪/折叠与自测展开）
-    let totalHCache = 0, scrollTick = false;
+    // 只在布局可能变化时刷新（切章 / resize / load / 字体就绪 / 折叠与自测展开 / 5s 定时器）
+    // 注意：totalHCache 本体是外层共享变量（showModule / calcGlobalProgress 也要读），此处只保留 scrollTick
+    let scrollTick = false;
     function refreshTotalH() { totalHCache = document.documentElement.scrollHeight - window.innerHeight; }
     window.__refreshTotalH = refreshTotalH;
     const onScroll = () => {
       if (scrollTick) return; scrollTick = true;
       requestAnimationFrame(() => {
         scrollTick = false;
-        const totalH = totalHCache;
-        const v = totalH > 0 ? Math.min(1, Math.max(0, window.scrollY / totalH)) : 0;
-        if (bar) bar.style.width = (v * 100).toFixed(1) + '%';
-        const cp = $('#chapPct');
-        if (cp) cp.textContent = Math.round(v * 100) + '%';
-
-        if (currentMod) {
-          const liveGlobal = calcGlobalProgress(v) + '%';
-          const sp = $('#scrollPct');
-          if (sp) sp.textContent = liveGlobal;
-          const pb = $('#progBar');
-          if (pb) pb.style.width = liveGlobal;
-
-          if (!PROG.data.read) PROG.data.read = {};
-          const oldV = PROG.data.read[currentMod] || 0;
-          const effectiveV = v >= 0.88 ? 1 : v;
-          if (effectiveV > oldV) {
-            PROG.data.read[currentMod] = effectiveV;
-            PROG.schedule();
-          }
-        }
+        paintLiveProgress();
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -2223,7 +2236,15 @@ window.COURSE = (function () {
       });
     });
     prewarmAllSections();
+    try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) {}
     setInterval(() => { if (document.visibilityState === 'visible') PROG.addTime(15); }, 15000);
+    // 课程进度 5 秒定时刷新：不依赖滚动也能跟上（数学渲染 / 折叠展开 / 字体就绪导致高度变化时尤其有用）
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (!document.body.classList.contains('view-mod')) return;
+      if (window.__refreshTotalH) window.__refreshTotalH();
+      paintLiveProgress();
+    }, 5000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') PROG.push();
     });
