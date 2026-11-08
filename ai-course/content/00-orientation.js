@@ -130,7 +130,7 @@ COURSE.register({
 
     <tr><td><strong>V 个人算力、工程实战与项目收束</strong></td><td>23–29</td><td>单卡算力预算与耗时演算、网络代理与断点续训、工程流水线与多线程舰队、Kaggle 免费 T4 起步、LoRA 微调实战，最后把前面全部映射回 8 个检查点并给出可执行的 12 周计划</td></tr>
 
-    <tr><td><strong>附录</strong></td><td>A–G</td><td>术语表、实验手册、资源地图、合规提示、综合自测、速查手册、<strong>AI 素养课地图</strong></td></tr>
+    <tr><td><strong>附录</strong></td><td>A–H</td><td>术语表、实验手册、资源地图、合规提示、综合自测、速查手册、AI 素养课地图、<strong>Web 与 Rust 资源清单</strong></td></tr>
 
   </tbody>
 

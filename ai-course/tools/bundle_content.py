@@ -38,14 +38,15 @@ files = [
   "content/27-hardware.js",
   "content/28-kaggle-training.js",
   "content/29-project.js",
-  # Part 9: 附录 (90 - 96)
+  # Part 9: 附录 (90 - 97)
   "content/90-appendix-a-glossary.js",
   "content/91-appendix-b-labs.js",
   "content/92-appendix-c-resources.js",
   "content/93-appendix-d-compliance.js",
   "content/94-appendix-e-exam.js",
   "content/95-appendix-f-cheatsheet.js",
-  "content/96-appendix-g-ai-fluency.js"
+  "content/96-appendix-g-ai-fluency.js",
+  "content/97-appendix-h-web-rust.js"
 ]
 
 out = ["/* COURSE BUNDLE: Auto-generated all-in-one ultra-fast bundle */\n"]

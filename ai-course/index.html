@@ -145,9 +145,10 @@ html[data-theme="dark"]  .icon-swap .i-sun{opacity:0; transform:rotate(-40deg) s
 html[data-theme="light"] .icon-swap .i-sun,
 html[data-theme="dark"]  .icon-swap .i-moon{opacity:1; transform:none; filter:none}
 
-.readbar{position:fixed; top:0; left:0; height:2.5px; width:0; z-index:70;
+.readbar{position:fixed; top:0; left:0; height:2.5px; width:100%; z-index:70;
+  transform:scaleX(0); transform-origin:0 0; will-change:transform;
   background:linear-gradient(90deg,var(--accent),var(--amber));
-  transition:width var(--duration-micro) var(--ease-linear)}
+  transition:transform var(--duration-micro) var(--ease-linear)}
 html[data-theme="dark"] .readbar{
   background:linear-gradient(90deg,#38bdf8 0%,#818cf8 35%,#c084fc 70%,#f472b6 100%);
   box-shadow:0 0 12px rgba(56,189,248,0.5),0 0 24px rgba(192,132,252,0.25);
@@ -469,6 +470,7 @@ html[data-theme="dark"] .hero-card:hover {
 .side .progress-card{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
   padding:13px 15px; margin-bottom:18px; box-shadow:var(--shadow-sm)}
 .side .progress-card .row{display:flex; align-items:baseline; justify-content:space-between; gap:8px}
+.side .progress-card .row .tb-btn{flex:none; white-space:nowrap}
 .side .progress-card .n{font-family:var(--font-display); font-size:22px; color:var(--accent)}
 .side .progress-card .lbl{font-size:12.5px; color:var(--muted)}
 .bar{height:6px; border-radius:99px; background:var(--bg-2); overflow:hidden; margin-top:9px}
@@ -477,9 +479,10 @@ html[data-theme="dark"] .bar>i{
   background:linear-gradient(90deg,#38bdf8,#818cf8 50%,#c084fc 80%,#f472b6 100%);
   box-shadow:0 0 12px rgba(56,189,248,0.45);
 }
-.bar>i{display:block; height:100%; width:0; border-radius:99px;
+.bar>i{display:block; height:100%; width:100%; border-radius:99px;
+  transform:scaleX(0); transform-origin:0 0; will-change:transform;
   background:linear-gradient(90deg,var(--accent),var(--green));
-  transition:width var(--duration-slow) var(--ease-smooth-out)}
+  transition:transform var(--duration-slow) var(--ease-smooth-out)}
 /* 进度落盘 */
 .prog-stats{display:flex; justify-content:space-between; gap:8px; margin-top:10px;
   font-size:12.5px; color:var(--muted)}
@@ -730,6 +733,8 @@ html[data-theme="dark"] .flow .nd.hi{color:var(--accent)}
 .flow .ar{color:var(--muted)}
 .flow .col{display:flex; flex-direction:column; gap:7px}
 .grid2{display:grid; grid-template-columns:repeat(auto-fit,minmax(255px,1fr)); gap:14px; margin:16px 0}
+ul.srcs{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 26px; margin:14px 0; padding-left:22px}
+@media (max-width:760px){ ul.srcs{grid-template-columns:1fr} }
 .card{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px;
   box-shadow:var(--shadow-sm)}
 .card h5{margin:0 0 7px; font-family:var(--font-display); font-size:15.5px}
@@ -1097,7 +1102,7 @@ html[data-theme="dark"] .mark-done.on .box{background:#a78bfa; border-color:#a78
       最后把全部知识接回你的 <em>Mathematical Crossfade Modelling</em> 研究指南。
       <strong>零基础友好</strong>：不知道注意力、梯度、损失是什么也没关系，预备课会手把手把它们讲一遍。
     </p>
-    <p class="meta">31 讲 + 7 个附录（38 个模块）· 内嵌自测与计算器 · 离线可读（KaTeX 已本地化）· 额度数据取自官方文档</p>
+    <p class="meta">31 讲 + 8 个附录（39 个模块）· 内嵌自测与计算器 · 离线可读（KaTeX 已本地化）· 额度数据取自官方文档</p>
   </div>
   <div class="hero-cta reveal-stagger" id="heroCta">
     <a class="primary" href="#m0">开始学习 →</a>
@@ -1166,6 +1171,12 @@ window.COURSE = (function () {
     set(k, v) { try { localStorage.setItem('llmcourse:' + k, JSON.stringify(v)); } catch (e) {} }
   };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  /* 热路径小工具（纯优化，视觉与逻辑不变）：缓存元素引用，只在值真正变化时写 DOM */
+  const EL = {};
+  const byId = id => EL[id] || (EL[id] = document.getElementById(id));
+  const setTextIf = (el, txt) => { if (el && el.__lastText !== txt) { el.__lastText = txt; el.textContent = txt; } };
+  const setScaleXIf = (el, v) => { if (el && el.__lastScale !== v) { el.__lastScale = v; el.style.transform = 'scaleX(' + v + ')'; } };
 
   /* ---------- theme ---------- */
   function applyTheme(t) {
@@ -1292,10 +1303,10 @@ window.COURSE = (function () {
     document.body.classList.add('view-home');
     currentMod = null;
     setActiveNav('__home');
-    const cp = $('#chapPct'); if (cp) cp.textContent = '0%';
-    const bar = $('#readbar'); if (bar) bar.style.width = '0%';
-    const sp = $('#scrollPct'); if (sp) sp.textContent = '0%';
-    const pb = $('#progBar'); if (pb) pb.style.width = '0%';
+    setTextIf(byId('chapPct'), '0%');
+    setScaleXIf(byId('readbar'), 0);
+    setTextIf(byId('scrollPct'), '0%');
+    setScaleXIf(byId('progBar'), 0);
     if (window.__refreshTotalH) requestAnimationFrame(() => { window.__refreshTotalH(); });
     scrollToTopNow();
 
@@ -1785,8 +1796,8 @@ window.COURSE = (function () {
       const q = PROG.data.quizzes[k] || {}; att += q.attempted || 0; cor += q.correct || 0;
     });
     const pq = $('#pQuiz'), pt = $('#pTime');
-    if (pq) pq.textContent = att ? cor + '/' + att + '（' + Math.round(100 * cor / att) + '%）' : '–';
-    if (pt) pt.textContent = PROG.data.time_spent_sec ? fmtTime(PROG.data.time_spent_sec) : '–';
+    setTextIf(pq, att ? cor + '/' + att + '（' + Math.round(100 * cor / att) + '%）' : '–');
+    setTextIf(pt, PROG.data.time_spent_sec ? fmtTime(PROG.data.time_spent_sec) : '–');
   }
 
   /* ---------- read state ---------- */
@@ -1816,27 +1827,22 @@ window.COURSE = (function () {
     });
     $$('.nav a').forEach(a => a.classList.toggle('done', set.indexOf(a.dataset.id) >= 0));
     const total = (COURSE.items && COURSE.items.length) || 1;
-    const globalPercent = calcGlobalProgress() + '%';
+    const globalPercent = calcGlobalProgress();
     $('#progNum').innerHTML = set.length + '<span style="font-size:14px;color:var(--muted)">/' + total + '</span>';
-    $('#progBar').style.width = globalPercent;
-    const pct = $('#scrollPct');
-    if (pct) pct.textContent = globalPercent;
+    setScaleXIf(byId('progBar'), globalPercent / 100);
+    setTextIf(byId('scrollPct'), globalPercent + '%');
     paintProgress();
   }
   /* 全局 + 本章进度统一重绘：scroll 节流、切章、5s 定时器共用同一份计算 */
   function paintLiveProgress() {
-    const bar = $('#readbar');
     const totalH = totalHCache;
     const v = totalH > 0 ? Math.min(1, Math.max(0, window.scrollY / totalH)) : 0;
-    if (bar) bar.style.width = (v * 100).toFixed(1) + '%';
-    const cp = $('#chapPct');
-    if (cp) cp.textContent = Math.round(v * 100) + '%';
+    setScaleXIf(byId('readbar'), +v.toFixed(4));
+    setTextIf(byId('chapPct'), Math.round(v * 100) + '%');
     if (currentMod) {
-      const liveGlobal = calcGlobalProgress(v) + '%';
-      const sp = $('#scrollPct');
-      if (sp) sp.textContent = liveGlobal;
-      const pb = $('#progBar');
-      if (pb) pb.style.width = liveGlobal;
+      const liveGlobal = calcGlobalProgress(v);
+      setTextIf(byId('scrollPct'), liveGlobal + '%');
+      setScaleXIf(byId('progBar'), liveGlobal / 100);
       if (!PROG.data.read) PROG.data.read = {};
       const oldV = PROG.data.read[currentMod] || 0;
       const effectiveV = v >= 0.88 ? 1 : v;
@@ -1879,12 +1885,21 @@ window.COURSE = (function () {
 
   /* ---------- search ---------- */
   let INDEX = [];
-  function buildIndex() {
-    if (INDEX && INDEX.length) return;
-    INDEX = COURSE.items.map(m => {
-      const text = (m.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-      return { id: m.id, num: m.num, title: m.title, en: m.en || '', text, lower: (m.title + ' ' + (m.en || '') + ' ' + text).toLowerCase() };
-    });
+  function indexEntry(m) {
+    const text = (m.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    return { id: m.id, num: m.num, title: m.title, en: m.en || '', text, lower: (m.title + ' ' + (m.en || '') + ' ' + text).toLowerCase() };
+  }
+  function buildIndex() { ensureIndex(); }
+  // 后台空闲时逐模块顺路砌索引（与预热同一节拍），把首次聚焦的一次性开销摊平
+  function buildIndexChunk(m) { if (INDEX.length < COURSE.items.length && COURSE.items[INDEX.length] === m) INDEX.push(indexEntry(m)); }
+  // 补全索引：只构建缺的那几段，已建好的不重复算
+  function ensureIndex() { while (INDEX.length < COURSE.items.length) INDEX.push(indexEntry(COURSE.items[INDEX.length])); }
+  // 计次不进数组：避免 split() 在 MB 级文本上每次按键产生大量临时对象
+  function countOcc(hay, needle) {
+    if (!needle) return 0;
+    let c = 0, i = -1;
+    while ((i = hay.indexOf(needle, i + 1)) !== -1) c++;
+    return c;
   }
 
   function snippet(entry, q) {
@@ -1893,12 +1908,12 @@ window.COURSE = (function () {
     return (p > 22 ? '…' : '') + entry.text.slice(Math.max(0, p - 22), p + 78) + '…';
   }
   function wireSearch() {
-    $('#q').addEventListener('focus', () => { if (!INDEX || !INDEX.length) buildIndex(); }, { once: true });
+    $('#q').addEventListener('focus', () => { buildIndex(); }, { once: true });
     const input = $('#q'), box = $('#results'), wrap = $('#searchWrap'), clr = $('#clr');
     let sel = -1, hits = [];
     function close() { box.classList.remove('open'); sel = -1; }
     function run() {
-      if (!INDEX.length && COURSE.items.length) buildIndex(); // 空闲构建尚未完成时兜底
+      if (COURSE.items.length) buildIndex(); // 后台索引未砌完时兜底（只补缺口）
       const q = input.value.trim().toLowerCase();
       wrap.classList.toggle('has-value', input.value.length > 0);
       if (q.length < 2) { hits = []; close(); return; }
@@ -1906,7 +1921,7 @@ window.COURSE = (function () {
         let score = 0;
         if (e.title.toLowerCase().indexOf(q) >= 0) score += 60;
         if ((e.en || '').toLowerCase().indexOf(q) >= 0) score += 25;
-        const n = e.lower.split(q).length - 1;
+        const n = countOcc(e.lower, q);
         score += Math.min(n, 12) * 4;
         return { e, score };
       }).filter(h => h.score > 0).sort((a, b) => b.score - a.score).slice(0, 10);
@@ -2047,7 +2062,7 @@ window.COURSE = (function () {
     window.addEventListener('wheel', e => {
       if (e.target.closest && (e.target.closest('#nav') || e.target.closest('input,select,textarea'))) return;
       if (document.body.classList.contains('view-home')) { e.preventDefault(); return; }
-      const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const max = Math.max(0, totalHCache); // 用已缓存的滚动上限，避免每次滚轮都强制一次布局读取
       if (max <= 0) { e.preventDefault(); return; }
 
       // 向下滚动（页面上推到底）
@@ -2097,27 +2112,31 @@ window.COURSE = (function () {
 
   /* ---------- stats + hero reveal ---------- */
   function stats() {
-    let quizzes = 0, labs = 0, tterms = 0, glossRows = 0;
-    COURSE.items.forEach(m => {
-      const b = m.body || '';
-      quizzes += (b.match(/class="quiz(?=["\s])/g) || []).length;
-      labs += (b.match(/class="blk blk-lab"/g) || []).length;
-      tterms += (b.match(/class="t"/g) || []).length;
-      // 术语行只数附录 A（与 tools/stats.mjs glossaryRows 口径一致）；
-      // 全文件 <tbody><tr> 是表格行，不是术语（曾误显示 1785）。
-      if (m.id === 'appA') {
-        (b.match(/<tbody>[\s\S]*?<\/tbody>/g) || []).forEach(t => {
-          glossRows += (t.match(/<tr>/g) || []).length;
-        });
-      }
-    });
-    const defs = glossRows || tterms || $$('#content .t[data-d]').length;
-    $('#statQuizzes').textContent = quizzes;
-    $('#statTerms').textContent = defs;
-    $('#statLabs').textContent = labs;
-    $('#statMods').textContent = COURSE.items.length;
+    // COURSE 是静态的：全文正则统计只算一次，之后只刷新与进度相关的实时数字
+    if (!stats._counts) {
+      let quizzes = 0, labs = 0, tterms = 0, glossRows = 0;
+      COURSE.items.forEach(m => {
+        const b = m.body || '';
+        quizzes += (b.match(/class="quiz(?=["\s])/g) || []).length;
+        labs += (b.match(/class="blk blk-lab"/g) || []).length;
+        tterms += (b.match(/class="t"/g) || []).length;
+        // 术语行只数附录 A（与 tools/stats.mjs glossaryRows 口径一致）；
+        // 全文件 <tbody><tr> 是表格行，不是术语（曾误显示 1785）。
+        if (m.id === 'appA') {
+          (b.match(/<tbody>[\s\S]*?<\/tbody>/g) || []).forEach(t => {
+            glossRows += (t.match(/<tr>/g) || []).length;
+          });
+        }
+      });
+      stats._counts = { quizzes, labs, defs: glossRows || tterms, mods: COURSE.items.length };
+    }
+    const c = stats._counts;
+    $('#statQuizzes').textContent = c.quizzes;
+    $('#statTerms').textContent = c.defs;
+    $('#statLabs').textContent = c.labs;
+    $('#statMods').textContent = c.mods;
     const pn = $('#progNum'); if (pn) pn.innerHTML = readSet().length +
-      '<span style="font-size:14px;color:var(--muted)">/' + COURSE.items.length + '</span>';
+      '<span style="font-size:14px;color:var(--muted)">/' + c.mods + '</span>';
   }
 
   /* ---------- deep links ---------- */
@@ -2170,9 +2189,19 @@ window.COURSE = (function () {
 
   
   /* ---------- 章节后台空闲预热（消灭切章卡顿与延迟） ---------- */
+  // 用户活动闸门：交互（滚动/按键/点击/触摸）后 1.2s 内绝不让预热抢主线程，
+  // 只有真正闲置时才继续出片；最终仍会把全部章节+公式预渲染完，行为不变。
+  let lastUserAct = 0;
+  ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(t =>
+    window.addEventListener(t, () => { lastUserAct = performance.now(); }, { passive: true }));
   function prewarmAllSections() {
     let idx = 0;
+    const reIdle = fn => {
+      if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 2000 });
+      else setTimeout(fn, 150);
+    };
     function pump() {
+      if (document.hidden || performance.now() - lastUserAct < 1200) { reIdle(pump); return; }
       const deadline = performance.now() + 12; // 单次切片最大 12ms，绝不影响前台交互
       while (idx < COURSE.items.length && performance.now() < deadline) {
         const m = COURSE.items[idx];
@@ -2183,15 +2212,12 @@ window.COURSE = (function () {
             renderMath(s);
             s.dataset.mathDone = '1';
           }
+          buildIndexChunk(m); // 顺路把搜索索引砌好，避免首次聚焦时一次性卡顿
         } catch (e) {}
       }
-      if (idx < COURSE.items.length) {
-        if (window.requestIdleCallback) requestIdleCallback(pump, { timeout: 120 });
-        else setTimeout(pump, 20);
-      }
+      if (idx < COURSE.items.length) reIdle(pump);
     }
-    if (window.requestIdleCallback) requestIdleCallback(pump, { timeout: 400 });
-    else setTimeout(pump, 100);
+    reIdle(pump);
   }
 
   /* ---------- boot ---------- */

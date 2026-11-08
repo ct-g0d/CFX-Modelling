@@ -49,7 +49,7 @@ const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input'
 
 const ALLOWED_CLASSES = new Set([
   'blk', 'blk-tip', 'blk-q', 'blk-m', 'blk-lab', 'blk-warn', 'blk-eco',
-  'tbl', 'small', 'flow', 'nd', 'hi', 'ar', 'col', 'grid2', 'card', 'kv',
+  'tbl', 'small', 'flow', 'nd', 'hi', 'ar', 'col', 'grid2', 'srcs', 'card', 'kv',
   'acc', 'acc-body', 'quiz', 'qlabel', 'q', 'opts', 'why', 'quiz-blank', 'blank-wrap', 'blank-input', 'blank-btn', 'blank-feedback',
   't', 'cm', 'kw', 'st', 'calc', 'lead', 'callout', 'pill', 'ic', 'bridge'
 ]);
