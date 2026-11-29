@@ -60,6 +60,9 @@ COURSE.registerEn({
   <dt>Epochs</dt><dd>1–3 epochs. Past 3 it almost certainly starts overfitting and "reciting the training set"</dd>
   <dt>Must do</dt><dd>Compute loss only on assistant spans; mix in 5%–10% general data to prevent catastrophic forgetting; fix random seed</dd>
 </dl>
+<p>
+  <strong>Real-world case</strong>: if you ask a raw pretrained base model like <code>Llama-3-8B-Base</code> "What is gravity?", it often refuses to answer and instead continues writing an exam sheet: "2. What is electromagnetism? 3. What is Newton's third law?" Pretraining only taught it to continue text; <strong>SFT turns a text completer into a Q&amp;A assistant</strong>, and computing loss only on the answer span ensures it learns how to reply rather than reciting prompts.
+</p>
 <p>TRL counterpart: <a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noopener">SFTTrainer</a>,
 supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="https://huggingface.co/docs/trl/clis" target="_blank" rel="noopener">CLI docs</a>.</p>
 
@@ -135,6 +138,12 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
   so when tuning \(r\) usually scale \(\alpha\) proportionally (common practice: fix \(\alpha = 2r\)).
 </p>
 
+<p>
+  <strong>Plain intuition (low rank before SVD)</strong>: think of a 4096×4096 weight update like color-grading a photo — instead of editing 16 million individual pixels independently, adjusting a dozen global sliders (warmth, contrast, shadows — that's rank \(r=16\)) captures almost the entire change. Singular value decomposition (SVD) simply sorts those dominant directions by how much energy each carries.
+</p>
+
+<div class="acc" data-t="Optional · Deep dive: formal PEFT & low-rank factorization setup and FLOPs" data-badge="Optional">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratchpad A: setup (PEFT and low-rank factorization)</h4>
   <p>
@@ -168,6 +177,8 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
     <li>Initialization conservation: set \(A \sim \mathcal{N}(0, \sigma^2)\) and \(B = 0\), so at training start \(\Delta W = \frac{\alpha}{r} (A \cdot 0) = 0\), guaranteeing initial output equals the pretrained model exactly and fine-tuning starts smoothly.</li>
   </ul>
   </section>
+  </div>
+</div>
 
 <h3>4. Step three: preference optimization (DPO / KTO / ORPO)</h3>
 <p class="bridge">

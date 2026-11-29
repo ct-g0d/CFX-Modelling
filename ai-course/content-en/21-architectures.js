@@ -212,6 +212,10 @@ COURSE.registerEn({
     These are the only two theorem results you need to take away. The expandable section below has the full proof by variation of constants, the \(N=2\) hand calculation, and the analysis of extreme step sizes:
   </p>
   <p>
+    <strong>Start with the 1D Further-Maths version (1-minute intuition)</strong>: treat \(A, B\) as plain numbers (\(a &lt; 0\)), and the equation is a standard first-order linear ODE \(h'(t) = a h(t) + b x_k\).
+    Integrating over one step \(\Delta\) gives \(h_{k+1} = e^{a\Delta} h_k + \frac{e^{a\Delta}-1}{a} b x_k\) — old memory decays exponentially by \(e^{a\Delta}\), and the new token is weighted by the shaded area under the decay curve (try the interactive figure below). The matrix formula right below is literally this same 1D equation applied to \(N\) memory channels at once.
+  </p>
+  <p>
     <strong>Theorem 1 (exact ZOH discretization)</strong>:
     Under the zero-order hold assumption, the continuous system is equivalent to the discrete recurrence \(h_{k+1} = \bar{A} h_k + \bar{B} x_k\), where
   </p>

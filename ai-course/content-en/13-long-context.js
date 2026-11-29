@@ -293,7 +293,7 @@ COURSE.registerEn({
   <li><strong>Frequency scaling</strong>: lower only the low-frequency components, keeping high-frequency local resolution, usually with a short continued-training run on long text.</li>
 </ul>
 
-<p>The test of a scheme is not "does it reach 128k" but <strong>whether information in the middle of a long context is actually used</strong>. Put the key sentence at the start, the middle and the end, and measure each. If only the ends score well, the model can hold the context without reading it.</p>
+<p>The test of a scheme is not "does it reach 128k" but <strong>whether information in the middle of a long context is actually used</strong>. Put the key sentence at the start, the middle and the end, and measure each. If only the ends score well, the model can hold the context without reading it. <strong>Real-world case</strong>: when Meta extended <strong>Llama 3</strong> from 8K to 128K, a central change was raising the RoPE base \(b\) from \(10{,}000\) to \(500{,}000\) followed by continued long-context training; meanwhile, real 100-page PDF benchmarks repeatedly show the classic <strong>Lost in the Middle</strong> effect, where models miss facts buried in the center far more often than at the start or end.</p>
 
 <section class="blk blk-warn">
   <h4><span class="ic">!</span>Common misjudgement</h4>

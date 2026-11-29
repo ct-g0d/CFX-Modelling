@@ -31,6 +31,19 @@ COURSE.registerEn({
   </tbody>
 </table>
 <section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Real-world trace: typing one sentence into ChatGPT or Claude</h4>
+  <p>
+    Suppose you type <code>"The capital of France is"</code>. Five steps happen immediately under the hood:
+    <strong>1. Split</strong> into 5 numeric IDs (tokens);
+    <strong>2. Look up and run through layers</strong> to turn that context into a vector;
+    <strong>3. Score (logits)</strong> every word in a ~100,000-word vocabulary (say <code>"Paris"</code> gets 9.2, <code>"Lyon"</code> gets 4.1, <code>"the"</code> gets 2.0);
+    <strong>4. Turn scores into probabilities</strong> so <code>"Paris"</code> takes roughly 99.2%;
+    <strong>5. During training, score the mistake</strong> — if an untrained model only gave <code>"Paris"</code> 10%, it receives a heavy penalty and works backward to nudge weights so <code>"Paris"</code> scores higher next time.
+    The entire rest of this course simply zooms into each of those five steps.
+  </p>
+</section>
+
+<section class="blk blk-tip">
   <h4><span class="ic">✓</span>A math-free check to do first</h4>
   <p>
     Pick any model you use often. Record four runs of the same prompt: <strong>short context, long context, low temperature, high temperature</strong>. Note the input ID count, output ID count, elapsed time, and whether a retry was needed.

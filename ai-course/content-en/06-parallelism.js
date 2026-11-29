@@ -128,6 +128,12 @@ COURSE.registerEn({
   </p>
 </section>
 
+<p>
+  <strong>One-sentence intuition</strong>: splitting a two-layer MLP into "column-cut layer 1 → element-wise activation → row-cut layer 2" is like two chefs each chopping and seasoning half the ingredients independently before pouring both bowls into one pot — the whole two-layer block needs only <strong>1 All-Reduce</strong> at the end (the exact trick behind NVIDIA <strong>Megatron-LM</strong> and <strong>Llama 3</strong> running TP=8 inside an 8-GPU H100 node). Expand below if you want to verify every number on a 4×4 matrix.
+</p>
+
+<div class="acc" data-t="Optional · Hand check: Megatron-LM tensor parallelism on a 4×4 matrix" data-badge="Optional">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratchpad B: Megatron-LM tensor parallelism with tiny numbers (4×4 matrix)</h4>
   <p>
@@ -180,6 +186,8 @@ COURSE.registerEn({
     The <strong>"column-cut \(W_1\) \(\to\) element-wise activation \(\to\) row-cut \(W_2\)" design exploits the activation's commutativity with column concatenation, pushing all communication to the end of layer 2 so the whole MLP block needs only 1 All-Reduce</strong>.
   </p>
 </section>
+  </div>
+</div>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratchpad C: 3D-parallel VRAM and communication algebra</h4>

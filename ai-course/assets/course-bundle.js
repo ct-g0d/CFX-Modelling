@@ -270,6 +270,19 @@ COURSE.register({
   </tbody>
 </table>
 <section class="blk blk-tip">
+  <h4><span class="ic">✓</span>现实一镜到底：在 ChatGPT / Claude 里输入一句话</h4>
+  <p>
+    假设你输入 <code>"The capital of France is"</code>。模型背后立刻走完五步：
+    <strong>① 切分</strong>成 5 个序号（Token）；
+    <strong>② 查表并过网络</strong>，把上文压缩成当前位置的语义向量；
+    <strong>③ 打分（logits）</strong>，给词表里 10 万个词各打一个原始分（例如 <code>"Paris"</code> 得 9.2，<code>"Lyon"</code> 得 4.1，<code>"the"</code> 得 2.0）；
+    <strong>④ 变概率</strong>，最高分 <code>"Paris"</code> 拿到约 99.2% 的概率；
+    <strong>⑤ 训练时算扣分</strong>——如果模型还没学好、只给 <code>"Paris"</code> 分配了 10% 概率，就会被重扣分，再倒着微调权重，让下一次 <code>"Paris"</code> 的分更高。
+    后面整门课，只是把这五步逐一放大看清楚。
+  </p>
+</section>
+
+<section class="blk blk-tip">
   <h4><span class="ic">✓</span>先做一个不需要数学的检查</h4>
   <p>
     随便选一个你常用的模型，记录同一提示词在<strong>短上下文、长上下文、低温度、高温度</strong>下的四个结果：输入序号个数、输出序号个数、耗时、是否需要重试。
@@ -654,7 +667,7 @@ COURSE.register({
   坏掉的样子：前文没看全，或者把未来偷看了，猜测就失真了。
 </p>
 <p>
-  为什么训练可以并行、生成必须串行，附录 F 的 E1 会用最小的例子演示一遍，这里记住接龙的顺序即可。
+  <strong>现实类比</strong>：你手机键盘上方的「下一个词联想」和 ChatGPT 写一整篇论文，本质上是同一个接龙游戏——区别只在手机输入法通常只看前面两三个词，而大语言模型能同时盯着前面几万个词来猜下一个。
 </p>
 
 <h3>2. 数个数：最笨但最诚实的模型</h3>
@@ -665,11 +678,8 @@ COURSE.register({
 </p>
 <p>
   输入是什么：上一个词。输出是什么：下一个词的可能性表。
-  为什么不够用：一旦要看的上下文从一个词变成几千个词，可能的组合会爆炸，表格根本存不下。
-  这时才需要神经网络：它不存表格，而是学一个光滑的猜测器。
-</p>
-<p>
-  数个数到神经网络的完整对照代码放在附录 F 的 E1 里，这里记住结论：表格是诚实的起点，网络是为了解决组合爆炸。
+  为什么不够用：早期手机输入法和语音识别就是靠这种统计词表（n-gram），一旦要看的上下文从一个词变成几十个词，可能的组合数比宇宙原子还多，表格根本存不下，遇到新搭配（例如刚发布的新模型名 <code>"DeepSeek-R1"</code>）就会给出零概率。
+  这时才需要神经网络：它不死记表格，而是把相似的词压缩成连续向量，学一个能泛化的光滑猜测器。
 </p>
 
 <div class="acc" data-t="选读·第二遍：为什么数个数就是最优" data-badge="可选">
@@ -2874,6 +2884,7 @@ COURSE.register({
   小梯度会下溢成 0。做法是先把损失放大 \(2^{k}\) 倍，反向后再除回来。
   bf16 的指数位与 fp32 相同（8 位），动态范围足够，所以不需要这一套——
   这是它在 LLM 训练里几乎完全取代 fp16 的原因。
+  <strong>真实案例</strong>：Meta 在 2022 年公开的 <strong>OPT-175B</strong> 训练日志里，因为当时主用 fp16，团队不得不手动处理了几十次 NaN 崩盘与回滚重启；后来的 <strong>Llama 3</strong> 与 <strong>Qwen 2.5</strong> 全面改用 bf16 后，数值稳定性大幅提升，而 <strong>DeepSeek-V3</strong> 则进一步在细粒度分块缩放下把主矩阵乘推到了 fp8。
 </p>
 
 <h3>3. 学习率曲线：warmup + 余弦</h3>
@@ -3058,14 +3069,13 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
     <strong>AdamW 只看单个元素 \(M_{ij}\)，相当于只在每个收费口各自限速，却完全不知道整张矩阵的几何方向被少数主奇异方向霸占了</strong>：结果 98 条安静但关键的语义车道几乎没动，而 2 条热门车道反复来回震荡。
   </p>
   <p>
-    <strong>Muon 的神来之笔</strong>：既然矩阵的更新方向应该在所有正交子空间上「雨露均沾」，那干脆把动量矩阵 \(M = U \Sigma V^\top\) 里的所有非零奇异值<strong>全部拉齐为 1</strong>，直接取它的极因子（Polar Factor）：
-  </p>
-  \[ \mathrm{Orth}(M) = U V^\top = M (M^\top M)^{-1/2} \]
-  <p>
-    <strong>一语点破</strong>：原来在 AdamW 里被压扁 100 倍的细微特征方向，现在和最强方向迈出<strong>完全一样大的步子</strong>——整个权重空间的 100 条车道同时全速推进！
+    <strong>进阶数学的直觉翻译（从二维椭圆看奇异值）</strong>：如果你没学过奇异值分解（SVD），先想二维平面上的线性变换——任何 \(2\times 2\) 矩阵都会把单位圆拉成一个椭圆，椭圆的长短半轴长度就是「奇异值」。如果动量矩阵把某一条轴拉长 100 倍、另一条轴只拉 1 倍，更新就会严重偏科。
+    <strong>Muon 的做法</strong>相当于把向量归一化 \(\mathbf{v}/\|\mathbf{v}\|\) 推广到整张矩阵：把椭圆拉回各方向长度都是 1 的正圆（数学上写成极因子 \(\mathrm{Orth}(M) = UV^\top\)），让所有方向迈出一样大的步子。
   </p>
 </section>
 
+<div class="acc" data-t="选读·进阶：为什么不用 SVD？牛顿–舒尔茨 5 步矩阵多项式手算" data-badge="可选">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>为什么不用 SVD？牛顿–舒尔茨（Newton–Schulz）5 步纯矩阵乘手算</h4>
   <p>
@@ -3082,6 +3092,8 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
     <li><strong>第 5 步迭代后</strong>：弱方向一路被抬升到 \(\approx 0.88\)，强方向稳定在 \(\approx 0.96\)，两个方向的更新步长几乎完全拉平（且全程只需 5 次 GEMM，额外算力开销不到总训练 FLOPs 的 1%）。</li>
   </ol>
 </section>
+  </div>
+</div>
 
 <table class="tbl small">
   <thead><tr><th>优化器</th><th>预处理粒度</th><th>额外显存（每参数）</th><th>核心几何直觉</th><th>真实世界代表</th></tr></thead>
@@ -3385,6 +3397,12 @@ COURSE.register({
   </p>
 </section>
 
+<p>
+  <strong>一句话直觉</strong>：两层 MLP 做张量并行时，第一层「列切」+ 中间逐元素激活 + 第二层「行切」，就像两位厨师各自切完一半配菜、各自调味，最后倒进同一口锅——整块两层计算只需要末尾 <strong>1 次 All-Reduce</strong>（这就是 NVIDIA <strong>Megatron-LM</strong> 与 <strong>Llama 3</strong> 在单机 8 卡 H100 上跑 TP=8 的核心套路）。下面的 4×4 数字验算可随时展开核对。
+</p>
+
+<div class="acc" data-t="选读·手算：Megatron-LM 张量并行 4×4 矩阵完整验算" data-badge="可选">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>草稿纸演算区 B：Megatron-LM 张量并行极简小数字手算（4×4 矩阵）</h4>
   <p>
@@ -3437,6 +3455,8 @@ COURSE.register({
     而<strong>「列切 \(W_1\) \(\to\) 逐元素激活 \(\to\) 行切 \(W_2\)」的设计，利用了非线性算子对列拼接的可交换性，把通信全部推迟到第二层末尾，使整个 MLP 块只需 1 次 All-Reduce</strong>。
   </p>
 </section>
+  </div>
+</div>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>草稿纸演算区 C：3D 并行显存与通信量代数手算</h4>
@@ -3788,6 +3808,9 @@ COURSE.register({
   <dt>轮数</dt><dd>1–3 个 epoch。超过 3 轮几乎一定开始过拟合与「复读训练集」</dd>
   <dt>必须做</dt><dd>只在 assistant 片段算损失；混入 5%–10% 通用数据防止灾难性遗忘；固定随机种子</dd>
 </dl>
+<p>
+  <strong>真实案例</strong>：如果你直接问没做过 SFT 的基座模型 <code>Llama-3-8B-Base</code> 一句「什么是万有引力？」，它常常不会回答，而是继续补全成一张试卷：「2. 什么是电磁感应？3. 什么是牛顿第三定律？」。因为预训练只教了它「像网页一样续写」；<strong>SFT 的作用就是把「续写器」变成「问答助手」</strong>，并且只在回答部分算损失，让模型专心学「怎么答」而不是背题干。
+</p>
 <p>TRL 对应：<a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noopener">SFTTrainer</a>，
 支持 packing、loss mask、PEFT 与多卡。CLI 形式见 <a href="https://huggingface.co/docs/trl/clis" target="_blank" rel="noopener">CLI 文档</a>。</p>
 
@@ -3864,6 +3887,12 @@ COURSE.register({
   所以调 \(r\) 时通常同时按比例调 \(\alpha\)（常见做法是固定 \(\alpha = 2r\)）。
 </p>
 
+<p>
+  <strong>生活直觉（先看懂「低秩」再看 SVD）</strong>：把一张 4096×4096 的参数更新矩阵想象成给一幅名画调色调——你不需要逐个像素改写 1,600 万个点，只要调「整体偏暖」「暗部压深」等十几条主方向（这就是秩 \(r=16\)）就能达成几乎一样的效果。数学上的奇异值分解（SVD）只是把这十几条「主方向」按能量从大到小排出来。
+</p>
+
+<div class="acc" data-t="选读·进阶：PEFT 与低秩分解的严格形式定义与 FLOPs 推演" data-badge="可选">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>草稿纸演算区 A：前置定义（参数高效微调与低秩分解）</h4>
   <p>
@@ -3897,6 +3926,8 @@ COURSE.register({
     <li>初始化守恒律：初始化令 \(A \sim \mathcal{N}(0, \sigma^2)\) 而 \(B = 0\)，因此训练初始时刻恒有 \(\Delta W = \frac{\alpha}{r} (A \cdot 0) = 0\)，保证初始输出与预训练模型严格一致，微调平滑起步。</li>
   </ul>
   </section>
+  </div>
+</div>
 
 <h3>4. 台阶三：偏好优化（DPO / KTO / ORPO）</h3>
 <p class="bridge">
@@ -6633,7 +6664,7 @@ COURSE.register({
 
 <p>同一批 token 预算下，混哪些数据决定了模型把容量花在哪里。经验做法是「主料 + 少量多轮的高质量辅料」：先按大比例训练广谱语料，最后阶段降低学习率并提高高质量数据比例（退火），这一步通常只占总步数的 10% 左右，却明显改善下游表现。</p>
 
-<p>这一步的代价容易算清：若总训练预算是 \(D\) 个 token，在最后 10% 的 \(0.1D\) 里替换成 3 倍学习效率的数据，等效于白拿了 \(0.2D\) 的收益。反过来，如果退火数据本身有污染，代价会成倍放大——它会直接进到最后那个「最敏感」的参数位置。</p>
+<p>这一步的代价容易算清：若总训练预算是 \(D\) 个 token，在最后 10% 的 \(0.1D\) 里替换成 3 倍学习效率的数据，等效于白拿了 \(0.2D\) 的收益。反过来，如果退火数据本身有污染，代价会成倍放大——它会直接进到最后那个「最敏感」的参数位置。<strong>现实案例</strong>：HuggingFace 的 <strong>FineWeb-Edu</strong> 只靠教育质量分类器筛掉低质网页，就让同等算力下的 MMLU 分数跃升数个点；<strong>Llama 3.1</strong> 在 15T token 预训练的最后几百亿 token 退火窗口里集中注入高质量数学与代码，直接拉高了整套推理基准。</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>时代坐标 · 2022</h4>
@@ -6664,7 +6695,7 @@ COURSE.register({
 
 <p>训练数据里混进评测集，是所有基准分数虚高的头号原因。检测方法不复杂：把评测集的每个样本切成 n-gram（通常 n=13），在训练语料里查是否出现。命中率超过千分之一，就值得逐条检查。</p>
 
-<p>更隐蔽的是「同源改写」：数据不是原文，而是同一篇论文的另一种表述。n-gram 查不到，但模型仍然见过答案。这类污染只能靠人工抽检与训练数据的时间切分（只用评测集发布日期之前的数据）来防。</p>
+<p>更隐蔽的是「同源改写」：数据不是原文，而是同一篇论文的另一种表述。n-gram 查不到，但模型仍然见过答案。这类污染只能靠人工抽检与训练数据的时间切分（只用评测集发布日期之前的数据）来防。<strong>现实案例</strong>：小学数学基准 <strong>GSM8K</strong> 长期暴露在公开网页与 GitHub 里；2024 年 Apple 的 <strong>GSM-Symbolic</strong> 实验只把原题里的人名和数字换了一下，许多原本在原版 GSM8K 上拿到高分的模型成绩立刻明显下滑——这就是「背过原题」而不是「真会推理」的铁证。</p>
 
 <section class="blk blk-warn">
   <h4><span class="ic">!</span>结论</h4>
@@ -7425,7 +7456,7 @@ COURSE.register({
   <li><strong>频率缩放</strong>：只降低低频分量，保留高频的局部区分能力，通常需要在少量长文本上继续训练。</li>
 </ul>
 
-<p>判断方案好坏的标准不是「能不能跑到 128k」，而是<strong>在真任务上，长上下文中间位置的信息有没有被用上</strong>。把关键句放在开头、中间、结尾三处分别测一遍，如果只有首尾得分正常，说明模型只是「能装下」，没有「读到」。</p>
+<p>判断方案好坏的标准不是「能不能跑到 128k」，而是<strong>在真任务上，长上下文中间位置的信息有没有被用上</strong>。把关键句放在开头、中间、结尾三处分别测一遍，如果只有首尾得分正常，说明模型只是「能装下」，没有「读到」。<strong>现实案例</strong>：Meta 把 <strong>Llama 3</strong> 从 8K 扩到 128K 时，核心动作之一就是把 RoPE 基频底数 \(b\) 从 \(10{,}000\) 调大到 \(500{,}000\) 再做长文本续训；而在真实 100 页 PDF 问答里，著名的「中间迷失（Lost in the Middle）」现象表明，把关键条款埋在文档正中时，很多模型的准确率比放在首尾低十几个百分点。</p>
 
 <section class="blk blk-warn">
   <h4><span class="ic">!</span>常见误判</h4>
@@ -7848,6 +7879,9 @@ COURSE.register({
       \[ q = \mathrm{clip}\!\left(\left\lfloor \frac{w}{s} \right\rceil + z, 0, 2^b - 1\right), \qquad \hat{w} = s(q - z) \]
     </li>
   </ul>
+  <p>
+    <strong>先用高中微积分一秒听懂 Hessian 矩阵</strong>：在一维函数里，极小值附近一阶导数 \(f'(w^*)=0\)，真正决定「把 \(w\) 四舍五入一点点有多疼」的是二阶导数 \(f''(w^*)\)——碗底越陡（\(f''\) 大），四舍五入掉的精度越惨；碗底越平（\(f''\) 小），随便舍入也几乎不涨损失。<strong>Hessian 矩阵 \(H\) 只是把二阶导数推广到多个权重</strong>：对角线 \(H_{ii}\) 看每个权重各自有多陡，非对角线 \(H_{ij}\) 看两个权重能不能互相补台。
+  </p>
   <p>
     <strong>前置定义 2（损失函数的二阶泰勒展开与 Hessian 矩阵）：</strong>
     设预训练神经网络的损失函数为 \(\mathcal{L}(w)\)。在收敛的最优权重局部极小点 \(w^*\) 附近，梯度向量处于稳态，即 \(g = \nabla \mathcal{L}(w^*) \approx 0\)。
@@ -8840,8 +8874,8 @@ COURSE.register({
 
 <p>
   <strong>取舍是硬的</strong>：想要高吞吐（大 Batch），TPOT 和 TTFT 就得让步；想要低延迟，Batch 就大不了，GPU 算力跟着闲下来。
-  现代 Serving 架构做的事，就是在用户 SLA（如要求 TPOT \(< 50 \text{ ms}\)）这条硬边界下，
-  靠 PagedAttention 和 Chunked Prefill 把总吞吐顶到接近硬件上限。
+  <strong>现实手感</strong>：人眼正常阅读速度约每秒 5–8 个 Token（对应 TPOT \(\approx 125\text{–}200\text{ ms}\)），聊天场景只要稳在 \(50\text{ ms}\) 以内（20 tok/s）就显得丝滑；而 IDE 代码补全（如 Cursor Tab）往往要求 TTFT \(< 200\text{ ms}\)，否则打字节奏立刻被打断。
+  现代 Serving 架构做的事，就是在这些硬 SLA 边界下，靠 PagedAttention 和 Chunked Prefill 把总吞吐顶到接近硬件上限。
 </p>
 
 <h3>5. 前沿 Serving 架构：Prefill–Decode 分离式推理（PD Disaggregation）</h3>
@@ -8964,7 +8998,7 @@ COURSE.register({
 
 <p>同一套系统提示词被反复使用时，前缀的 KV 是一致的，完全没必要重算。命中前缀缓存后，首 token 延迟主要由「剩余未命中部分的预填充」决定。设系统前缀长度 \(P\)、用户输入长度 \(U\)，命中时预填充量从 \(P+U\) 降到 \(U\)，首 token 延迟随预填充 token 数近似线性下降。</p>
 
-<p>判断值不值得做的算式很直接：若命中率 \(r\)，每次请求省下的预填充比例是 \(rP/(P+U)\)。在 \(P\) 远大于 \(U\) 的场景（例如固定的长系统提示 + 短问题），这个比例可以超过 90%，等价于把 GPU 的预填充开销砍掉一个数量级。</p>
+<p>判断值不值得做的算式很直接：若命中率 \(r\)，每次请求省下的预填充比例是 \(rP/(P+U)\)。在 \(P\) 远大于 \(U\) 的场景（例如固定的长系统提示 + 短问题），这个比例可以超过 90%，等价于把 GPU 的预填充开销砍掉一个数量级。<strong>现实案例</strong>：编程智能体（如 <strong>Claude Code / Cursor</strong>）每一轮都会带上 15K+ Token 的系统指令、工具定义与仓库摘要，新发出去的往往只是几十个字——开启前缀缓存后命中率常在 80%–95%，API 成本与首字延迟同时掉了一个数量级。</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>时代坐标 · 2023</h4>
@@ -8996,6 +9030,7 @@ COURSE.register({
 <p>
   蒸馏不是为了让公式更漂亮，而是为了把<strong>一个太慢、太贵或不能放进产品的教师模型</strong>变成一个更小的学生模型。
   先确认瓶颈是延迟、显存、隐私还是离线部署；如果只是想让答案更好，先改数据和评估集，蒸馏通常不是第一步。
+  <strong>现实案例</strong>：2024 年 Google 用 27B 教师蒸馏出 <strong>Gemma 2 9B</strong>，让 9B 模型在同级别基准上大幅领先纯预训练的同尺寸模型；2025 年 <strong>DeepSeek-R1-Distill-Qwen-7B</strong> 则只靠 671B 教师生成的 80 万条长思维链样本做序列蒸馏，就让一个能在单张消费级显卡上跑的 7B 小模型在 AIME 数学竞赛题上超过许多体量大得多的传统模型。
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>先看输出，再看 logits</h4>
@@ -13735,6 +13770,10 @@ COURSE.register({
   <h4><span class="ic">∑</span>结论先行：离散化结果与选择性机制（推导折叠在下方）</h4>
   <p>
     下面两条是本节唯一需要带走的定理结论；完整的变易常数证明、\(N=2\) 手算与步长极值分析都在下方的折叠块里：
+  </p>
+  <p>
+    <strong>先看一维高中微积分版本（1 分钟读懂）</strong>：把 \(A, B\) 都当成普通数字（\(a < 0\)），方程就是一阶线性微分方程 \(h'(t) = a h(t) + b x_k\)。
+    在一个步长 \(\Delta\) 上积分后，结果就是 \(h_{k+1} = e^{a\Delta} h_k + \frac{e^{a\Delta}-1}{a} b x_k\)——旧记忆按指数 \(e^{a\Delta}\) 衰减，新输入乘上衰减曲线下的积分面积（可直接拖动下方交互图体验）。下面的矩阵形式只是把这同一条一维公式同时套在 \(N\) 个记忆通道上。
   </p>
   <p>
     <strong>定理 1（ZOH 精确离散化）</strong>：

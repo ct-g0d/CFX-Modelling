@@ -127,6 +127,12 @@ COURSE.register({
   </p>
 </section>
 
+<p>
+  <strong>一句话直觉</strong>：两层 MLP 做张量并行时，第一层「列切」+ 中间逐元素激活 + 第二层「行切」，就像两位厨师各自切完一半配菜、各自调味，最后倒进同一口锅——整块两层计算只需要末尾 <strong>1 次 All-Reduce</strong>（这就是 NVIDIA <strong>Megatron-LM</strong> 与 <strong>Llama 3</strong> 在单机 8 卡 H100 上跑 TP=8 的核心套路）。下面的 4×4 数字验算可随时展开核对。
+</p>
+
+<div class="acc" data-t="选读·手算：Megatron-LM 张量并行 4×4 矩阵完整验算" data-badge="可选">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>草稿纸演算区 B：Megatron-LM 张量并行极简小数字手算（4×4 矩阵）</h4>
   <p>
@@ -179,6 +185,8 @@ COURSE.register({
     而<strong>「列切 \(W_1\) \(\to\) 逐元素激活 \(\to\) 行切 \(W_2\)」的设计，利用了非线性算子对列拼接的可交换性，把通信全部推迟到第二层末尾，使整个 MLP 块只需 1 次 All-Reduce</strong>。
   </p>
 </section>
+  </div>
+</div>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>草稿纸演算区 C：3D 并行显存与通信量代数手算</h4>

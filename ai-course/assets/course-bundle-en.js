@@ -262,6 +262,19 @@ COURSE.registerEn({
   </tbody>
 </table>
 <section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Real-world trace: typing one sentence into ChatGPT or Claude</h4>
+  <p>
+    Suppose you type <code>"The capital of France is"</code>. Five steps happen immediately under the hood:
+    <strong>1. Split</strong> into 5 numeric IDs (tokens);
+    <strong>2. Look up and run through layers</strong> to turn that context into a vector;
+    <strong>3. Score (logits)</strong> every word in a ~100,000-word vocabulary (say <code>"Paris"</code> gets 9.2, <code>"Lyon"</code> gets 4.1, <code>"the"</code> gets 2.0);
+    <strong>4. Turn scores into probabilities</strong> so <code>"Paris"</code> takes roughly 99.2%;
+    <strong>5. During training, score the mistake</strong> — if an untrained model only gave <code>"Paris"</code> 10%, it receives a heavy penalty and works backward to nudge weights so <code>"Paris"</code> scores higher next time.
+    The entire rest of this course simply zooms into each of those five steps.
+  </p>
+</section>
+
+<section class="blk blk-tip">
   <h4><span class="ic">✓</span>A math-free check to do first</h4>
   <p>
     Pick any model you use often. Record four runs of the same prompt: <strong>short context, long context, low temperature, high temperature</strong>. Note the input ID count, output ID count, elapsed time, and whether a retry was needed.
@@ -647,7 +660,7 @@ COURSE.registerEn({
   Broken version: if the context is incomplete, or if you peek at the future, the guess is distorted.
 </p>
 <p>
-  Why training can be parallel but generation must be serial is demonstrated with a minimal example in Appendix F, E1. Here just remember the order of the chain game.
+  <strong>Real-world picture</strong>: the next-word bar above your phone keyboard and ChatGPT writing a full essay are playing the exact same chain game — the only difference is that an old phone keyboard peeks at two or three previous words, whereas an LLM reads tens of thousands of tokens of context to make each guess.
 </p>
 
 <h3>2. Counting: the dumbest but most honest model</h3>
@@ -658,11 +671,8 @@ COURSE.registerEn({
 </p>
 <p>
   Input: the previous word. Output: a likelihood table for the next word.
-  Why it is not enough: as soon as the context you need grows from one word to thousands, the possible combinations explode and the table cannot be stored.
-  That is when you need a neural network: it does not store a table, it learns a smooth guesser.
-</p>
-<p>
-  The full side-by-side code, from counting to a neural network, is in Appendix F, E1. Here just remember the conclusion: the table is an honest starting point, and the network exists to solve the combinatorial explosion.
+  Why it is not enough: early phone keyboards and 2000s speech recognizers actually ran on lookup tables like this (n-grams), but once context grows past a handful of words, possible combinations outnumber atoms in the universe and any brand-new pairing (like a newly released model name <code>"DeepSeek-R1"</code>) gets assigned zero probability.
+  That is when you need a neural network: instead of memorizing a table, it compresses similar words into continuous vectors and learns a smooth guesser that generalizes.
 </p>
 
 <div class="acc" data-t="Optional · Second pass: why counting is optimal" data-badge="Optional">
@@ -2876,6 +2886,7 @@ COURSE.registerEn({
   so small gradients underflow to zero. The trick is to scale loss up by \(2^{k}\) and divide back after backward.
   bf16 has the same exponent bits as fp32 (8), plenty of dynamic range, so none of this is needed —
   that is why it has almost completely replaced fp16 in LLM training.
+  <strong>Real-world case</strong>: in Meta's public 2022 logbook for <strong>OPT-175B</strong> (trained primarily in fp16), engineers had to manually intervene on dozens of NaN crashes and restarts; later runs like <strong>Llama 3</strong> and <strong>Qwen 2.5</strong> moved to bf16 for rock-solid stability, and <strong>DeepSeek-V3</strong> pushed matrix multiplies further to block-scaled fp8.
 </p>
 
 <h3>3. Learning-rate curves: warmup + cosine</h3>
@@ -3060,14 +3071,13 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
     <strong>AdamW only looks at individual elements \(M_{ij}\) — like setting a speed limit at each toll booth while completely unaware that the whole matrix's geometric direction is dominated by a few principal singular directions</strong>: 98 quiet but critical semantic lanes barely move, while 2 hot lanes oscillate back and forth.
   </p>
   <p>
-    <strong>Muon's stroke of genius</strong>: if a matrix's update direction should be "shared evenly" across all orthogonal subspaces, then just flatten all nonzero singular values of \(M = U \Sigma V^\top\) <strong>to 1</strong>, taking its polar factor:
-  </p>
-  \[ \mathrm{Orth}(M) = U V^\top = M (M^\top M)^{-1/2} \]
-  <p>
-    <strong>In one line</strong>: subtle feature directions that AdamW flattened 100× now take <strong>exactly the same size step</strong> as the strongest direction — all 100 lanes of the weight space push forward at full speed together!
+    <strong>Further-Maths geometric intuition (ellipses before SVD)</strong>: if you haven't studied singular value decomposition (SVD) yet, picture a 2D linear transformation — any \(2\times 2\) matrix stretches the unit circle into an ellipse, and the semi-axis lengths are its "singular values." When a momentum matrix stretches one axis 100× and another 1×, training gets lopsided.
+    <strong>Muon's move</strong> is simply vector normalization \(\mathbf{v}/\|\mathbf{v}\|\) lifted to a whole matrix: pull the ellipse back into a unit circle so every direction takes the exact same step size (written as the polar factor \(\mathrm{Orth}(M) = UV^\top\)).
   </p>
 </section>
 
+<div class="acc" data-t="Optional · Deep dive: why not SVD? Newton–Schulz 5-step matrix polynomial by hand" data-badge="Optional">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Why not SVD? Newton–Schulz in 5 steps of pure matrix multiplication</h4>
   <p>
@@ -3084,6 +3094,8 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
     <li><strong>After iteration 5</strong>: weak direction lifted to \(\approx 0.88\), strong direction settles at \(\approx 0.96\), update steps nearly fully equalized (and only 5 GEMMs total, under 1% extra training FLOPs).</li>
   </ol>
 </section>
+  </div>
+</div>
 
 <table class="tbl small">
   <thead><tr><th>Optimizer</th><th>Preconditioning granularity</th><th>Extra VRAM (per parameter)</th><th>Core geometric intuition</th><th>Real-world representative</th></tr></thead>
@@ -3389,6 +3401,12 @@ COURSE.registerEn({
   </p>
 </section>
 
+<p>
+  <strong>One-sentence intuition</strong>: splitting a two-layer MLP into "column-cut layer 1 → element-wise activation → row-cut layer 2" is like two chefs each chopping and seasoning half the ingredients independently before pouring both bowls into one pot — the whole two-layer block needs only <strong>1 All-Reduce</strong> at the end (the exact trick behind NVIDIA <strong>Megatron-LM</strong> and <strong>Llama 3</strong> running TP=8 inside an 8-GPU H100 node). Expand below if you want to verify every number on a 4×4 matrix.
+</p>
+
+<div class="acc" data-t="Optional · Hand check: Megatron-LM tensor parallelism on a 4×4 matrix" data-badge="Optional">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratchpad B: Megatron-LM tensor parallelism with tiny numbers (4×4 matrix)</h4>
   <p>
@@ -3441,6 +3459,8 @@ COURSE.registerEn({
     The <strong>"column-cut \(W_1\) \(\to\) element-wise activation \(\to\) row-cut \(W_2\)" design exploits the activation's commutativity with column concatenation, pushing all communication to the end of layer 2 so the whole MLP block needs only 1 All-Reduce</strong>.
   </p>
 </section>
+  </div>
+</div>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratchpad C: 3D-parallel VRAM and communication algebra</h4>
@@ -3794,6 +3814,9 @@ COURSE.registerEn({
   <dt>Epochs</dt><dd>1–3 epochs. Past 3 it almost certainly starts overfitting and "reciting the training set"</dd>
   <dt>Must do</dt><dd>Compute loss only on assistant spans; mix in 5%–10% general data to prevent catastrophic forgetting; fix random seed</dd>
 </dl>
+<p>
+  <strong>Real-world case</strong>: if you ask a raw pretrained base model like <code>Llama-3-8B-Base</code> "What is gravity?", it often refuses to answer and instead continues writing an exam sheet: "2. What is electromagnetism? 3. What is Newton's third law?" Pretraining only taught it to continue text; <strong>SFT turns a text completer into a Q&amp;A assistant</strong>, and computing loss only on the answer span ensures it learns how to reply rather than reciting prompts.
+</p>
 <p>TRL counterpart: <a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noopener">SFTTrainer</a>,
 supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="https://huggingface.co/docs/trl/clis" target="_blank" rel="noopener">CLI docs</a>.</p>
 
@@ -3869,6 +3892,12 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
   so when tuning \(r\) usually scale \(\alpha\) proportionally (common practice: fix \(\alpha = 2r\)).
 </p>
 
+<p>
+  <strong>Plain intuition (low rank before SVD)</strong>: think of a 4096×4096 weight update like color-grading a photo — instead of editing 16 million individual pixels independently, adjusting a dozen global sliders (warmth, contrast, shadows — that's rank \(r=16\)) captures almost the entire change. Singular value decomposition (SVD) simply sorts those dominant directions by how much energy each carries.
+</p>
+
+<div class="acc" data-t="Optional · Deep dive: formal PEFT & low-rank factorization setup and FLOPs" data-badge="Optional">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratchpad A: setup (PEFT and low-rank factorization)</h4>
   <p>
@@ -3902,6 +3931,8 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
     <li>Initialization conservation: set \(A \sim \mathcal{N}(0, \sigma^2)\) and \(B = 0\), so at training start \(\Delta W = \frac{\alpha}{r} (A \cdot 0) = 0\), guaranteeing initial output equals the pretrained model exactly and fine-tuning starts smoothly.</li>
   </ul>
   </section>
+  </div>
+</div>
 
 <h3>4. Step three: preference optimization (DPO / KTO / ORPO)</h3>
 <p class="bridge">
@@ -6629,7 +6660,7 @@ COURSE.registerEn({
 
 <p>At a fixed token budget, the mixture decides where the model spends capacity. The working recipe is a staple plus a small amount of high-quality seasoning: train most of the run on broad corpora, then lower the learning rate and raise the share of high-quality data in the final phase (annealing). That phase is usually only about 10% of steps and still moves downstream results noticeably.</p>
 
-<p>The arithmetic is easy. With a total budget of \(D\) tokens, replacing the last 10%, so \(0.1D\), with data that is three times as efficient is worth about \(0.2D\) of free progress. The reverse also holds: if the annealing data is contaminated, the damage is multiplied, because it lands on the most sensitive parameters at the very end.</p>
+<p>The arithmetic is easy. With a total budget of \(D\) tokens, replacing the last 10%, so \(0.1D\), with data that is three times as efficient is worth about \(0.2D\) of free progress. The reverse also holds: if the annealing data is contaminated, the damage is multiplied, because it lands on the most sensitive parameters at the very end. <strong>Real-world case</strong>: HuggingFace's <strong>FineWeb-Edu</strong> gained several MMLU points at the same compute simply by filtering out low-value web pages with an educational classifier, and <strong>Llama 3.1</strong> concentrated high-grade math and code into the final cooldown window of its 15T-token run for a sharp jump in reasoning benchmarks.</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Historical marker, 2022</h4>
@@ -6660,7 +6691,7 @@ COURSE.registerEn({
 
 <p>Evaluation sets leaking into training data is the leading cause of inflated benchmark scores. Detection is simple: cut each evaluation sample into n-grams, usually n=13, and look for them in the training corpus. A hit rate above one in a thousand deserves item-by-item inspection.</p>
 
-<p>Harder to catch is paraphrase leakage: the data is not the original text but another rendering of the same paper. n-grams miss it, yet the model has seen the answer. Only manual spot checks and time-based splitting - training only on data published before the evaluation set - defend against it.</p>
+<p>Harder to catch is paraphrase leakage: the data is not the original text but another rendering of the same paper. n-grams miss it, yet the model has seen the answer. Only manual spot checks and time-based splitting — training only on data published before the evaluation set — defend against it. <strong>Real-world case</strong>: because <strong>GSM8K</strong> math problems spread widely across GitHub and web scrapes, Apple's 2024 <strong>GSM-Symbolic</strong> study simply swapped names and numbers in those exact problems — and saw high-scoring models drop sharply, exposing memorization rather than real reasoning.</p>
 
 <section class="blk blk-warn">
   <h4><span class="ic">!</span>Conclusion</h4>
@@ -7424,7 +7455,7 @@ COURSE.registerEn({
   <li><strong>Frequency scaling</strong>: lower only the low-frequency components, keeping high-frequency local resolution, usually with a short continued-training run on long text.</li>
 </ul>
 
-<p>The test of a scheme is not "does it reach 128k" but <strong>whether information in the middle of a long context is actually used</strong>. Put the key sentence at the start, the middle and the end, and measure each. If only the ends score well, the model can hold the context without reading it.</p>
+<p>The test of a scheme is not "does it reach 128k" but <strong>whether information in the middle of a long context is actually used</strong>. Put the key sentence at the start, the middle and the end, and measure each. If only the ends score well, the model can hold the context without reading it. <strong>Real-world case</strong>: when Meta extended <strong>Llama 3</strong> from 8K to 128K, a central change was raising the RoPE base \(b\) from \(10{,}000\) to \(500{,}000\) followed by continued long-context training; meanwhile, real 100-page PDF benchmarks repeatedly show the classic <strong>Lost in the Middle</strong> effect, where models miss facts buried in the center far more often than at the start or end.</p>
 
 <section class="blk blk-warn">
   <h4><span class="ic">!</span>Common misjudgement</h4>
@@ -7849,6 +7880,9 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
       \[ q = \mathrm{clip}\!\left(\left\lfloor \frac{w}{s} \right\rceil + z, 0, 2^b - 1\right), \qquad \hat{w} = s(q - z) \]
     </li>
   </ul>
+  <p>
+    <strong>A-Level calculus intuition before the Hessian matrix</strong>: for a 1D curve at a minimum, the slope \(f'(w^*)=0\), so what decides how badly rounding \(w\) hurts is the second derivative \(f''(w^*)\) — a steep narrow bowl (large \(f''\)) punishes tiny rounding errors, while a flat bowl (small \(f''\)) barely notices. The <strong>Hessian matrix \(H\)</strong> is simply \(f''\) across many weights at once: diagonal entries \(H_{ii}\) measure how steep each weight is, and off-diagonals \(H_{ij}\) tell you which neighbor weights can shift slightly to cancel your rounding error.
+  </p>
   <p>
     <strong>Prerequisite 2 (Second-order Taylor expansion &amp; layer-wise Hessian):</strong>
     Let \(\mathcal{L}(w)\) be the loss around a converged pretrained optimum \(w^*\), where the first-order gradient vanishes: \(g = \nabla \mathcal{L}(w^*) \approx 0\).
@@ -8836,8 +8870,8 @@ COURSE.registerEn({
 
 <p>
   <strong>The trade-off is hard</strong>: want high throughput (big batch) and TPOT and TTFT must give; want low latency and the batch cannot be big, so GPU compute sits idle.
-  What modern serving architecture does is, under the hard boundary of the user SLA (say TPOT \(< 50 \text{ ms}\)),
-  use PagedAttention and chunked prefill to push total throughput close to the hardware ceiling.
+  <strong>Real-world numbers</strong>: human reading speed is roughly 5–8 tokens/s (TPOT \(\approx 125\text{–}200\text{ ms}\)), so chat feels snappy under \(50\text{ ms}\) (20 tok/s), whereas IDE autocomplete (like Cursor Tab) demands TTFT \(< 200\text{ ms}\) or typing feels laggy.
+  What modern serving architecture does is, under those hard SLA boundaries, use PagedAttention and chunked prefill to push total throughput close to the hardware ceiling.
 </p>
 
 <h3>5. Frontier serving architecture: prefill–decode disaggregated inference (PD disaggregation)</h3>
@@ -8960,7 +8994,7 @@ COURSE.registerEn({
 
 <p>When the same system prompt is reused, the prefix KV is identical and recomputing it is pure waste. With a prefix hit, time to first token is governed by prefilling only the unmatched remainder. Let the shared prefix be \(P\) tokens and the user input \(U\); on a hit the prefill drops from \(P+U\) to \(U\), and first-token latency falls roughly linearly with prefill tokens.</p>
 
-<p>The arithmetic for whether it is worth building is direct: at hit rate \(r\), the saved prefill fraction is \(rP/(P+U)\). When \(P\) dwarfs \(U\) - a long fixed system prompt plus a short question - that fraction can exceed 90%, worth an order of magnitude off the prefill bill.</p>
+<p>The arithmetic for whether it is worth building is direct: at hit rate \(r\), the saved prefill fraction is \(rP/(P+U)\). When \(P\) dwarfs \(U\) — a long fixed system prompt plus a short question — that fraction can exceed 90%, worth an order of magnitude off the prefill bill. <strong>Real-world case</strong>: coding agents like <strong>Claude Code</strong> and <strong>Cursor</strong> resend a 15K+ token system prompt, tool schemas, and repo summary on every turn while the user adds only a few dozen tokens — prefix caching hits 80%–95% and slashes both TTFT and API cost by nearly an order of magnitude.</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Historical marker, 2023</h4>
@@ -8994,6 +9028,7 @@ COURSE.registerEn({
 <p>
   Distillation is not about making formulas look pretty; it is about turning <strong>a teacher model that is too slow, too expensive, or impossible to ship inside your product</strong> into a smaller student model.
   First confirm whether your bottleneck is latency, VRAM, privacy, or offline deployment. If you just want better answers, fix your data and evaluation set first — distillation is usually not step one.
+  <strong>Real-world cases</strong>: Google distilled <strong>Gemma 2 9B</strong> from its 27B teacher so a 9B model could beat much larger purely pretrained peers; in 2025, <strong>DeepSeek-R1-Distill-Qwen-7B</strong> used sequence-level distillation on 800k reasoning traces from a 671B teacher, enabling a 7B model that fits on a single consumer GPU to beat far larger non-distilled models on AIME math.
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Look at outputs first, then logits</h4>
@@ -13739,6 +13774,10 @@ COURSE.registerEn({
   <h4><span class="ic">∑</span>The results first: Discretization and selectivity (expand the derivation below)</h4>
   <p>
     These are the only two theorem results you need to take away. The expandable section below has the full proof by variation of constants, the \(N=2\) hand calculation, and the analysis of extreme step sizes:
+  </p>
+  <p>
+    <strong>Start with the 1D Further-Maths version (1-minute intuition)</strong>: treat \(A, B\) as plain numbers (\(a &lt; 0\)), and the equation is a standard first-order linear ODE \(h'(t) = a h(t) + b x_k\).
+    Integrating over one step \(\Delta\) gives \(h_{k+1} = e^{a\Delta} h_k + \frac{e^{a\Delta}-1}{a} b x_k\) — old memory decays exponentially by \(e^{a\Delta}\), and the new token is weighted by the shaded area under the decay curve (try the interactive figure below). The matrix formula right below is literally this same 1D equation applied to \(N\) memory channels at once.
   </p>
   <p>
     <strong>Theorem 1 (exact ZOH discretization)</strong>:

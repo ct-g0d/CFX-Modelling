@@ -143,8 +143,8 @@ COURSE.register({
 
 <p>
   <strong>取舍是硬的</strong>：想要高吞吐（大 Batch），TPOT 和 TTFT 就得让步；想要低延迟，Batch 就大不了，GPU 算力跟着闲下来。
-  现代 Serving 架构做的事，就是在用户 SLA（如要求 TPOT \(< 50 \text{ ms}\)）这条硬边界下，
-  靠 PagedAttention 和 Chunked Prefill 把总吞吐顶到接近硬件上限。
+  <strong>现实手感</strong>：人眼正常阅读速度约每秒 5–8 个 Token（对应 TPOT \(\approx 125\text{–}200\text{ ms}\)），聊天场景只要稳在 \(50\text{ ms}\) 以内（20 tok/s）就显得丝滑；而 IDE 代码补全（如 Cursor Tab）往往要求 TTFT \(< 200\text{ ms}\)，否则打字节奏立刻被打断。
+  现代 Serving 架构做的事，就是在这些硬 SLA 边界下，靠 PagedAttention 和 Chunked Prefill 把总吞吐顶到接近硬件上限。
 </p>
 
 <h3>5. 前沿 Serving 架构：Prefill–Decode 分离式推理（PD Disaggregation）</h3>
@@ -267,7 +267,7 @@ COURSE.register({
 
 <p>同一套系统提示词被反复使用时，前缀的 KV 是一致的，完全没必要重算。命中前缀缓存后，首 token 延迟主要由「剩余未命中部分的预填充」决定。设系统前缀长度 \(P\)、用户输入长度 \(U\)，命中时预填充量从 \(P+U\) 降到 \(U\)，首 token 延迟随预填充 token 数近似线性下降。</p>
 
-<p>判断值不值得做的算式很直接：若命中率 \(r\)，每次请求省下的预填充比例是 \(rP/(P+U)\)。在 \(P\) 远大于 \(U\) 的场景（例如固定的长系统提示 + 短问题），这个比例可以超过 90%，等价于把 GPU 的预填充开销砍掉一个数量级。</p>
+<p>判断值不值得做的算式很直接：若命中率 \(r\)，每次请求省下的预填充比例是 \(rP/(P+U)\)。在 \(P\) 远大于 \(U\) 的场景（例如固定的长系统提示 + 短问题），这个比例可以超过 90%，等价于把 GPU 的预填充开销砍掉一个数量级。<strong>现实案例</strong>：编程智能体（如 <strong>Claude Code / Cursor</strong>）每一轮都会带上 15K+ Token 的系统指令、工具定义与仓库摘要，新发出去的往往只是几十个字——开启前缀缓存后命中率常在 80%–95%，API 成本与首字延迟同时掉了一个数量级。</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>时代坐标 · 2023</h4>

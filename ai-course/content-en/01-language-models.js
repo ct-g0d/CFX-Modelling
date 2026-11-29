@@ -61,7 +61,7 @@ COURSE.registerEn({
   Broken version: if the context is incomplete, or if you peek at the future, the guess is distorted.
 </p>
 <p>
-  Why training can be parallel but generation must be serial is demonstrated with a minimal example in Appendix F, E1. Here just remember the order of the chain game.
+  <strong>Real-world picture</strong>: the next-word bar above your phone keyboard and ChatGPT writing a full essay are playing the exact same chain game — the only difference is that an old phone keyboard peeks at two or three previous words, whereas an LLM reads tens of thousands of tokens of context to make each guess.
 </p>
 
 <h3>2. Counting: the dumbest but most honest model</h3>
@@ -72,11 +72,8 @@ COURSE.registerEn({
 </p>
 <p>
   Input: the previous word. Output: a likelihood table for the next word.
-  Why it is not enough: as soon as the context you need grows from one word to thousands, the possible combinations explode and the table cannot be stored.
-  That is when you need a neural network: it does not store a table, it learns a smooth guesser.
-</p>
-<p>
-  The full side-by-side code, from counting to a neural network, is in Appendix F, E1. Here just remember the conclusion: the table is an honest starting point, and the network exists to solve the combinatorial explosion.
+  Why it is not enough: early phone keyboards and 2000s speech recognizers actually ran on lookup tables like this (n-grams), but once context grows past a handful of words, possible combinations outnumber atoms in the universe and any brand-new pairing (like a newly released model name <code>"DeepSeek-R1"</code>) gets assigned zero probability.
+  That is when you need a neural network: instead of memorizing a table, it compresses similar words into continuous vectors and learns a smooth guesser that generalizes.
 </p>
 
 <div class="acc" data-t="Optional · Second pass: why counting is optimal" data-badge="Optional">

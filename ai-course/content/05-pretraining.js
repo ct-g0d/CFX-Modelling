@@ -181,6 +181,7 @@ COURSE.register({
   小梯度会下溢成 0。做法是先把损失放大 \(2^{k}\) 倍，反向后再除回来。
   bf16 的指数位与 fp32 相同（8 位），动态范围足够，所以不需要这一套——
   这是它在 LLM 训练里几乎完全取代 fp16 的原因。
+  <strong>真实案例</strong>：Meta 在 2022 年公开的 <strong>OPT-175B</strong> 训练日志里，因为当时主用 fp16，团队不得不手动处理了几十次 NaN 崩盘与回滚重启；后来的 <strong>Llama 3</strong> 与 <strong>Qwen 2.5</strong> 全面改用 bf16 后，数值稳定性大幅提升，而 <strong>DeepSeek-V3</strong> 则进一步在细粒度分块缩放下把主矩阵乘推到了 fp8。
 </p>
 
 <h3>3. 学习率曲线：warmup + 余弦</h3>
@@ -365,14 +366,13 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
     <strong>AdamW 只看单个元素 \(M_{ij}\)，相当于只在每个收费口各自限速，却完全不知道整张矩阵的几何方向被少数主奇异方向霸占了</strong>：结果 98 条安静但关键的语义车道几乎没动，而 2 条热门车道反复来回震荡。
   </p>
   <p>
-    <strong>Muon 的神来之笔</strong>：既然矩阵的更新方向应该在所有正交子空间上「雨露均沾」，那干脆把动量矩阵 \(M = U \Sigma V^\top\) 里的所有非零奇异值<strong>全部拉齐为 1</strong>，直接取它的极因子（Polar Factor）：
-  </p>
-  \[ \mathrm{Orth}(M) = U V^\top = M (M^\top M)^{-1/2} \]
-  <p>
-    <strong>一语点破</strong>：原来在 AdamW 里被压扁 100 倍的细微特征方向，现在和最强方向迈出<strong>完全一样大的步子</strong>——整个权重空间的 100 条车道同时全速推进！
+    <strong>进阶数学的直觉翻译（从二维椭圆看奇异值）</strong>：如果你没学过奇异值分解（SVD），先想二维平面上的线性变换——任何 \(2\times 2\) 矩阵都会把单位圆拉成一个椭圆，椭圆的长短半轴长度就是「奇异值」。如果动量矩阵把某一条轴拉长 100 倍、另一条轴只拉 1 倍，更新就会严重偏科。
+    <strong>Muon 的做法</strong>相当于把向量归一化 \(\mathbf{v}/\|\mathbf{v}\|\) 推广到整张矩阵：把椭圆拉回各方向长度都是 1 的正圆（数学上写成极因子 \(\mathrm{Orth}(M) = UV^\top\)），让所有方向迈出一样大的步子。
   </p>
 </section>
 
+<div class="acc" data-t="选读·进阶：为什么不用 SVD？牛顿–舒尔茨 5 步矩阵多项式手算" data-badge="可选">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>为什么不用 SVD？牛顿–舒尔茨（Newton–Schulz）5 步纯矩阵乘手算</h4>
   <p>
@@ -389,6 +389,8 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
     <li><strong>第 5 步迭代后</strong>：弱方向一路被抬升到 \(\approx 0.88\)，强方向稳定在 \(\approx 0.96\)，两个方向的更新步长几乎完全拉平（且全程只需 5 次 GEMM，额外算力开销不到总训练 FLOPs 的 1%）。</li>
   </ol>
 </section>
+  </div>
+</div>
 
 <table class="tbl small">
   <thead><tr><th>优化器</th><th>预处理粒度</th><th>额外显存（每参数）</th><th>核心几何直觉</th><th>真实世界代表</th></tr></thead>

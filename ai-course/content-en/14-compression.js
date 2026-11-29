@@ -412,6 +412,9 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
     </li>
   </ul>
   <p>
+    <strong>A-Level calculus intuition before the Hessian matrix</strong>: for a 1D curve at a minimum, the slope \(f'(w^*)=0\), so what decides how badly rounding \(w\) hurts is the second derivative \(f''(w^*)\) — a steep narrow bowl (large \(f''\)) punishes tiny rounding errors, while a flat bowl (small \(f''\)) barely notices. The <strong>Hessian matrix \(H\)</strong> is simply \(f''\) across many weights at once: diagonal entries \(H_{ii}\) measure how steep each weight is, and off-diagonals \(H_{ij}\) tell you which neighbor weights can shift slightly to cancel your rounding error.
+  </p>
+  <p>
     <strong>Prerequisite 2 (Second-order Taylor expansion &amp; layer-wise Hessian):</strong>
     Let \(\mathcal{L}(w)\) be the loss around a converged pretrained optimum \(w^*\), where the first-order gradient vanishes: \(g = \nabla \mathcal{L}(w^*) \approx 0\).
     Under a small quantization perturbation \(\Delta w = \hat{w} - w^*\), the loss increase is governed by the second-order quadratic form:

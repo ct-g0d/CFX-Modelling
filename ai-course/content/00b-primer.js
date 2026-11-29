@@ -30,6 +30,19 @@ COURSE.register({
   </tbody>
 </table>
 <section class="blk blk-tip">
+  <h4><span class="ic">✓</span>现实一镜到底：在 ChatGPT / Claude 里输入一句话</h4>
+  <p>
+    假设你输入 <code>"The capital of France is"</code>。模型背后立刻走完五步：
+    <strong>① 切分</strong>成 5 个序号（Token）；
+    <strong>② 查表并过网络</strong>，把上文压缩成当前位置的语义向量；
+    <strong>③ 打分（logits）</strong>，给词表里 10 万个词各打一个原始分（例如 <code>"Paris"</code> 得 9.2，<code>"Lyon"</code> 得 4.1，<code>"the"</code> 得 2.0）；
+    <strong>④ 变概率</strong>，最高分 <code>"Paris"</code> 拿到约 99.2% 的概率；
+    <strong>⑤ 训练时算扣分</strong>——如果模型还没学好、只给 <code>"Paris"</code> 分配了 10% 概率，就会被重扣分，再倒着微调权重，让下一次 <code>"Paris"</code> 的分更高。
+    后面整门课，只是把这五步逐一放大看清楚。
+  </p>
+</section>
+
+<section class="blk blk-tip">
   <h4><span class="ic">✓</span>先做一个不需要数学的检查</h4>
   <p>
     随便选一个你常用的模型，记录同一提示词在<strong>短上下文、长上下文、低温度、高温度</strong>下的四个结果：输入序号个数、输出序号个数、耗时、是否需要重试。

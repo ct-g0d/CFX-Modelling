@@ -59,6 +59,9 @@ COURSE.register({
   <dt>轮数</dt><dd>1–3 个 epoch。超过 3 轮几乎一定开始过拟合与「复读训练集」</dd>
   <dt>必须做</dt><dd>只在 assistant 片段算损失；混入 5%–10% 通用数据防止灾难性遗忘；固定随机种子</dd>
 </dl>
+<p>
+  <strong>真实案例</strong>：如果你直接问没做过 SFT 的基座模型 <code>Llama-3-8B-Base</code> 一句「什么是万有引力？」，它常常不会回答，而是继续补全成一张试卷：「2. 什么是电磁感应？3. 什么是牛顿第三定律？」。因为预训练只教了它「像网页一样续写」；<strong>SFT 的作用就是把「续写器」变成「问答助手」</strong>，并且只在回答部分算损失，让模型专心学「怎么答」而不是背题干。
+</p>
 <p>TRL 对应：<a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noopener">SFTTrainer</a>，
 支持 packing、loss mask、PEFT 与多卡。CLI 形式见 <a href="https://huggingface.co/docs/trl/clis" target="_blank" rel="noopener">CLI 文档</a>。</p>
 
@@ -135,6 +138,12 @@ COURSE.register({
   所以调 \(r\) 时通常同时按比例调 \(\alpha\)（常见做法是固定 \(\alpha = 2r\)）。
 </p>
 
+<p>
+  <strong>生活直觉（先看懂「低秩」再看 SVD）</strong>：把一张 4096×4096 的参数更新矩阵想象成给一幅名画调色调——你不需要逐个像素改写 1,600 万个点，只要调「整体偏暖」「暗部压深」等十几条主方向（这就是秩 \(r=16\)）就能达成几乎一样的效果。数学上的奇异值分解（SVD）只是把这十几条「主方向」按能量从大到小排出来。
+</p>
+
+<div class="acc" data-t="选读·进阶：PEFT 与低秩分解的严格形式定义与 FLOPs 推演" data-badge="可选">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>草稿纸演算区 A：前置定义（参数高效微调与低秩分解）</h4>
   <p>
@@ -168,6 +177,8 @@ COURSE.register({
     <li>初始化守恒律：初始化令 \(A \sim \mathcal{N}(0, \sigma^2)\) 而 \(B = 0\)，因此训练初始时刻恒有 \(\Delta W = \frac{\alpha}{r} (A \cdot 0) = 0\)，保证初始输出与预训练模型严格一致，微调平滑起步。</li>
   </ul>
   </section>
+  </div>
+</div>
 
 <h3>4. 台阶三：偏好优化（DPO / KTO / ORPO）</h3>
 <p class="bridge">

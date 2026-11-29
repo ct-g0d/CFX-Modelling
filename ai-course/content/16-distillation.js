@@ -19,6 +19,7 @@ COURSE.register({
 <p>
   蒸馏不是为了让公式更漂亮，而是为了把<strong>一个太慢、太贵或不能放进产品的教师模型</strong>变成一个更小的学生模型。
   先确认瓶颈是延迟、显存、隐私还是离线部署；如果只是想让答案更好，先改数据和评估集，蒸馏通常不是第一步。
+  <strong>现实案例</strong>：2024 年 Google 用 27B 教师蒸馏出 <strong>Gemma 2 9B</strong>，让 9B 模型在同级别基准上大幅领先纯预训练的同尺寸模型；2025 年 <strong>DeepSeek-R1-Distill-Qwen-7B</strong> 则只靠 671B 教师生成的 80 万条长思维链样本做序列蒸馏，就让一个能在单张消费级显卡上跑的 7B 小模型在 AIME 数学竞赛题上超过许多体量大得多的传统模型。
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>先看输出，再看 logits</h4>

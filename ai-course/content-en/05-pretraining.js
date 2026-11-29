@@ -182,6 +182,7 @@ COURSE.registerEn({
   so small gradients underflow to zero. The trick is to scale loss up by \(2^{k}\) and divide back after backward.
   bf16 has the same exponent bits as fp32 (8), plenty of dynamic range, so none of this is needed —
   that is why it has almost completely replaced fp16 in LLM training.
+  <strong>Real-world case</strong>: in Meta's public 2022 logbook for <strong>OPT-175B</strong> (trained primarily in fp16), engineers had to manually intervene on dozens of NaN crashes and restarts; later runs like <strong>Llama 3</strong> and <strong>Qwen 2.5</strong> moved to bf16 for rock-solid stability, and <strong>DeepSeek-V3</strong> pushed matrix multiplies further to block-scaled fp8.
 </p>
 
 <h3>3. Learning-rate curves: warmup + cosine</h3>
@@ -366,14 +367,13 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
     <strong>AdamW only looks at individual elements \(M_{ij}\) — like setting a speed limit at each toll booth while completely unaware that the whole matrix's geometric direction is dominated by a few principal singular directions</strong>: 98 quiet but critical semantic lanes barely move, while 2 hot lanes oscillate back and forth.
   </p>
   <p>
-    <strong>Muon's stroke of genius</strong>: if a matrix's update direction should be "shared evenly" across all orthogonal subspaces, then just flatten all nonzero singular values of \(M = U \Sigma V^\top\) <strong>to 1</strong>, taking its polar factor:
-  </p>
-  \[ \mathrm{Orth}(M) = U V^\top = M (M^\top M)^{-1/2} \]
-  <p>
-    <strong>In one line</strong>: subtle feature directions that AdamW flattened 100× now take <strong>exactly the same size step</strong> as the strongest direction — all 100 lanes of the weight space push forward at full speed together!
+    <strong>Further-Maths geometric intuition (ellipses before SVD)</strong>: if you haven't studied singular value decomposition (SVD) yet, picture a 2D linear transformation — any \(2\times 2\) matrix stretches the unit circle into an ellipse, and the semi-axis lengths are its "singular values." When a momentum matrix stretches one axis 100× and another 1×, training gets lopsided.
+    <strong>Muon's move</strong> is simply vector normalization \(\mathbf{v}/\|\mathbf{v}\|\) lifted to a whole matrix: pull the ellipse back into a unit circle so every direction takes the exact same step size (written as the polar factor \(\mathrm{Orth}(M) = UV^\top\)).
   </p>
 </section>
 
+<div class="acc" data-t="Optional · Deep dive: why not SVD? Newton–Schulz 5-step matrix polynomial by hand" data-badge="Optional">
+  <div class="acc-body">
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Why not SVD? Newton–Schulz in 5 steps of pure matrix multiplication</h4>
   <p>
@@ -390,6 +390,8 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
     <li><strong>After iteration 5</strong>: weak direction lifted to \(\approx 0.88\), strong direction settles at \(\approx 0.96\), update steps nearly fully equalized (and only 5 GEMMs total, under 1% extra training FLOPs).</li>
   </ol>
 </section>
+  </div>
+</div>
 
 <table class="tbl small">
   <thead><tr><th>Optimizer</th><th>Preconditioning granularity</th><th>Extra VRAM (per parameter)</th><th>Core geometric intuition</th><th>Real-world representative</th></tr></thead>

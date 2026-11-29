@@ -144,8 +144,8 @@ COURSE.registerEn({
 
 <p>
   <strong>The trade-off is hard</strong>: want high throughput (big batch) and TPOT and TTFT must give; want low latency and the batch cannot be big, so GPU compute sits idle.
-  What modern serving architecture does is, under the hard boundary of the user SLA (say TPOT \(< 50 \text{ ms}\)),
-  use PagedAttention and chunked prefill to push total throughput close to the hardware ceiling.
+  <strong>Real-world numbers</strong>: human reading speed is roughly 5–8 tokens/s (TPOT \(\approx 125\text{–}200\text{ ms}\)), so chat feels snappy under \(50\text{ ms}\) (20 tok/s), whereas IDE autocomplete (like Cursor Tab) demands TTFT \(< 200\text{ ms}\) or typing feels laggy.
+  What modern serving architecture does is, under those hard SLA boundaries, use PagedAttention and chunked prefill to push total throughput close to the hardware ceiling.
 </p>
 
 <h3>5. Frontier serving architecture: prefill–decode disaggregated inference (PD disaggregation)</h3>
@@ -268,7 +268,7 @@ COURSE.registerEn({
 
 <p>When the same system prompt is reused, the prefix KV is identical and recomputing it is pure waste. With a prefix hit, time to first token is governed by prefilling only the unmatched remainder. Let the shared prefix be \(P\) tokens and the user input \(U\); on a hit the prefill drops from \(P+U\) to \(U\), and first-token latency falls roughly linearly with prefill tokens.</p>
 
-<p>The arithmetic for whether it is worth building is direct: at hit rate \(r\), the saved prefill fraction is \(rP/(P+U)\). When \(P\) dwarfs \(U\) - a long fixed system prompt plus a short question - that fraction can exceed 90%, worth an order of magnitude off the prefill bill.</p>
+<p>The arithmetic for whether it is worth building is direct: at hit rate \(r\), the saved prefill fraction is \(rP/(P+U)\). When \(P\) dwarfs \(U\) — a long fixed system prompt plus a short question — that fraction can exceed 90%, worth an order of magnitude off the prefill bill. <strong>Real-world case</strong>: coding agents like <strong>Claude Code</strong> and <strong>Cursor</strong> resend a 15K+ token system prompt, tool schemas, and repo summary on every turn while the user adds only a few dozen tokens — prefix caching hits 80%–95% and slashes both TTFT and API cost by nearly an order of magnitude.</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Historical marker, 2023</h4>

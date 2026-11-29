@@ -218,7 +218,7 @@ COURSE.registerEn({
 
 <p>At a fixed token budget, the mixture decides where the model spends capacity. The working recipe is a staple plus a small amount of high-quality seasoning: train most of the run on broad corpora, then lower the learning rate and raise the share of high-quality data in the final phase (annealing). That phase is usually only about 10% of steps and still moves downstream results noticeably.</p>
 
-<p>The arithmetic is easy. With a total budget of \(D\) tokens, replacing the last 10%, so \(0.1D\), with data that is three times as efficient is worth about \(0.2D\) of free progress. The reverse also holds: if the annealing data is contaminated, the damage is multiplied, because it lands on the most sensitive parameters at the very end.</p>
+<p>The arithmetic is easy. With a total budget of \(D\) tokens, replacing the last 10%, so \(0.1D\), with data that is three times as efficient is worth about \(0.2D\) of free progress. The reverse also holds: if the annealing data is contaminated, the damage is multiplied, because it lands on the most sensitive parameters at the very end. <strong>Real-world case</strong>: HuggingFace's <strong>FineWeb-Edu</strong> gained several MMLU points at the same compute simply by filtering out low-value web pages with an educational classifier, and <strong>Llama 3.1</strong> concentrated high-grade math and code into the final cooldown window of its 15T-token run for a sharp jump in reasoning benchmarks.</p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Historical marker, 2022</h4>
@@ -249,7 +249,7 @@ COURSE.registerEn({
 
 <p>Evaluation sets leaking into training data is the leading cause of inflated benchmark scores. Detection is simple: cut each evaluation sample into n-grams, usually n=13, and look for them in the training corpus. A hit rate above one in a thousand deserves item-by-item inspection.</p>
 
-<p>Harder to catch is paraphrase leakage: the data is not the original text but another rendering of the same paper. n-grams miss it, yet the model has seen the answer. Only manual spot checks and time-based splitting - training only on data published before the evaluation set - defend against it.</p>
+<p>Harder to catch is paraphrase leakage: the data is not the original text but another rendering of the same paper. n-grams miss it, yet the model has seen the answer. Only manual spot checks and time-based splitting — training only on data published before the evaluation set — defend against it. <strong>Real-world case</strong>: because <strong>GSM8K</strong> math problems spread widely across GitHub and web scrapes, Apple's 2024 <strong>GSM-Symbolic</strong> study simply swapped names and numbers in those exact problems — and saw high-scoring models drop sharply, exposing memorization rather than real reasoning.</p>
 
 <section class="blk blk-warn">
   <h4><span class="ic">!</span>Conclusion</h4>

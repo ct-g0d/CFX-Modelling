@@ -20,6 +20,7 @@ COURSE.registerEn({
 <p>
   Distillation is not about making formulas look pretty; it is about turning <strong>a teacher model that is too slow, too expensive, or impossible to ship inside your product</strong> into a smaller student model.
   First confirm whether your bottleneck is latency, VRAM, privacy, or offline deployment. If you just want better answers, fix your data and evaluation set first — distillation is usually not step one.
+  <strong>Real-world cases</strong>: Google distilled <strong>Gemma 2 9B</strong> from its 27B teacher so a 9B model could beat much larger purely pretrained peers; in 2025, <strong>DeepSeek-R1-Distill-Qwen-7B</strong> used sequence-level distillation on 800k reasoning traces from a 671B teacher, enabling a 7B model that fits on a single consumer GPU to beat far larger non-distilled models on AIME math.
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Look at outputs first, then logits</h4>
