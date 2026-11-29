@@ -3,8 +3,8 @@ COURSE.register({
   id: "m7",
   part: 2,
   num: "07",
-  title: "微调与对齐：SFT → DPO → GRPO 的全谱系",
-  en: "Fine-tuning & Alignment (TRL)",
+  title: "微调与对齐",
+  en: "Fine-tuning & Alignment",
   minutes: 45,
   tags: ["核心", "训练", "TRL", "必做"],
   body: String.raw`
@@ -538,26 +538,7 @@ COURSE.register({
   </ul>
 </section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：最小可用的 SFT + DPO 流水线（完整版见附录 B · E4、E5）</h4>
-<p>
-  后训练（Post-Training）阶段的两大核心技术 LoRA 与 DPO，计算内核可以直接写成两个微核心算子：
-</p>
 
-<p><strong>1. LoRA 低秩适配前向计算微核心：</strong></p>
-<p>\[ h = x W_{\text{base}} + \frac{\alpha}{r} x A B, \quad A \in \mathbb{R}^{d \times r}, \; B \in \mathbb{R}^{r \times k} \]</p>
-<p>
-  <strong>逐行代数解析</strong>：主干基座权重 \(W_{\text{base}}\) 完全冻结不更新；输入 \(x\) 经低秩矩阵 \(A \in \mathbb{R}^{d \times r}\) 降维后再经 \(B \in \mathbb{R}^{r \times k}\) 升维，乘以缩放常数 \(\alpha / r\) 并与主路相加，将训练可变参数量压缩 95% 以上。
-</p>
-
-<p><strong>2. DPO 直接偏好优化损失函数微核心：</strong></p>
-<p>\[ \mathcal{L}_{\text{DPO}}(\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w, y_l)} \left[ \log \sigma \left( \beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} \right) \right] \]</p>
-<p>
-  <strong>逐行代数解析</strong>：把人类偏好的获胜回答（\(w\)）与失败回答（\(l\)）的隐式奖励取对数几率差，经超参数 \(\beta\) 缩放后送进 Sigmoid 再求负对数似然，全程不需要单独训练奖励模型。
-</p>
-  <p><strong>要观察的指标</strong>：DPO 日志里的 <code>rewards/chosen</code> 与 <code>rewards/rejected</code> 的差（margin）应逐步拉开；
-  若两者同时下降，说明你在把模型推离参考分布太远，需要减小学习率或增大 \(\beta\)。</p>
-</section>
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>对齐阶段的四个陷阱</h4>

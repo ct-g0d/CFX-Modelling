@@ -3,8 +3,8 @@ COURSE.register({
   id: "m6",
   part: 2,
   num: "06",
-  title: "并行训练：从单卡到多卡，以及 JAX 的写法",
-  en: "Distributed Training & JAX Parallelism",
+  title: "并行训练",
+  en: "Parallel Training",
   minutes: 40,
   tags: ["训练", "系统", "JAX"],
   body: String.raw`
@@ -233,7 +233,7 @@ COURSE.register({
 </div>
 <p>
   实践中的组合通常是：<strong>TP=8（机内） × PP=2–8（跨机） × DP=其余</strong>。
-  对个人研究者而言，能用的多半只有前两级（单卡 LoRA、或 Colab 上的 FSDP 小模型）——
+  对个人研究者而言，能用的多半只有前两级（单卡 LoRA、或 云端实例上的 FSDP 小模型）——
   <em>知道后面的层级，是为了能读懂大厂的训练报告，而不是为了自己复现。</em>
 </p>
 
@@ -277,8 +277,8 @@ COURSE.register({
 <p>
   推荐路径：<a href="https://docs.jaxstack.ai/en/latest/JAX_for_LLM_pretraining.html" target="_blank" rel="noopener">JAX AI Stack《Train a miniGPT language model with JAX》</a>
   是这门课里唯一需要你逐行跑完的外部教程。它用 TinyStories 数据、Tiktoken 分词、Grain 加载、
-  并在 Kaggle 的 TPU v5e-8 上做 4×2 的混合并行。<strong>注意一个现实约束：截至 2025 年 10 月，Colab 免费层只提供单核 TPU v5e-1，无法使用 SPMD 多设备并行</strong>——
-  要在 Colab 上体验多设备，需要更高级别的运行时或改用 Kaggle。
+  并在 八卡 TPU 实例 上做 4×2 的混合并行。<strong>注意一个现实约束：截至 2025 年 10 月，免费云端层只提供单核 TPU v5e-1，无法使用 SPMD 多设备并行</strong>——
+  要在 云端实例上体验多设备，需要更高级别的运行时或改用 云端平台。
 </p>
 
 <section class="blk blk-warn">
@@ -291,6 +291,72 @@ COURSE.register({
     <li>上 <strong>FSDP / ZeRO-3</strong>，或改用 LoRA/QLoRA（不训练绝大多数参数）。</li>
     <li>还没解决？<em>模型太大，换小的。</em>在 1B 以下把方法验证清楚，收益远大于硬撑 7B。</li>
   </ol>
+</section>
+
+<h3>6. 超长上下文的并行解法：Ring Attention 与上下文并行（CP）</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：前面四种并行（DP/TP/PP/ZeRO）切的是样本、权重和层。
+  <strong>本节只加一件事</strong>：当<strong>单条序列长度 \(L\) 涨到 128K 甚至 1M Token</strong>、连单条样本的激活和 KV 都塞不进一张卡时，必须沿序列维度切——这就是上下文并行（Context Parallelism, CP）与 Ring Attention。
+  <strong>怎么读</strong>：记住「环形传送带藏通信 + 在线 Softmax 允许乱序合并」这两个齿轮，再看一眼因果掩码的 Zig-Zag 均衡，彻底明白百万上下文是怎么训出来的。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：<strong>Llama 3.1 405B</strong> 在 128K 长上下文阶段采用 <strong>Context Parallelism（CP = 16）</strong>，<strong>Gemini 1.5 Pro</strong> 把上下文推到 100 万–200 万 Token，核心底层原理正是 UC Berkeley（Liu et al., 2023）提出的 <span class="t" data-tterm="Ring Attention" data-d="将长序列切分到 P 张卡组成逻辑环，各卡固定自己的 Query 块，把 Key/Value 块像传送带一样沿环传递，并用在线 Softmax 增量融合，实现通信与计算完全重叠。">Ring Attention</span>。
+</p>
+
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻：为什么不把所有卡的 KV 全 Gather 过来算？「环形传送带」妙在哪？</h4>
+  <p>
+    假设序列长 \(L = 128\text{K}\)，切到 \(P = 8\) 张卡上，每张卡只存 \(c = L/P = 16\text{K}\) 个 Token 的 \((Q_i, K_i, V_i)\)。
+    为了算注意力，GPU \(i\) 上的 \(Q_i\) 必须跟全序列所有 \(K_0, \dots, K_7\) 做内积。
+    如果笨拙地先跑一次 <code>All-Gather</code> 把 8 张卡的 KV 全拼回来，每张卡瞬间又要存完整 128K KV，显存立刻爆炸——白切了！
+  </p>
+  <p>
+    <strong>Ring Attention 的两个天才齿轮咬合在一起</strong>：
+  </p>
+  <ol>
+    <li><strong>齿轮 1（环形传送带，计算盖住通信）</strong>：把 8 张卡逻辑连成一个环。第 \(r\) 步时，GPU \(i\) <strong>一边</strong>用本地固定不动的 \(Q_i\) 和手里当前的 \((K_{\text{cur}}, V_{\text{cur}})\) 跑 FlashAttention，<strong>一边异步</strong>把当前的 \((K_{\text{cur}}, V_{\text{cur}})\) 发给下一张卡 \((i+1)\bmod P\)，同时从上一张卡 \((i-1)\bmod P\) 接收下一块。转满一圈 \(P\) 步，每张卡只存 <strong>2 份小块（当前块 + 预取缓冲块）</strong>，却看遍了全部 128K 的 KV！</li>
+    <li><strong>齿轮 2（在线 Softmax 结合律）</strong>：模块 03 的 FlashAttention 证明过，只要维护当前块的最大值 \(m_i\) 和指数归一化分母 \(\ell_i\)，不管先看哪一块 KV、后看哪一块 KV，局部注意力结果都可以按精确代数公式增量合并，数学上与全局一次性算完<strong>比特级等价</strong>（误差仅为浮点舍入）！</li>
+  </ol>
+</section>
+
+<div class="flow">
+  <div class="nd hi">GPU 0：留住 \(Q_0\)<br/>算 \((Q_0, K_0, V_0)\)</div>
+  <div class="ar">传 KV →</div>
+  <div class="nd">GPU 1：留住 \(Q_1\)<br/>算 \((Q_1, K_1, V_1)\)</div>
+  <div class="ar">传 KV →</div>
+  <div class="nd">… 绕环 \(P\) 步 …</div>
+  <div class="ar">传 KV →</div>
+  <div class="nd">每步异步预取下一块 KV<br/>在线 Softmax 精确合并</div>
+</div>
+
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>手算通信隐藏临界点：单块长度 \(c\) 多大时通信时间完全归零？</h4>
+  <p>
+    在环上每走一步，单张 GPU 要完成一次块大小为 \(c \times c\) 的自注意力计算（前向计算 \(QK^\top\) 与 \(PV\) 共约 \(4 c^2 d\) FLOPs），同时要通过互联发送一份 \((K_{\text{block}}, V_{\text{block}})\)（共 \(2 c d\) 个 bf16 元素，即 \(4 c d\) 字节）：
+  </p>
+  \[ t_{\text{comp}} = \frac{4 c^2 d}{R_{\text{eff}}}, \qquad t_{\text{comm}} = \frac{4 c d}{B_{\text{net}}} \]
+  <p>
+    要让通信时间完全藏在计算时间后面（\(t_{\text{comp}} \ge t_{\text{comm}}\)），两边消掉 \(4 c d\)，得到一个极其干净的临界不等式：
+  </p>
+  \[ c \;\ge\; \frac{R_{\text{eff}}}{B_{\text{net}}} \]
+  <p>
+    <strong>代入真实硬件 H100（NVLink 单向约 450 GB/s，bf16 有效算力约 500 TFLOPs/s）</strong>：
+  </p>
+  \[ c \;\ge\; \frac{5 \times 10^{14}\text{ FLOP/s}}{4.5 \times 10^{11}\text{ B/s}} \approx 1111\text{ tokens} \]
+  <p>
+    <strong>Aha 结论</strong>：只要每张卡分到的序列切片 \(c \ge 1111\)（例如 128K 序列切 8 张卡，每卡 \(c = 16384 \gg 1111\)），<strong>算力是二次方 \(O(c^2)\) 增长而通信只是线性 \(O(c)\) 增长</strong>——序列越长，Ring Attention 的通信隐藏反而越轻松！
+  </p>
+</section>
+
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>因果掩码的致命陷阱与 Zig-Zag（蛇形）负载均衡</h4>
+  <p>
+    如果按顺序把前 1/8 句子放 GPU 0、最后 1/8 放 GPU 7，由于自回归因果掩码（只能看前面的 Token），GPU 0 的注意力矩阵几乎全是空的，算力只有 GPU 7 的 <strong>\(1/15\)</strong>——7 张卡全在干等 GPU 7！
+  </p>
+  <p>
+    <strong>真实工程解法（Zig-Zag Ring Attention，Llama 3.1 标配）</strong>：把序列切成 \(2P\) 块，首尾配对分给每张卡——例如 \(P=4\)（8 块 \(0..7\)）时，GPU 0 拿 <code>(块 0, 块 7)</code>、GPU 1 拿 <code>(块 1, 块 6)</code>、GPU 2 拿 <code>(块 2, 块 5)</code>、GPU 3 拿 <code>(块 3, 块 4)</code>。
+    每一对的平均位置正好都是 \(3.5\)，每张卡的有效下三角计算面积<strong>严格相等</strong>，负载不均瞬间归零！
+  </p>
 </section>
 
 <div class="quiz">
@@ -365,6 +431,20 @@ COURSE.register({
   </ul>
   <p class="why">
     AdamW 全量优化器状态总大小为 \(12 \times 70\text{B} = 840\text{GB}\)。总 GPU 数为 \(N_{\text{gpu}} = TP \times PP \times DP = 8 \times 4 \times 8 = 256\)。开启 ZeRO-1 后，优化器状态在全集群 256 张卡上均匀分片：\(M_{\text{opt}} = 840\text{GB} / 256 \approx 3.28\text{GB}\)。相比未分片时的 \(840 / (8 \times 4) = 26.25\text{GB}\)，显存大幅降低。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 6</div>
+  <p class="q">在带因果掩码（Causal Mask）的 Ring Attention 中，为什么要把序列切成 \(2P\) 块再首尾配对（Zig-Zag 分配）给 \(P\) 张 GPU，而不是按顺序每张卡连续分 \(1/P\)？</p>
+  <ul class="opts">
+    <li>因为 GPU 显存不支持存储连续的 Token 下标</li>
+    <li data-ok>因为因果掩码是下三角矩阵，顺序切分会让靠前的 GPU 几乎无事可做、靠后的 GPU 承担绝大部分计算；首尾配对后每张卡的下三角计算面积严格相等，彻底消除气泡等待</li>
+    <li>因为首尾配对可以省去在线 Softmax 的归一化步骤</li>
+    <li>因为 NVLink 硬件只支持双向偶数编号传输</li>
+  </ul>
+  <p class="why">
+    按顺序切分时，第 1 个块只能看到自己（面积最小），最后一个块要看前面所有块（面积最大），导致严重的木桶效应。Zig-Zag 将第 \(i\) 块与第 \(2P-1-i\) 块配对到同一张卡，每张卡的总有效注意力计算量完全一致，这是 Llama 3.1 405B 等长上下文训练的标准做法。
   </p>
 </div>
 

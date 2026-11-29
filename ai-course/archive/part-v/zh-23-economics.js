@@ -344,6 +344,74 @@ COURSE.register({
 
 
 
+<h3>5. 信息论第一性原理：为什么「预测下一个词」在数学上严格等价于「无损压缩」？</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：前面我们用 Chinchilla 算清了「固定算力下参数 \(N\) 和数据 \(D\) 的最优配比」。
+  <strong>本节只加一件事</strong>：退后一步追问最根本的问题——<strong>为什么单靠「预测下一个 Token」（最小化交叉熵），模型竟然能涌现出推理、写代码和物理直觉？</strong>
+  <strong>怎么读</strong>：把 Shannon 信源编码定理和最小描述长度（MDL）连成一条线，再手算一遍 <code>1.80 nats/token</code> 对应 <code>12.3 倍无损压缩</code>，你会彻底看穿「LLM 只是高级自动补全」这句话错在哪。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：
+</p>
+<ul>
+  <li><strong>DeepMind《Language Modeling Is Compression》（Delétang et al., ICLR 2024）</strong>：把纯文本预训练的 Chinchilla-70B 接上算术编码器（Arithmetic Coding），不经任何微调，直接拿去无损压缩 <strong>ImageNet 图像像素</strong>和 <strong>LibriSpeech 音频波形</strong>——结果 Chinchilla-70B 的压缩率竟然击败了专门为图像和音频设计的 <strong>PNG（43.4% vs 58.5%）和 FLAC（16.4% vs 30.3%）</strong>！</li>
+  <li><strong>Hutter 奖（Hutter Prize）</strong>：早在 2006 年，理论计算机科学家 Marcus Hutter 就悬赏：谁能把 1 GB 英文维基百科（<code>enwik9</code>）无损压缩得越小，谁就越接近通用人工智能——因为<strong>极致的无损压缩迫使压缩器真正理解人类知识背后的因果规律</strong>。</li>
+</ul>
+
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻：交叉熵损失 = 每 Token 比特数——不可能靠「死背」把 10 TB 压进 100 GB！</h4>
+  <p>
+    很多人轻蔑地说：「大模型不就是高级自动补全、猜下一个词吗？」信息论给出了最锋利的反驳：
+  </p>
+  <p>
+    根据 <strong>Shannon 信源编码定理</strong>，只要你有一个自回归概率模型 \(p_\theta(x_t \mid x_{\lt t})\)，配上经典的<strong>算术编码（Arithmetic Coding）</strong>，就能把任意一段文本 \(x_{1:T}\) <em>一比特不差地无损压缩</em>成二进制流，且压缩后的总比特长度严格等于负对数似然（以 2 为底）：
+  </p>
+  \[ L_{\text{bits}}(x_{1:T}) \;=\; \sum_{t=1}^{T} -\log_2 p_\theta(x_t \mid x_{\lt t}) \;=\; \frac{T}{\ln 2}\,\mathcal{L}_{\text{CE}} \]
+  <p>
+    <strong>现在停下来想一秒（Aha！）</strong>：
+    假设训练集有 <strong>10 TB</strong> 的数学论文、代码仓库、历史书和物理教材，而模型的权重只有 <strong>100 GB</strong>（压缩了 100 倍）。
+    你怎么可能把 10 TB 的东西塞进 100 GB 的盒子里，还能精准预测下一个词、把每个词压缩到极少比特？
+    <strong>你根本背不下来！唯一的办法，就是强迫神经网络去发现数据背后最简短的「生成规律」</strong>——语法规则、代数恒等式、函数调用逻辑、牛顿力学与人类常识！
+  </p>
+  <p>
+    这正是统计学里的<strong>最小描述长度原则（MDL, Minimum Description Length）</strong>：
+  </p>
+  \[ L_{\text{total}} \;=\; \underbrace{L(\theta)}_{\text{model bits}} \;+\; \underbrace{L(\text{Data} \mid \theta)}_{\text{data residual bits}} \]
+  <p>
+    回头再看第 3 节的 <strong>Chinchilla 缩放律</strong>，一切突然贯通了：模型太小，\(L(\theta)\) 小但压不动数据（\(L(\text{Data}\mid\theta)\) 很大）；模型太大而数据太少，权重本身太大反而浪费比特——<strong>智能压缩与缩放律，本质上是同一座信息论冰山的两面</strong>！
+  </p>
+</section>
+
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>手算换算：验证损失 \(\mathcal{L}_{\text{CE}} = 1.80\text{ nats/token}\) 是多少倍无损压缩？</h4>
+  <p>
+    假设一个英文 LLM 在验证集上的交叉熵损失为 \(\mathcal{L}_{\text{CE}} = 1.80\text{ nats/token}\)（自然对数底 \(e\)），Tokenizer 平均每个 Token 覆盖 <strong>4 个 UTF-8 字节</strong>（原始未压缩文本每字节 8 bits，即每 Token 占 \(4 \times 8 = 32\text{ bits}\)）：
+  </p>
+  <ol>
+    <li><strong>把 nats 换算成 bits（除以 \(\ln 2 \approx 0.6931\)）</strong>：
+      \[ H_{\text{token}} = \frac{1.80}{0.6931} \approx \mathbf{2.60\text{ bits / token}} \]
+    </li>
+    <li><strong>换算成每字节比特数（bpb, bits per byte，跨不同 Tokenizer 公平对比的黄金指标）</strong>：
+      \[ \mathrm{bpb} = \frac{2.60\text{ bits/token}}{4\text{ bytes/token}} = \mathbf{0.65\text{ bits / byte}} \]
+    </li>
+    <li><strong>计算无损压缩率</strong>：原始每字节 8 bits，压缩后只要 0.65 bits，压缩倍数为：
+      \[ \text{Compression Ratio} = \frac{8}{0.65} \approx \mathbf{12.3\times} \]
+    </li>
+  </ol>
+  <p>
+    <strong>现实对照</strong>：传统通用压缩软件 <code>gzip</code> 压同一份英文文本大约只有 <strong>2.8×（~2.85 bpb）</strong>，而验证损失 1.80 的 LLM 直接压到 <strong>12.3×（0.65 bpb）</strong>——多压出来的这 4 倍多空间，全都是模型内部「世界模型」对语义、常识和逻辑结构的真实理解！
+  </p>
+</section>
+
+<table class="tbl small">
+  <thead><tr><th>压缩 / 建模方法</th><th>典型英文文本 bpb（越低越好）</th><th>无损压缩倍数</th><th>背后的结构能力</th></tr></thead>
+  <tbody>
+    <tr><td><strong>未压缩 ASCII / UTF-8</strong></td><td>8.00 bpb</td><td>1.0×</td><td>无任何统计建模</td></tr>
+    <tr><td><strong>gzip (LZ77 + Huffman)</strong></td><td>~2.85 bpb</td><td>~2.8×</td><td>只能抓局部重复字符串（纯表面模式匹配）</td></tr>
+    <tr><td><strong>现代 7B–70B LLM + 算术编码</strong></td><td>~0.55 – 0.70 bpb</td><td>~11× – 14.5×</td><td>隐含语法、语义、推理链与跨领域世界知识</td></tr>
+  </tbody>
+</table>
+
 <div class="quiz">
 
   <div class="qlabel">自测 · 1</div>
@@ -451,6 +519,34 @@ COURSE.register({
   </p>
 
 </div>
+<div class="quiz">
+  <div class="qlabel">自测 · 4</div>
+  <p class="q">为什么说比较两个使用<strong>不同 Tokenizer（词表大小不同）</strong>的语言模型时，不能直接比「每 Token 交叉熵（nats/token）」，而应该换算成 <strong>bpb（bits per byte）</strong>？</p>
+  <ul class="opts">
+    <li>因为 bpb 总是比交叉熵数字更大，方便写进论文</li>
+    <li data-ok>因为大词表把更多字符合并成单个 Token，每 Token 包含的字节数更多、单步预测更难，直接比每 Token 损失不公平；换算成每原始字节的比特数（bpb）才能在绝对信息论尺度下公平对比压缩能力</li>
+    <li>因为 bpb 不依赖对数函数</li>
+    <li>因为只有中文模型才能算 nats/token</li>
+  </ul>
+  <p class="why">
+    每 Token 交叉熵受分词粒度严重影响（例如把两个词拼成一个 Token，每 Token 损失自然升高，但每字节信息量可能反而更低）。用 \(\mathrm{bpb} = \frac{\mathcal{L}_{\text{CE}}}{\ln 2 \cdot \text{bytes/token}}\) 统一到「每原始字节比特数」，才对应真实的无损压缩率。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 5</div>
+  <p class="q">某英文语言模型验证损失为 \(\mathcal{L}_{\text{CE}} = 1.386\text{ nats/token}\)（提示：\(\ln 2 \approx 0.693\)），平均每 Token 占 4 字节。配合算术编码后，其对应的 bpb 与无损压缩倍数最接近？</p>
+  <ul class="opts">
+    <li>2.00 bpb，压缩 4×</li>
+    <li>1.00 bpb，压缩 8×</li>
+    <li data-ok>0.50 bpb，压缩 16×</li>
+    <li>0.25 bpb，压缩 32×</li>
+  </ul>
+  <p class="why">
+    先换算每 Token 比特数：\(1.386 / 0.693 = 2.00\text{ bits/token}\)；除以 4 字节/Token 得 \(\mathrm{bpb} = 2.00 / 4 = 0.50\text{ bits/byte}\)；原始每字节 8 bits，故无损压缩倍数为 \(8 / 0.50 = 16\times\)。
+  </p>
+</div>
+
 
 `
 

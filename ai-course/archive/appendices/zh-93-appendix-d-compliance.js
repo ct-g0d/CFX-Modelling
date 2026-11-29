@@ -3,8 +3,8 @@ COURSE.register({
   id: "appD",
   part: 9,
   num: "D",
-  title: "附录 D · 合规、安全与学术诚信",
-  en: "Appendix D — Compliance & Integrity",
+  title: "附录 D · 合规",
+  en: "Appendix D · Compliance",
   minutes: 25,
   tags: ["附录", "风险", "合规"],
   body: String.raw`

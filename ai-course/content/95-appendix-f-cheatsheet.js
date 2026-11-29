@@ -3,8 +3,8 @@ COURSE.register({
   id: "appF",
   part: 9,
   num: "F",
-  title: "附录 F · 速查手册（通读之后当工具书用）",
-  en: "Appendix F — Reference Cheat Sheet",
+  title: "附录 F · 速查手册",
+  en: "Appendix F · Cheat Sheet",
   minutes: 15,
   tags: ["速查", "参考", "工具书"],
   body: String.raw`
@@ -138,13 +138,13 @@ COURSE.register({
 <table class="tbl small">
   <thead><tr><th>显存规格</th><th>硬件平台</th><th>从零预训练（从 Scratch）</th><th>开源基座微调（QLoRA）</th></tr></thead>
   <tbody>
-    <tr><td><strong>16 GB</strong></td><td>Kaggle（单卡 T4 16GB / 双卡 32GB）</td><td>15M ~ 45M miniGPT（收敛快，&lt;15分钟）</td><td>0.5B ~ 1.5B（4-bit QLoRA，显存占用 &lt;4GB）</td></tr>
-    <tr><td><strong>2 × 16 GB</strong></td><td>Kaggle（T4 ×2）</td><td>45M ~ 125M miniGPT（小规模语料探索）</td><td>3B ~ 7B（QLoRA，需配合梯度检查点）</td></tr>
+    <tr><td><strong>16 GB</strong></td><td>云端平台（单卡 T4 16GB / 双卡 32GB）</td><td>15M ~ 45M miniGPT（收敛快，&lt;15分钟）</td><td>0.5B ~ 1.5B（4-bit QLoRA，显存占用 &lt;4GB）</td></tr>
+    <tr><td><strong>2 × 16 GB</strong></td><td>云端平台（T4 ×2）</td><td>45M ~ 125M miniGPT（小规模语料探索）</td><td>3B ~ 7B（QLoRA，需配合梯度检查点）</td></tr>
     <tr><td><strong>8 ~ 12 GB</strong></td><td>本地显卡（RTX 3060/4060）</td><td>5M ~ 15M miniGPT（本地单步调试与验证）</td><td>0.5B（4-bit QLoRA，本地快速训练）</td></tr>
   </tbody>
 </table>
 <p class="cm">
-  <strong>核心原则</strong>：在云端训练，Checkpoint 一定要外存到 Google Drive 或 Hugging Face Hub，别只留在实例里；详见<a href="#m24">模块 24（断点续训与检查点）</a>。
+  <strong>核心原则</strong>：在云端训练，Checkpoint 一定要外存到 Google Drive 或 Hugging Face Hub，别只留在实例里；详见附录 F。
 </p>
 <h3>7. 命令速查</h3>
 <pre><code><span class="cm"># git（实验管理）</span>
@@ -159,10 +159,10 @@ pip install -U transformers datasets trl peft accelerate bitsandbytes
 huggingface-cli login
 huggingface-cli upload &lt;repo&gt; ./out-sft/final .
 
-<span class="cm"># Colab / 环境检查</span>
+<span class="cm"># 云端实例 / 环境检查</span>
 !nvidia-smi                          <span class="cm"># 拿到什么卡</span>
 import jax; print(jax.devices())     <span class="cm"># TPU/多设备是否可用</span>
-import os; os.makedirs('/kaggle/working/ckpts', exist_ok=True)  # Kaggle 持久输出目录  <span class="cm"># 检查点落盘</span>
+import os; os.makedirs('/working/ckpts', exist_ok=True)  # 云端平台 持久输出目录  <span class="cm"># 检查点落盘</span>
 
 <span class="cm"># 最小训练骨架（PyTorch）</span>
 opt.zero_grad(); loss = model(x, labels=y).loss
@@ -192,8 +192,8 @@ loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.st
     <tr><td>CP4 预测对音频</td><td>客观指标 + 听测对照</td><td><a href="#m9">09</a></td></tr>
     <tr><td>CP5 成对适配</td><td>特征提取（你的「tokenizer」）</td><td><a href="#m2">02</a></td></tr>
     <tr><td>CP6 证据与局限</td><td>分组 CV、效应量、盲测</td><td><a href="#m9">09</a></td></tr>
-    <tr><td>CP7 学习实验</td><td>只学一个低维参数并严格比较</td><td><a href="#m9">09</a>、<a href="#appB">附录 B · E7</a></td></tr>
-    <tr><td>CP8 成品与辩护</td><td>一键复现 + 答辩稿</td><td><a href="#m25">25</a>、<a href="#m29">29</a></td></tr>
+    <tr><td>CP7 学习实验</td><td>只学一个低维参数并严格比较</td><td><a href="#m9">09</a>、附录 F</td></tr>
+    <tr><td>CP8 成品与辩护</td><td>一键复现 + 答辩稿</td><td>附录 F、附录 F</td></tr>
   </tbody>
 </table>
 
@@ -280,7 +280,7 @@ loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.st
 
 <div class="quiz">
   <div class="qlabel">自测 · 用这张表回答</div>
-  <p class="q">7B 模型：bf16 权重 14 GB，int4 权重 3.85 GB，QLoRA 静态总量约 4.4 GB。在 16 GB 的 Kaggle T4 上微调，结论是？</p>
+  <p class="q">7B 模型：bf16 权重 14 GB，int4 权重 3.85 GB，QLoRA 静态总量约 4.4 GB。在 16 GB 的 16GB 显存 上微调，结论是？</p>
   <ul class="opts">
     <li>三条都行，把学习率调小就能装下</li>
     <li data-ok>只有 QLoRA 进得去：全参静态 112 GB 是 16 GB 的 7 倍，int4 推理不等于能训练</li>

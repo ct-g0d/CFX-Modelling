@@ -3,8 +3,8 @@ COURSE.register({
   id: "m3",
   part: 1,
   num: "03",
-  title: "注意力机制：一次可微分的检索",
-  en: "Attention — Differentiable Retrieval",
+  title: "注意力机制",
+  en: "Attention",
   minutes: 35,
   tags: ["核心", "数学", "必做"],
   body: String.raw`
@@ -365,18 +365,7 @@ COURSE.register({
 </div>
 
 <h3>7. 几何验算：因果注意力的三大守恒自查</h3>
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>逐行剖析：最小 PyTorch 多头因果注意力</h4>
-<p>
-  <strong>张量几何自查清单：因果自注意力层必须恒成立的三大守恒律</strong>
-</p>
-<ol>
-  <li><strong>行概率守恒律（Row-Sum Invariant）</strong>：注意力权重矩阵 \(A \in \mathbb{R}^{T \times T}\) 的任意一行之和严格满足 \(\sum_{j=1}^T A_{ij} = 1.0\)。若行和不为 1，必然是 Softmax 归一化轴指定错误。</li>
-  <li><strong>因果严格零泄漏（Strict Upper-Triangular Zero）</strong>：对于所有满足 \(j > i\) 的元素，必定恒有 \(A_{ij} = 0.0\)。只要上三角出现哪怕 \(10^{-6}\) 的非零值，自回归解码就会产生信息穿越偷看未来。</li>
-  <li><strong>维度闭环守恒（Dimension Invariance）</strong>：输入序列的隐藏维度为 \(d\)，经 \(H\) 个头拆解为 \(d_h = d/H\)，最终必须满足 \(H \times d_h = d\)，且拼接后输出维度必须与残差流维度严格等长（同为 \(d\)），否则残差相加（Residual Addition）将无法执行。</li>
-</ol>
-  <p>记录三项：输出形状、上三角最大绝对值、每行和偏离 1 的最大值。再把 \(d_h\) 从 4 改成 6，确认 \(C\) 不变而头内宽度改变。</p>
-</section>
+
 
 <section class="blk blk-eco">
   <h4><span class="ic">◈</span>以后接到这类项目时：以 Crossfade 为例，不要直接变成 attention map</h4>
@@ -386,7 +375,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>7.5 KV cache 账本：GQA-7B 32k 约 4.3GB，MHA 才会在 32k OOM</h3>
+<h3>8. 5 KV cache 账本：GQA-7B 32k 约 4.3GB，MHA 才会在 32k OOM</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经从几何角度验算过因果注意力的几条守恒。
   <strong>本节只加一件事</strong>：把公式换成显存账单——推理时 KV cache 到底占多少。
@@ -426,7 +415,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>8. 探究阶梯：从正确计算到反驳错误直觉</h3>
+<h3>9. 探究阶梯：从正确计算到反驳错误直觉</h3>
 <ol>
   <li>先写 \(B=2,T=5,C=12,h=3\) 的 Q、分数、输出形状，再打开代码核对。</li>
   <li>对分数 \((0,1,-\infty)\) 手算 softmax，并说明为什么未来位置权重严格为 0。</li>
@@ -483,7 +472,7 @@ COURSE.register({
   <p class="why">注意力适合内容检索，音频增益还需要单调、连续和能量约束；两者分层能保留可解释性并减少过拟合自由度。</p>
 </div>
 
-<h3>9. 旋转位置编码 (RoPE) 的复数几何</h3>
+<h3>10. 旋转位置编码 (RoPE) 的复数几何</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道注意力只看"两两有多像"，完全不关心谁在前谁在后。
   <strong>本节只加一件事</strong>：把位置信息塞进去——而且是用旋转，不是用相加。

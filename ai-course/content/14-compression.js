@@ -3,8 +3,8 @@ COURSE.register({
   id: "m14",
   part: 3,
   num: "14",
-  title: "压缩与合并：剪枝、稀疏、量化感知与模型融合",
-  en: "Compression & Model Merging",
+  title: "压缩与合并",
+  en: "Compression & Merging",
   minutes: 65,
   tags: ["高阶", "部署", "实用"],
   body: String.raw`
@@ -15,7 +15,7 @@ COURSE.register({
   这一模块要做的，是把「参数账 / 显存账 / 算力账 / 延迟账」四本账彻底分开算清楚。
 </p>
 
-<h3>0. 先判断压缩解决的是哪一个问题</h3>
+<h3>1. 先判断压缩解决的是哪一个问题</h3>
 <p>
   压缩的目标不是让模型“看起来更聪明”，而是在质量可接受的前提下减少<strong>显存、延迟、带宽或部署成本</strong>。
   如果模型本来就放得下、速度也够快，量化和剪枝只是在增加排障面；先测基线，再选压缩手段。
@@ -58,7 +58,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>1. 全景：六条路线各自压的是显存、算力还是延迟</h3>
+<h3>2. 全景：六条路线各自压的是显存、算力还是延迟</h3>
 <p class="bridge">
   <strong>接上一节</strong>：前面几章都在讲怎么把模型做大、跑得更快。
   <strong>本节只加一件事</strong>：反方向的问题——把模型压小，而且要先分清压的到底是显存、算力还是延迟。
@@ -126,7 +126,7 @@ COURSE.register({
   它不是最优雅的压缩方法，但它是最划算的。把这句记住，后面所有取舍都有了参照系。
 </p>
 
-<h3>2. 剪枝：结构化与非结构化，以及「稀疏为什么常常不加速」</h3>
+<h3>3. 剪枝：结构化与非结构化，以及「稀疏为什么常常不加速」</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道六条路线里，剪枝切的是"矩阵的稠密度"。
   <strong>本节只加一件事</strong>：剪枝分成结构化和非结构化两类——而这两类的工程命运完全不同。
@@ -205,7 +205,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>3. 稀疏度与精度：一条经验曲线</h3>
+<h3>4. 稀疏度与精度：一条经验曲线</h3>
 <p>
   下面的表是<strong>量级参考</strong>，不是可以直接引用的精确数字。它的用途是帮你判断
   「我这个稀疏度大概落在安全区、可恢复区、还是崩溃区」，以及需要哪种方法。
@@ -233,7 +233,7 @@ COURSE.register({
   所以成熟的剪枝方案会给不同层分配<em>不同的稀疏度</em>，而不是全局一个数。
 </p>
 
-<h3>4. 数学内核：手算一次剪枝的四本账</h3>
+<h3>5. 数学内核：手算一次剪枝的四本账</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道剪枝属于六条路线里的哪一条。
   <strong>本节只加一件事</strong>：把剪枝的四本账算清楚——参数、显存、算力、精度。
@@ -314,7 +314,7 @@ COURSE.register({
   以及为了保住精度必须付的重训预算。这些都不在「参数少了多少」这个数字里。
 </p>
 
-<h3>5. QAT 与 PTQ：什么时候必须「边训练边量化」</h3>
+<h3>6. QAT 与 PTQ：什么时候必须「边训练边量化」</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经算过剪枝的四本账。
   <strong>本节只加一件事</strong>：量化里最重要的一组区分——一边训练一边量化，还是训练完再量化。
@@ -384,7 +384,7 @@ COURSE.register({
   才进入 QAT。这条顺序能省下大量算力。
 </p>
 
-<h3>5.5 Charles 草稿纸演算区：从 OBS、GPTQ 二阶补偿到 AWQ 激活感知保护</h3>
+<h3>7. 5 Charles 草稿纸演算区：从 OBS、GPTQ 二阶补偿到 AWQ 激活感知保护</h3>
 <p>
   给 Charles 的数学草稿纸：在工业界大模型量化中，朴素的 Round-to-Nearest（就近取整）会让量化误差逐步累积，精度掉得很快。
   为了在 4-bit 甚至更低位宽下保住模型的推理能力，需要从<strong>二阶损失敏感度</strong>与<strong>激活离群通道保护</strong>这两个几何视角做代数推演。
@@ -608,7 +608,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>6. 模型合并与 MoE upcycling：把权重当作可运算的对象</h3>
+<h3>8. 模型合并与 MoE upcycling：把权重当作可运算的对象</h3>
 <p class="bridge">
   <strong>接上一节</strong>：前面几条路线都在做减法——砍权重、降精度、压秩。
   <strong>本节只加一件事</strong>：一个反方向的操作——把多个模型的权重直接相加减。
@@ -742,34 +742,9 @@ COURSE.register({
   所以它是「大规模训练场景的武器」，不是「单卡部署的武器」。
 </p>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：剪枝 / 量化 / 合并的三条账（CPU 可跑，几分钟）</h4>
-  <p>
-    这个实验完全自包含：现场训练一个极小的语言模型，然后对同一个模型做三种压缩，
-    分别量出「质量、字节数、墙钟时间」。跑完你会亲眼看到「参数变少 ≠ 变快」。
-  </p>
-<p>\[ M_{i, j} = \mathbb{I}(|W_{i, j}| \ge \tau_k), \quad W_{\text{pruned}} = W \odot M, \quad \tilde{W} = S \cdot (W_q - Z) \]</p>
-  <p><strong>要记录并解释的四件事：</strong></p>
-  <p>
-    <strong>①</strong> 剪枝后 loss 涨了多少？非零元素少了一半，但<em>字节数一点没变</em>——
-    因为置零不改变稠密张量的存储。
-  </p>
-  <p>
-    <strong>②</strong> CSR 估算比稠密更大。这正是手算那一节里 16.9 GB 的来源。
-  </p>
-  <p>
-    <strong>③</strong> dense matmul 与 90% 稀疏 matmul 的耗时几乎相同。
-    这就是「稀疏 ≠ 加速」在你自己机器上的直接证据。
-  </p>
-  <p>
-    <strong>④</strong> 合并后的模型在任务 1 和任务 2 上<em>都不如</em>各自专用的模型，
-    但通常<em>都优于基座</em>。这就是合并的真实价值：
-    不是「一个模型打败两个」，而是「用一个模型的成本，拿到两个任务的大部分能力」。
-    顺手把 \(\lambda\) 调到 1.5 试试，你会看到它开始崩——这就是「拉出低误差盆地」的样子。
-  </p>
-</section>
 
-<h3>7. 三本账：同一个 7B 模型算三遍（fp16 / int8 / int4）</h3>
+
+<h3>9. 三本账：同一个 7B 模型算三遍（fp16 / int8 / int4）</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道权重可以相加减、多个模型怎么合成一个。
   <strong>本节只加一件事</strong>：把同一个 7B 模型在 fp16 / int8 / int4 下算三本账——权重、KV、延迟。
@@ -880,7 +855,7 @@ COURSE.register({
   模块 21 第 7 节会用同一套式子做架构选型。
 </p>
 
-<h3>8. 该不该压：先看卡在哪，再选手段</h3>
+<h3>10. 该不该压：先看卡在哪，再选手段</h3>
 <p class="bridge">
   <strong>接上一节</strong>：三本账你都算清了。
   <strong>本节只加一件事</strong>：回答"我到底该不该压"——先看卡在哪，再选手段。
@@ -993,47 +968,14 @@ COURSE.register({
   </tbody>
 </table>
 
-<h3>9. 二十分钟量出「掉了多少精度」</h3>
+<h3>11. 二十分钟量出「掉了多少精度」</h3>
 <p>
   压缩最容易糊弄的一步是评估：很多人只测几条自己写的样例，看到「还能答」就上线了。
   正确做法是<strong>固定一份评测文本，量化前后各跑一次困惑度</strong>，再额外跑一个长尾子集。
   下面这个脚本不到 20 行 CPU 上就能看到趋势；换成 7B 只需要改一个字符串。
 </p>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>30 分钟最小实现：量出 int4 相对 bf16 掉了多少</h4>
-  <p>
-    先准备一个 <code>eval.txt</code>：把你自己业务里 100 条左右的文本拼在一起（音频项目的报告、
-    标注说明、领域文档都行）。<strong>不要用训练集</strong>，否则量出来的是记忆而不是泛化。
-  </p>
-<p>\[ \text{Memory}_{\text{KV}} = 2 \times B \times L \times H_{\text{kv}} \times d_h \times T \times \text{bytes\_per\_elem} \]</p>
-  <p>
-    <code>load_in_4bit=True</code> 走的是 bitsandbytes 的 NF4 路径；环境没有 CUDA 时，
-    可以换成 PyTorch 原生的 torchao 量化 API，脚本结构与上面完全相同（只换掉加载那两行）。
-    想更严格一点，就把 <code>eval.txt</code> 换成长尾内容再跑一次。
-  </p>
-  <p><strong>要记录并解释的三个数字：</strong></p>
-  <p>
-    <strong>① 全量 <code>delta</code>。</strong>同一个模型、同一份文本，int4 相对 bf16 的困惑度差。
-    量级参考：好的 4-bit 方案通常落在 0.1–0.5 之间（第 5 节引用的 torchao 实测是 0.63：9.1477 到 9.7745）。
-    这个数字本身不是好坏的判据，<em>要和你的任务指标一起看</em>。
-  </p>
-  <p>
-    <strong>② 压缩比 <code>MB(bf16) / MB(int4)</code>。</strong>用它去对照 7.1 的表：理论上是 3.76×，
-    实测明显偏低，说明有些层（embedding、归一化、输出头）没有被量化。
-    <em>这一条最常被忽略</em>：只量化 Linear 层时 embedding 与 LM head 还在 fp16，实际收益会低于 3.76×。
-  </p>
-  <p>
-    <strong>③ 长尾子集上的 <code>delta</code>。</strong>把 <code>eval.txt</code> 换成你的长尾内容再跑一次。
-    如果全量 delta 是 0.2、长尾是 2.0，这个量化方案对你就不可用——
-    而只跑全量评测的人会得出完全相反的结论。
-  </p>
-  <p>
-    <strong>别忘了任务级指标。</strong>困惑度只衡量「预测下一个 token」，
-    对生成质量、指令跟随、回归误差都不敏感。压缩前后必须再跑一遍模块 09 的那套任务指标，
-    并额外报「成对偏好胜率」这类相对指标。
-  </p>
-</section>
+
 
 <section class="blk blk-eco">
   <h4><span class="ic">◈</span>以后接到这类项目时：以 crossfade 为例，要不要压？（你以后可以照此判断）</h4>

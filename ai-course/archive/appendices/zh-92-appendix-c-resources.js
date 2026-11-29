@@ -3,8 +3,8 @@ COURSE.register({
   id: "appC",
   part: 9,
   num: "C",
-  title: "附录 C · 资源地图与阅读路径",
-  en: "Appendix C — Resource Map",
+  title: "附录 C · 资源地图",
+  en: "Appendix C · Resources",
   minutes: 90,
   tags: ["附录", "资源", "阅读路径"],
   body: String.raw`

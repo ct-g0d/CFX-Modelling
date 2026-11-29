@@ -3,8 +3,8 @@ COURSE.register({
   id: "m4",
   part: 1,
   num: "04",
-  title: "Transformer 的解剖学：参数、FLOPs 与显存都花在哪",
-  en: "Transformer Anatomy — Parameters, FLOPs, Memory",
+  title: "Transformer 的解剖学",
+  en: "Transformer Anatomy",
   minutes: 35,
   tags: ["核心", "数学", "必做"],
   body: String.raw`
@@ -121,29 +121,7 @@ COURSE.register({
   </div>
 </div>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">✎</span>草稿纸演算：残差流、RMSNorm 与 SwiGLU</h4>
-  <p><strong>前置定义。</strong>欧氏空间 \(\mathbb{R}^d\) 中的向量用方括号列出坐标；仿射变换写成 \(y=Ax+b\)；残差流在每个子层后做向量相加；RMSNorm 只按坐标平方的平均值缩放向量：</p>
-  \[ \mathrm{RMS}(x)=\sqrt{\frac{1}{d}\sum_{i=1}^{d}x_i^2+\varepsilon},\qquad \mathrm{RMSNorm}(x)=\frac{x}{\mathrm{RMS}(x)}\odot\gamma \]
-  <p>
-    <strong>符号桥梁：什么是 \(\odot\)？</strong>
-    \(\odot\) 是数学中的 <strong>Hadamard 积（逐元素相乘，Element-wise Product）</strong>，
-    即两个相同长度的向量，对应位置上的数字各自相乘，例如 \([2, 3] \odot [4, 5] = [8, 15]\)。
-    这里的 \(\gamma\) 是一个可学习的缩放参数向量，用来让网络自由调节每个维度的增益。
-  </p>
-  <p><strong>1. 残差流与 RMSNorm 的手算。</strong>取 \(x=[2.0,-1.0,3.0]\)，先平方并求平均：</p>
-  \[ x_1^2+x_2^2+x_3^2=4+1+9=14,\qquad \frac{14}{3}=4.6667 \]
-  \[ \mathrm{RMS}(x)=\sqrt{14/3}\approx2.1602 \]
-  <p>先令可学习缩放 \(\gamma=[1,1,1]\)，忽略很小的 \(\varepsilon\)，逐坐标相除：</p>
-  \[ \mathrm{RMSNorm}(x)\approx[2/2.1602,-1/2.1602,3/2.1602]=[0.9258,-0.4629,1.3887] \]
-  <p>若子层输出为 \(F=[0.1,-0.2,0.3]\)，残差相加就是 \(x+F=[2.1,-1.2,3.3]\)。RMSNorm 不计算均值，也不做减均值的平移；LayerNorm 还要先求 \(\mu\)，再计算方差并做 \(x-\mu\)，所以 RMSNorm 少了一次均值归约和一次逐坐标平移。</p>
-  <p><strong>2. SwiGLU 门控前馈的手算。</strong>取 \(x=[1,2]\)，令 \(W_{\text{gate}}=I\)、\(W_{\text{up}}=\begin{bmatrix}0&1\\1&0\end{bmatrix}\)、\(W_{\text{down}}=I\)。于是</p>
-  \[ g=W_{\text{gate}}x=[1,2],\qquad u=W_{\text{up}}x=[2,1] \]
-  \[ \mathrm{SiLU}(z)=\frac{z}{1+e^{-z}},\qquad \mathrm{SiLU}(g)\approx[0.7311,1.7616] \]
-  \[ \mathrm{SiLU}(g)\odot u\approx[0.7311\times2,1.7616\times1]=[1.4622,1.7616] \]
-  \[ \mathrm{SwiGLU}(x)=W_{\text{down}}\big(\mathrm{SiLU}(g)\odot u\big)\approx[1.4622,1.7616] \]
-  <p>门控支路决定每个通道放大或压低多少，上升支路提供待筛选的特征，最后由下降矩阵投回残差流维度。</p>
-</section>
+
 
 <h3>2. 参数量公式：\(12 L d^2 + |\mathcal{V}| d\)</h3>
 <p class="bridge">
@@ -405,62 +383,9 @@ COURSE.register({
 </section>
 
 <h3>9. 30 分钟最小实现：验证一个 block 没有偷看未来</h3>
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>几何推演：Transformer 残差流的三大维度不变量</h4>
-  <p>
-    Transformer 堆叠很深，主干信息流可以看成一条穿过所有层的<strong>残差高速公路（Residual Highway）</strong>。它必须满足下面几条守恒：
-  </p>
-  <table class="tbl">
-    <thead>
-      <tr><th>校验维度</th><th>严格不变量</th><th>物理工程意义</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>1. 形状守恒</td><td>输入与输出形状严格为 \([B, T, d]\)</td><td>保证前后层残差能够无阻碍直接逐项相加（\(x_{l+1} = x_l + \Delta x\)）</td></tr>
-      <tr><td>2. 序列独立</td><td>\(T\) 轴变化不改变通道 \(d\)</td><td>模型天然支持任意可变长度推理，无需重新构建网络权重</td></tr>
-      <tr><td>3. 范数稳定</td><td>每层输出模长 \(\|\Delta x\| / \|x\| \ll 1\)</td><td>残差分支的更新量仅充当微小扰动，防止深层信号弥散或梯度爆炸</td></tr>
-    </tbody>
-  </table>
-</section>
 
-<div class="acc" data-t="纸笔算一算：手算迷你 Transformer 参数量与 T4 显存" data-badge="动笔">
-  <div class="acc-body">
-    <p><strong>题目背景</strong>：在 Google Colab 单张 T4（16GB 显存）上从零预训练一个小型自回归模型。拿出草稿纸，估算以下结构的静态显存开销：</p>
-    <p>
-      模型超参数：层数 \(L = 6\)，隐藏维度 \(d = 384\)，词表大小 \(|\mathcal{V}| = 10{,}000\)，FFN 中间维度 \(d_{ff} = 4d = 1536\)。采用权重绑定（Embedding 与输出投影共享）。
-    </p>
-    <ol>
-      <li><strong>词嵌入层参数量</strong>：
-        \[ N_{\text{emb}} = |\mathcal{V}| \times d = 10{,}000 \times 384 = 3{,}840{,}000 \approx 3.84\text{ M} \]
-      </li>
-      <li><strong>单个 Transformer 块（Block）的参数量</strong>：
-        <ul>
-          <li>注意力层：\(W_q, W_k, W_v, W_o\) 共 4 个 \(d \times d\) 矩阵：
-            \[ 4 \times d^2 = 4 \times 384^2 = 589{,}824 \]
-          </li>
-          <li>前馈网络（FFN）：\(W_1 (d \to 4d)\) 与 \(W_2 (4d \to d)\) 共 2 个矩阵：
-            \[ 2 \times (d \times 4d) = 8 d^2 = 8 \times 384^2 = 1{,}179{,}648 \]
-          </li>
-          <li>单层核心参数总和（忽略微量 LayerNorm 偏置）：
-            \[ 4 d^2 + 8 d^2 = 12 d^2 = 12 \times 384^2 = 1{,}769{,}472 \approx 1.77\text{ M} \]
-          </li>
-        </ul>
-      </li>
-      <li><strong>6 层总参数量与全网参数量</strong>：
-        \[ N_{\text{blocks}} = 6 \times 1.7695\text{ M} \approx 10.62\text{ M} \]
-        \[ N_{\text{total}} = N_{\text{emb}} + N_{\text{blocks}} = 3.84\text{ M} + 10.62\text{ M} \approx 14.46\text{ M} \]
-      </li>
-      <li><strong>T4 显存占用心算（FP16 半精度训练）</strong>：
-        <ul>
-          <li>静态模型权重（2 字节/参数）：\(14.46\text{ M} \times 2\text{ B} \approx 28.9\text{ MB}\)</li>
-          <li>梯度反向传播（2 字节/参数）：\(28.9\text{ MB}\)</li>
-          <li>AdamW 优化器状态（fp32 主权重 4 字节 + 一阶动量 4 字节 + 二阶动量 4 字节 = 12 字节/参数）：\(14.46\text{ M} \times 12\text{ B} \approx 173.5\text{ MB}\)</li>
-          <li><strong>训练总静态显存</strong>：\(28.9 + 28.9 + 173.5 \approx 231.3\text{ MB}\)</li>
-        </ul>
-      </li>
-    </ol>
-    <p><em>复盘收获</em>：在拥有 16GB（\(16{,}384\text{ MB}\)）显存的 T4 上，14.5M 的模型静态占用只有 <strong>1.4%</strong>。剩下 15GB 以上的空间可以开大批次（Batch Size = 32 或 64），半小时内就能收敛。</p>
-  </div>
-</div>
+
+
 
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>

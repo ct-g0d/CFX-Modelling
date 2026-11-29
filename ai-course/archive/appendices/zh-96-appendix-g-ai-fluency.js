@@ -3,8 +3,8 @@ COURSE.register({
   id: "appG",
   part: 9,
   num: "G",
-  title: "附录 G · AI 素养课地图（厂商中立版）",
-  en: "Appendix G — AI Fluency Course Map",
+  title: "附录 G · AI 素养课地图",
+  en: "Appendix G · AI Fluency Map",
   minutes: 40,
   tags: ["附录", "资源", "AI 素养"],
   body: String.raw`
@@ -77,7 +77,7 @@ COURSE.register({
     <h5>第一组 · 基础与协作（01–04）</h5>
     <p><strong>解决「人和模型怎么配合」</strong>。适合刚接触、或者只会一问一答的人。
       产出是一张分工表：哪些步骤我做、哪些交给模型。</p>
-    <p>对应本课程：<a href="#m0">00 导读</a>、<a href="#m25">25 工程流水线</a>。</p>
+    <p>对应本课程：<a href="#m0">00 导读</a>、附录 B 实验手册。</p>
   </div>
   <div class="card">
     <h5>第二组 · 把 AI 接进系统（05–12）</h5>
@@ -96,7 +96,7 @@ COURSE.register({
     <h5>第四组 · 身份与教学落地（17–22）</h5>
     <p><strong>解决「我所在的组织或课堂怎么用」</strong>。是第三组按身份拆出来的落地篇：
       学生、小企业、非营利、教育者、K-12、培训者各有约束。</p>
-    <p>对应本课程：<a href="#m29">29 收束</a>、附录 D 合规与学术诚信。</p>
+    <p>对应本课程：附录 B 实验手册、附录 D 合规与学术诚信。</p>
   </div>
 </div>
 

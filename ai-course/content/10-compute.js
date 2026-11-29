@@ -8,9 +8,9 @@ COURSE.register({
 
   num: "10",
 
-  title: "真实大模型算力法则：Roofline 瓶颈模型、6N FLOPs 矩阵证明与 MFU 评测",
+  title: "算力法则",
 
-  en: "Real-world LLM Compute Scaling: Roofline Model, 6N FLOPs Matrix Proof & MFU Evaluation",
+  en: "Compute Scaling",
 
   minutes: 35,
 

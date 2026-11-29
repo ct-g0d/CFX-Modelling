@@ -3,8 +3,8 @@ COURSE.register({
   id: "m8",
   part: 2,
   num: "08",
-  title: "推理与部署：从采样参数到每百万 token 的成本",
-  en: "Inference, Serving & Cost",
+  title: "推理与部署",
+  en: "Inference & Serving",
   minutes: 35,
   tags: ["工程", "部署", "必做"],
   body: String.raw`
@@ -535,16 +535,7 @@ COURSE.register({
   </ol>
 </section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：量化与吞吐基准（完整版见附录 B · E8）</h4>
-<p><strong>4-bit NF4 低显存量化加载算子微核心演示：</strong></p>
-<p>\[ W_{\text{FP16}} \xrightarrow{\text{NF4 Quant}} W_{\text{4-bit}} + \text{absmax} \cdot c, \quad \text{Memory} \approx \frac{1}{4} \text{Memory}_{\text{FP16}} \]</p>
-<p>
-  <strong>逐行代数解析</strong>：底层将权重矩阵从 16-bit 压缩为 4-bit NF4 格式，显存占用直接缩减为原先的 \(\frac{1}{4}\)，让 1.5B 到 7B 这一档模型能稳稳装进消费级显卡或免费 T4（16GB）的显存里。
-</p>
-  <p>记录四件事：显存、tokens/s、输出质量是否肉眼可辨、以及首次加载时间。然后回答：
-  <em>如果你要部署一个每天 10 万次调用的服务，量化省下的钱和掉的质量哪个更值？</em></p>
-</section>
+
 
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>

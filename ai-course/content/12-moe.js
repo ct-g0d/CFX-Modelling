@@ -3,8 +3,8 @@ COURSE.register({
   id: "m12-moe",
   part: 3,
   num: "12",
-  title: "混合专家架构：稀疏门控、Top-k 路由与负载均衡",
-  en: "Mixture of Experts, Top-k Routing & Load Balancing",
+  title: "混合专家架构",
+  en: "Mixture of Experts",
   minutes: 40,
   tags: ["架构", "MoE", "高阶"],
   body: String.raw`
@@ -300,7 +300,7 @@ COURSE.register({
 
 <h3>5. 核心代数微算子：轻量级 Top-2 稀疏门控网络</h3>
 <p>
-  下面这个代数式把门控计算、Top-2 索引提取、重新归一化与辅助损失定义串在一起（可运行的 PyTorch 版本见附录 B 对应实验）：
+  下面这个代数式把门控计算、Top-2 索引提取、重新归一化与辅助损失定义串在一起（可运行的 PyTorch 版本见附录 F 对应实验）：
 </p>
 
 <p><strong>MoE 稀疏门控路由微算子演示：</strong></p>
@@ -317,6 +317,68 @@ COURSE.register({
     <li><strong>跨节点通信带宽是最容易忽略的一环</strong>：专家并行跨机器要频繁跑 All-to-All，跨机互联要是只有普通千兆网或 PCIe 4.0，通信延迟能把 MoE 省下来的算力全吃掉。</li>
   </ol>
 </section>
+
+<h3>6. 前沿进化：DeepSeekMoE 共享专家与无辅助损失负载均衡（Aux-Loss-Free）</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：第 3 节的辅助损失 \(\mathcal{L}_{\text{aux}}\) 虽然拦住了专家坍缩，但留下一个老大难矛盾——平衡项越强，主任务越掉点。
+  <strong>本节只加两件真正改变工业界格局的设计</strong>：<strong>细粒度 + 共享专家（Shared Experts）</strong>，以及 DeepSeek-V3 提出的<strong>无辅助损失动态偏置路由（Aux-Loss-Free Load Balancing）</strong>。
+  <strong>怎么读</strong>：重点体会「把负载均衡移出梯度之外」这一步——读完你会拍案叫绝。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：<strong>DeepSeek-V3（671B 总参数 / 37B 激活参数）</strong>每层配置了 <strong>256 个细粒度路由专家（每次选 Top-8）+ 1 个常驻共享专家</strong>，仅用约 2.788M H800 GPU 小时就训出了对标闭源旗舰的底座。它靠的就是下面两把手术刀：
+</p>
+
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻 1：为什么 Mixtral 8x7B 存在「知识冗余」？共享专家解开什么结？</h4>
+  <p>
+    想象一家只有 8 个大科室的医院（类似 Mixtral 的粗粒度 8 选 2）。每个科室看病时都得自己量血压、写病历、开基础退烧药——于是 <strong>8 个专家的权重里都重复塞满了英语语法、常见标点、基础逻辑这些通用知识</strong>，白白浪费参数容量！
+  </p>
+  <p>
+    <strong>DeepSeekMoE 的解法</strong>：把「公共基础设施」抽出来做成 <strong>常驻共享专家（Shared Experts）</strong>——无论什么 Token 进来，都<em>必定</em>走共享专家；同时把剩下的专家切得很细（比如 256 个小专家里选 8 个）。
+    于是共享专家承包全部通用语法与常识，256 个细粒度路由专家可以 100% 专精于细分知识（如 LaTeX 公式、Python 异步语法、化学反应机理），参数利用率大幅跃升。
+  </p>
+</section>
+
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻 2：无辅助损失均衡——为什么「收过路费」比「改导航地图」高明得多？</h4>
+  <p>
+    传统 Switch / GShard MoE 把 \(\alpha \mathcal{L}_{\text{aux}}\) 加进总损失里，本质上是在<strong>扭曲语言模型的梯度</strong>：为了凑齐负载均衡，反向传播会硬把原本擅长数学的 Token 推给写诗专家。\(\alpha\) 大了损性能，\(\alpha\) 小了又坍缩，永远走钢丝。
+  </p>
+  <p>
+    <strong>DeepSeek-V3 的核心洞察（把「选谁」和「给多少权重」彻底解耦！）</strong>：
+    给每个专家 \(i\) 维护一个<strong>不参与反向传播</strong>的动态标量偏置 \(b_i\)（初始为 0）：
+  </p>
+  <ul>
+    <li><strong>挑 Top-\(k\) 专家时，看加了偏置的分</strong>：\(\mathcal{T} = \mathrm{TopK}(s_i + b_i,\; k)\)，其中 \(s_i = \mathrm{sigmoid}(x W_{g,i})\)；</li>
+    <li><strong>算输出加权和时，只用纯净原分 \(s_i\)</strong>：\(g_i = \dfrac{s_i}{\sum_{j \in \mathcal{T}} s_j}\)（<strong>\(b_i\) 绝不混进输出权重，也不向模型回传任何干扰梯度！</strong>）；</li>
+    <li><strong>每训完一个 batch，按负载微调 \(b_i\)</strong>：若专家 \(i\) 本批过载（分到的 Token 超过均值），就把它的门槛压低一点 \(b_i \leftarrow b_i - \gamma\)；若专家 \(i\) 太闲，就抬高一点 \(b_i \leftarrow b_i + \gamma\)（典型更新步长 \(\gamma = 0.001\)）。</li>
+  </ul>
+  <p>
+    <strong>生活类比</strong>：这就像高速公路的<strong>动态潮汐收费</strong>——如果 1 号车道堵车，系统只把 1 号车道的通行费微微调高（\(b_1\) 变小），把边缘犹豫的车辆自然分流到空闲的 2 号车道；但道路本身的设计（语言模型梯度）和车速（纯净门控权重 \(s_i\)）完全不受污染！
+  </p>
+</section>
+
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>手算演示：动态偏置 \(b_i\) 如何无痛救活过载专家</h4>
+  <p>
+    设 \(E = 4,\; k = 1\)（Top-1 方便手算）。某 Token 对 4 个专家的纯净亲和分（Sigmoid 后）为：
+    \(s = [0.62,\; 0.58,\; 0.20,\; 0.15]\)。
+    当前专家 1 严重过载，控制器已将其偏置调至 \(b = [-0.10,\; +0.05,\; +0.03,\; +0.02]\)：
+  </p>
+  <ol>
+    <li><strong>计算路由决策分 \(s_i + b_i\)</strong>：\([0.52,\; \mathbf{0.63},\; 0.23,\; 0.17]\) → 选中<strong>专家 2</strong>（把原本差点挤进过载专家 1 的边缘 Token 平滑分流给了同样很擅长的专家 2，因为两者原分只差 0.04）。</li>
+    <li><strong>再看另一个「铁杆」Token</strong>：\(s' = [0.95,\; 0.20,\; 0.15,\; 0.10]\)。加上同一组偏置得 \([\mathbf{0.85},\; 0.25,\; 0.18,\; 0.12]\) → 依然稳稳路由给专家 1！</li>
+    <li><strong>计算输出权重</strong>：无论谁被选中，前向输出权重严格只用纯净 \(s_i\)，不掺杂 \(b_i\)，总损失里 \(\mathcal{L}_{\text{aux}} = 0\)——<strong>真正需要专家 1 的铁杆 Token 不受影响，模棱两可的边缘 Token 自动填平负载</strong>。</li>
+  </ol>
+</section>
+
+<table class="tbl small">
+  <thead><tr><th>MoE 演进代际</th><th>专家粒度与共享结构</th><th>负载均衡机制</th><th>梯度干扰</th><th>代表模型</th></tr></thead>
+  <tbody>
+    <tr><td><strong>第 1 代（粗粒度 + 辅助损失）</strong></td><td>8–16 个大专家，无共享专家</td><td>\(\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{CE}} + \alpha \mathcal{L}_{\text{aux}}\)</td><td>高（平衡梯度与语言建模梯度直接打架）</td><td>Switch Transformer、Mixtral 8x7B</td></tr>
+    <tr><td><strong>第 2 代（细粒度 + 共享 + 无辅助损失）</strong></td><td>64–256 个细专家 + 常驻共享专家</td><td>仅在 Top-\(k\) 选择时加动态偏置 \(b_i\)，不进损失函数</td><td>几乎为零（仅微调路由边界，不污染主任务梯度）</td><td>DeepSeek-V3 (671B/37B)</td></tr>
+  </tbody>
+</table>
 
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>
@@ -343,6 +405,34 @@ COURSE.register({
   </ul>
   <p class="why">
     推导的关键：均值 \(\bar{f} = k/E\) 与 \(\bar{P} = 1/E\) 都是固定的代数常数，内积怎么变全看两者的协方差 \(\mathrm{Cov}(f, P)\)。高概率的专家总是更大概率被分配，两者非负相关，所以协方差非负；均匀分布时协方差为 0，取到全局下确界。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 3</div>
+  <p class="q">DeepSeek-V3 的无辅助损失负载均衡（Aux-Loss-Free Balancing）中，动态偏置 \(b_i\) 被用在哪个环节？</p>
+  <ul class="opts">
+    <li>同时加在 Top-\(k\) 选择得分与最终专家输出加权系数 \(g_i\) 里，并对 \(b_i\) 做反向传播</li>
+    <li data-ok>只加在 Top-\(k\) 选择得分 \(s_i + b_i\) 中用于决定选哪些专家；输出权重仍只用纯净原分 \(s_i\)，且 \(b_i\) 根据每批负载直接加减 \(\gamma\) 更新，不产生辅助损失梯度</li>
+    <li>加在交叉熵损失函数里替代温度系数</li>
+    <li>只用于共享专家，不用于路由专家</li>
+  </ul>
+  <p class="why">
+    把「路由选择」（用 \(s_i + b_i\)）和「输出加权」（用纯净 \(s_i\)）解耦，是无辅助损失均衡最核心的设计：它靠直接监测过载/欠载来微调 \(b_i\)，既能稳定压平负载，又彻底消除了传统 \(\alpha \mathcal{L}_{\text{aux}}\) 对主任务梯度的干扰。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 4</div>
+  <p class="q">DeepSeekMoE 引入「常驻共享专家（Shared Experts）」配合「细粒度路由专家」主要解决什么问题？</p>
+  <ul class="opts">
+    <li>让推理时可以完全关闭路由器</li>
+    <li data-ok>把跨领域通用的基础语法与常识集中到共享专家里，避免每个路由专家重复存储相同通用知识，从而让路由专家更专注于细分领域</li>
+    <li>把 MoE 模型的总显存降到与激活参数一样大</li>
+    <li>让 All-to-All 通信量变成 0</li>
+  </ul>
+  <p class="why">
+    粗粒度 MoE 中，由于任何 Token 都需要基础语法与通用推理能力，不同专家被迫各自学一遍相同常识，造成严重的知识冗余。抽离共享专家后，路由专家只需负责专业差异化知识，参数效率大幅提升。
   </p>
 </div>
 

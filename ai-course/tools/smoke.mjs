@@ -38,8 +38,8 @@ if (existsSync(bundlePath)) {
     if (statSync(join(contentDir, f)).mtimeMs > bundleMtime) { errors.push(`bundle 比 ${f} 旧，请重新打包`); break; }
   }
 }
-if (files.length !== 39) errors.push(`content 文件数=${files.length}（期望 39，README 数字需同步 tools/stats.mjs）`);
-if (items.length !== 39) errors.push(`模块数=${items.length}（期望 39）`);
+if (files.length !== 27) errors.push(`content 文件数=${files.length}（期望 27，README 数字需同步 tools/stats.mjs）`);
+if (items.length !== 27) errors.push(`模块数=${items.length}（期望 27）`);
 
 // 3. KaTeX vendored + no CDN
 for (const p of ['assets/katex/katex.min.js', 'assets/katex/katex.min.css']) {

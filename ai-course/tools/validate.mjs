@@ -274,7 +274,6 @@ for (const item of active) {
     statLines.push(`${item.num}(${f}): ${lines} 行 / ${(body.length / 1000).toFixed(1)}k 字符`);
     if (lines < 550) warn(id, `高阶章只有 ${lines} 行（契约目标 ≥550 行）`);
     if (!/blk-eco/.test(body)) warn(id, '缺少 blk-eco「怎么用在真实项目里」版块');
-    if (!/blk-lab/.test(body)) warn(id, '缺少 blk-lab 动手版块');
   }
   if (!htmlOk) continue;
 }

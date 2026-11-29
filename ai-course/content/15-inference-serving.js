@@ -3,8 +3,8 @@ COURSE.register({
   id: "m15",
   part: 3,
   num: "15",
-  title: "现代高性能推理 Serving 引擎：PagedAttention、动态批处理与长文本 Chunked Prefill",
-  en: "High-Throughput LLM Serving Systems",
+  title: "推理 Serving 引擎",
+  en: "Inference Serving Engines",
   minutes: 45,
   tags: ["核心", "系统", "推理 Serving", "vLLM"],
   body: String.raw`
@@ -147,6 +147,66 @@ COURSE.register({
   靠 PagedAttention 和 Chunked Prefill 把总吞吐顶到接近硬件上限。
 </p>
 
+<h3>5. 前沿 Serving 架构：Prefill–Decode 分离式推理（PD Disaggregation）</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：第 3 节的 Chunked Prefill 缓解了长短请求抢卡问题，但它依然把 Prefill 和 Decode 塞在<strong>同一组 GPU</strong> 上跑。
+  <strong>本节只加一件事</strong>：从硬件 Roofline 的物理本质出发，看为什么前沿推理集群（DistServe、Kimi Mooncake、DeepSeek-V3 线上集群）要把 Prefill 和 Decode 彻底拆到两群独立的机器上。
+  <strong>怎么读</strong>：先算清楚 Prefill 和 Decode 的算术强度差了两个数量级，再算一遍跨机传 KV 只要几十毫秒——那个「原来如此」的瞬间就会出来。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：<strong>DistServe（OSDI 2024）</strong>首次系统提出 Prefill–Decode 分离调度；月之暗面 <strong>Mooncake（FAST 2025 最佳论文）</strong>将其升级为以分布式 KV Cache 池为中心的 Kimi 生产架构；<strong>DeepSeek-V3 线上推理系统</strong>更直接把 Prefill 节点（EP32，追求极速首字延迟）与 Decode 节点（EP320 超大专家并行，追求极致吞吐与 HBM 带宽）物理分离。
+</p>
+
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻：为什么 Prefill 和 Decode 天生是「物种不同」的两种计算？</h4>
+  <p>
+    想象同一条单轨铁路上同时跑两种车：<strong>Prefill 是一列满载货物的重载货运列车</strong>（吃满所有算力，算一次把 4,000 个 Prompt Token 全乘完），而 <strong>Decode 是一班每 20 毫秒发一次的通勤快车</strong>（每步只吐 1 个 Token，核心计算几乎闲着，全卡在从 HBM 显存把几百 GB 权重搬进计算单元的带宽上）。
+  </p>
+  <ul>
+    <li><strong>算术强度（Arithmetic Intensity = FLOPs / 搬运字节数）天壤之别</strong>：对同一套 bf16 权重矩阵 \(W\)（每参数 2 字节），前向一次乘法做 \(2\) FLOPs/参数/Token。
+      <ul>
+        <li><strong>Prefill（处理 \(L=4096\) 个 Token）</strong>：权重只从 HBM 读 1 次，却服务 4,096 个 Token → 算术强度 \(\approx \frac{2 \times 4096}{2} = \mathbf{4096\text{ FLOPs/byte}}\)（远高于 H100 的脊点 ~295 FLOPs/byte，<strong>极度算力受限 Compute-Bound</strong>）。</li>
+        <li><strong>Decode（并发 \(B=16\) 个用户，每步每人 1 Token）</strong>：权重照样全读 1 次，只服务 16 个 Token → 算术强度 \(\approx \frac{2 \times 16}{2} = \mathbf{16\text{ FLOPs/byte}}\)（远低于 295，<strong>极度显存带宽受限 Memory-Bound</strong>）。</li>
+      </ul>
+    </li>
+    <li><strong>混跑的硬伤</strong>：不仅互相拖累延迟（TTFT 与 TPOT 打架），连<strong>最优并行切分策略都互相冲突</strong>——Prefill 想要小 TP 减少通信、专攻算力；Decode 想要大 Batch / 大 EP 凑足显存带宽与 KV 容量！</li>
+  </ul>
+</section>
+
+<div class="flow">
+  <div class="nd hi">用户长 Prompt 到达</div>
+  <div class="ar">→</div>
+  <div class="nd"><strong>Prefill 集群</strong>（算力型）<br/>低 TP · 满算力算完 KV</div>
+  <div class="ar">RDMA 传 KV →</div>
+  <div class="nd"><strong>Decode 集群</strong>（带宽型）<br/>大 Batch / 大 EP · 稳速吐字</div>
+  <div class="ar">→</div>
+  <div class="nd hi">TTFT 与 TPOT 独立达标</div>
+</div>
+
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>手算跨机传 KV 的真实耗时：为什么网络不会成为瓶颈？</h4>
+  <p>
+    你肯定会问：把 Prefill 算好的 KV Cache 跨机器发给 Decode 节点，网络不会堵死吗？拿一个 <strong>Llama-3-70B（GQA）</strong> 真实参数算一遍（\(n_{\text{layers}} = 80,\; n_{kv\_heads} = 8,\; d_{\text{head}} = 128,\; b = 2\text{ B}\)，输入长度 \(L = 4096\)）：
+  </p>
+  <ol>
+    <li><strong>单条 4K Prompt 的 KV Cache 总字节数</strong>：
+      \[ M_{\text{KV}} = 2 \times 2 \times 80 \times 8 \times 128 \times 4096 \approx 1.34 \times 10^9\text{ B} \approx \mathbf{1.25\text{ GiB}} \]
+    </li>
+    <li><strong>走机间 400 Gbps InfiniBand RDMA 传输（有效带宽约 45 GB/s）</strong>：
+      \[ t_{\text{transfer}} = \frac{1.34\text{ GB}}{45\text{ GB/s}} \approx \mathbf{30\text{ ms}} \]
+    </li>
+    <li><strong>如果模型用 DeepSeek-V3 的 MLA 压缩 KV</strong>（每 Token KV 只有传统 GQA 的约 1/5–1/10），同一段 4K Prompt 的跨机传输时间更是掉到 <strong>3–6 ms</strong>——还不到人眼眨一次眼（300 ms）的五十分之一，却换来了 Prefill 与 Decode 互不干扰、各自独立扩缩容的巨大自由！</li>
+  </ol>
+</section>
+
+<table class="tbl small">
+  <thead><tr><th>Serving 架构</th><th>Prefill 与 Decode 关系</th><th>并行策略自由度</th><th>适用规模与代表系统</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Colocated + Chunked Prefill</strong></td><td>同卡交织运行</td><td>被迫共用同一套 TP/PP 配置</td><td>中小集群（1–8 卡），vLLM / SGLang 单机默认</td></tr>
+    <tr><td><strong>PD 分离式（Disaggregated）</strong></td><td>独立 Prefill 池 + 独立 Decode 池，RDMA 异步迁移 KV</td><td>各自按算力/带宽瓶颈独立配比与扩缩容</td><td>大规模生产集群：DistServe、Kimi Mooncake、DeepSeek-V3 线上服务</td></tr>
+  </tbody>
+</table>
+
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>
   <p class="q">为什么 PagedAttention 能够让并发请求时的多候选项采样（如同一提示词并发生成 4 种不同回答）几乎不增加 Prompt 阶段的显存占用？</p>
@@ -159,6 +219,60 @@ COURSE.register({
   <p class="why">
     PagedAttention 借鉴了操作系统的虚拟内存管理：Prompt 计算出的 KV Cache 在物理显存中只保留一份，所有子分支通过各自的页表共享这一份物理内存，直到需要写入新 Token 时才分配新的物理页块。
   </p>
+</div><div class="quiz">
+  <div class="qlabel">自测 · 2</div>
+  <p class="q">从 Roofline 模型看，为什么前沿大模型推理集群要把 Prefill 节点和 Decode 节点物理拆开（PD Disaggregation）？</p>
+  <ul class="opts">
+    <li>因为 Prefill 只能跑在 CPU 上，Decode 只能跑在 GPU 上</li>
+    <li data-ok>因为 Prefill 算术强度极高（算力受限），而 Decode 算术强度极低（显存带宽受限）；混在同一张卡上不仅互相拖慢 TTFT/TPOT，还导致最优并行策略冲突</li>
+    <li>因为分离部署可以把模型权重总量减少一半</li>
+    <li>因为 Decode 阶段不需要读取 KV Cache</li>
+  </ul>
+  <p class="why">
+    Prefill 一次读取权重服务数千 Prompt Token（Compute-bound），Decode 每次读取全部权重只吐少量 Token（Memory-bandwidth-bound）。拆成独立节点池并用高速 RDMA 迁移 KV Cache（配合 GQA/MLA 压缩后仅需几到几十毫秒），能让两类节点各自按最优并行度独立扩缩容。
+  </p>
 </div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 3</div>
+  <p class="q">在 PD 分离式推理中，下面哪项架构创新对降低 Prefill 到 Decode 的跨机 KV 传输开销帮助最大？</p>
+  <ul class="opts">
+    <li>增大词表大小 \(V\)</li>
+    <li>把激活函数从 SwiGLU 换成 ReLU</li>
+    <li data-ok>用 GQA 或 MLA（多头潜在注意力）把每个 Token 的 KV Cache 体积压缩一个数量级，配合逐层异步 RDMA 流水传输</li>
+    <li>关闭所有并发批处理</li>
+  </ul>
+  <p class="why">
+    跨机迁移的瓶颈是 KV Cache 字节数除以网络带宽。GQA 减少了 \(n_{kv\_heads}\)，DeepSeek-V2/V3 的 MLA 更是把 KV 压成极低维潜向量 \(c_t^{KV}\)，使 4K 上下文的跨机传输降到毫秒级，让 PD 分离在工程上极其划算。
+  </p>
+</div>
+
+
+<h3>6. 批处理的三条硬约束</h3>
+
+<p>推理服务的吞吐不是「GPU 快不快」决定的，而是显存、算力、调度三者里最短的那块板决定的。把这三条写在纸上，任何一次容量规划都能先算出上界。</p>
+
+<table class="tbl">
+  <thead><tr><th>约束</th><th>受什么限制</th><th>先撞墙的表现</th></tr></thead>
+  <tbody>
+    <tr><td>显存</td><td>权重 + KV 缓存 × 并发数</td><td>并发上不去，只能排队</td></tr>
+    <tr><td>算力</td><td>每 token 的矩阵乘累加次数</td><td>GPU 利用率高但延迟不降</td></tr>
+    <tr><td>调度</td><td>长短请求混排时的空泡</td><td>平均延迟被少数长请求拖垮</td></tr>
+  </tbody>
+</table>
+
+<p>用一条数感受显存这一条：7B 模型 bf16 权重约 14 GB；若每 token 的 KV 缓存是 0.5 MB，32 条并发、每条 4k 上下文，就是 \(32 \times 4000 \times 0.5\,\mathrm{MB} \approx 64\,\mathrm{GB}\)。一张 80 GB 的卡，权重加缓存已经占满，还没算工作区。这就是 PagedAttention 要解决的问题：把 KV 缓存分成固定大小的页，按需分配，浪费从「按最大长度预留」降到「按实际长度分配」。</p>
+
+<h3>7. 前缀缓存：命中率就是毛利</h3>
+
+<p>同一套系统提示词被反复使用时，前缀的 KV 是一致的，完全没必要重算。命中前缀缓存后，首 token 延迟主要由「剩余未命中部分的预填充」决定。设系统前缀长度 \(P\)、用户输入长度 \(U\)，命中时预填充量从 \(P+U\) 降到 \(U\)，首 token 延迟随预填充 token 数近似线性下降。</p>
+
+<p>判断值不值得做的算式很直接：若命中率 \(r\)，每次请求省下的预填充比例是 \(rP/(P+U)\)。在 \(P\) 远大于 \(U\) 的场景（例如固定的长系统提示 + 短问题），这个比例可以超过 90%，等价于把 GPU 的预填充开销砍掉一个数量级。</p>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>时代坐标 · 2023</h4>
+  <p>PagedAttention 与连续批处理在 2023 年成为开源推理栈的标配。原论文（Kwon 等，SOSP 2023）报告的吞吐提升是 2–4 倍（相同延迟下，对比 FasterTransformer 与 Orca），序列越长、模型越大，收益越明显。它说明了一个通用规律：推理阶段的优化，往往来自「内存管理」而不是「更快的矩阵乘」。</p>
+</section>
+
 `
 });

@@ -3,8 +3,8 @@ COURSE.register({
   id: "m5",
   part: 1,
   num: "05",
-  title: "预训练：把语料压进参数，以及所有会炸的地方",
-  en: "Pretraining — Optimizers, Schedules, Scaling",
+  title: "预训练",
+  en: "Pretraining",
   minutes: 40,
   tags: ["核心", "训练", "必做"],
   body: String.raw`
@@ -207,18 +207,7 @@ COURSE.register({
   <li><strong>学习率与其他超参的关系</strong>：批量大小翻倍时，学习率通常按比例或按平方根缩放；峰值学习率随模型宽度大致按 \(1/\sqrt{d}\) 缩小。</li>
 </ul>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">✎</span>草稿纸演算：余弦退火学习率</h4>
-  <p><strong>前置定义。</strong>学习率退火是在训练后段逐步减小步长；余弦函数具有周期性，且 \(\cos 0=1\)、\(\cos(\pi/2)=0\)、\(\cos\pi=-1\)，因此可以平滑地从峰值过渡到下限。取 \(\eta_{\max}=3\times10^{-4}\)、\(\eta_{\min}=3\times10^{-5}\)、\(t_{\text{warm}}=100\)、\(T=1000\)。</p>
-  <p><strong>\(t=50\)：warmup 段。</strong></p>
-  \[ \eta(50)=3\times10^{-4}\cdot\frac{50}{100}=1.5\times10^{-4} \]
-  <p><strong>\(t=100\)：刚好进入余弦段。</strong>余弦相位为零，所以仍在峰值：</p>
-  \[ \eta(100)=3\times10^{-5}+\frac{1}{2}(2.7\times10^{-4})(1+\cos0)=3\times10^{-4} \]
-  <p><strong>\(t=550\)：余弦段中点。</strong>相位为 \(\pi(550-100)/(1000-100)=\pi/2\)：</p>
-  \[ \eta(550)=3\times10^{-5}+\frac{1}{2}(2.7\times10^{-4})(1+0)=1.65\times10^{-4} \]
-  <p><strong>\(t=1000\)：训练末点。</strong>相位为 \(\pi\)，余弦值为 \(-1\)：</p>
-  \[ \eta(1000)=3\times10^{-5}+\frac{1}{2}(2.7\times10^{-4})(1-1)=3\times10^{-5} \]
-</section>
+
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>三种典型爆炸，以及正确处理</h4>
@@ -279,20 +268,7 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
 
 <div class="acc" data-t="选读·第二遍：Chinchilla 最优配比的拉格朗日推导" data-badge="可选">
   <div class="acc-body">
-<section class="blk blk-lab">
-  <h4><span class="ic">✎</span>草稿纸演算：Chinchilla 的解析极值点</h4>
-  <p><strong>前置定义。</strong>幂律表示损失随参数量 \(N\) 和数据量 \(D\) 按幂次下降；固定 FLOPs 预算 \(C=6ND\) 时，\(N\) 与 \(D\) 不能同时任意增加。用一个常数 \(K=C/6\)，约束写成 \(ND=K\)。</p>
-  <p>取经验损失模型 \(L(N,D)=L_0+A N^{-a}+B D^{-b}\)，用拉格朗日乘子 \(\lambda\)：</p>
-  \[ \mathcal{J}=L_0+A N^{-a}+B D^{-b}+\lambda(ND-K) \]
-  \[ \frac{\partial\mathcal{J}}{\partial N}=-aA N^{-a-1}+\lambda D=0,\qquad \frac{\partial\mathcal{J}}{\partial D}=-bB D^{-b-1}+\lambda N=0 \]
-  <p>两式分别乘以 \(N\) 与 \(D\)，再消去 \(\lambda ND\)：</p>
-  \[ aA N^{-a}=bB D^{-b} \]
-  <p>带入 \(D=K/N\)，得到单变量方程：</p>
-  \[ aA N^{-a}=bB K^{-b}N^b \Longrightarrow N^{a+b}=\frac{aA}{bB}K^b \]
-  \[ N_{\text{opt}}=\left(\frac{aA}{bB}K^b\right)^{\!1/(a+b)},\qquad D_{\text{opt}}=\frac{K}{N_{\text{opt}}} \]
-  <p>若经验上 \(a=b\) 且系数使最优比值为 \(D/N\approx20\)，就得到 Chinchilla 规则 \(D_{\text{opt}}\approx20N\)。再与 \(C=6ND\) 联立：</p>
-  \[ C\approx120N^2\Longrightarrow N_{\text{opt}}\approx\sqrt{C/120},\qquad D_{\text{opt}}\approx20\sqrt{C/120} \]
-</section>
+
   </div>
 </div>
 
@@ -360,36 +336,7 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
 \]
 <p>按每小时 2 美元算，约 19 万美元。<strong>这就是为什么个人不可能预训练 7B 模型——这是本课程最重要的预算结论。</strong></p>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">∑</span>预训练单步迭代核心算子：交叉熵损失与梯度截断</h4>
-  <p>
-    在预训练工程里，单步迭代的底层就是两道算子（Kaggle 平台的端到端显存实战见第 V 板块模块 28）：
-  </p>
 
-<p><strong>1. 自回归交叉熵损失算子：</strong></p>
-<p>\[ \mathcal{L}_{\text{CE}} = -\frac{1}{N}\sum_{i=1}^N \log \frac{e^{z_{i, y_i}}}{\sum_{j=1}^V e^{z_{i, j}}} \]</p>
-<p>
-  <strong>逐行代数解析</strong>：将预测张量打平为所有位置的类别分布，计算目标 Token 的负对数似然（Negative Log-Likelihood）。这也是衡量模型“惊奇程度”的基准指标。
-</p>
-
-<p><strong>2. 梯度截断与 AdamW 权重更新算子：</strong></p>
-<p>\[ g \leftarrow \nabla_\theta \mathcal{L}, \quad g \leftarrow g \cdot \min\left(1, \frac{M}{\|g\|_2}\right), \quad \theta \leftarrow \theta - \eta \cdot \text{AdamW}(g) \]</p>
-<section class="blk blk-tip">
-  <h4><span class="ic">💡</span>记号拆解：梯度截断的「限速器」物理机制</h4>
-  <ul>
-    <li><strong>\(\nabla_\theta \mathcal{L}\)</strong>：倒三角记号 \(\nabla\)（读作 nabla）是多变量微积分中的<strong>梯度算子</strong>，代表对所有模型参数求偏导数拼成的大向量；</li>
-    <li><strong>\(\|g\|_2\)</strong>：双竖线表示 <strong>\(L_2\) 范数（模长）</strong>，就是高一空间向量的几何长度公式 \(\|g\|_2 = \sqrt{\sum g_i^2}\)；</li>
-    <li><strong>\(\min\left(1, \frac{M}{\|g\|_2}\right)\)</strong>：这是一座天然的<strong>限速器</strong>——若总梯度长度 \(\|g\|_2 \le M\)（未超速），比值 \(\ge 1\)，\(\min\) 返回 1，梯度原封不动；一旦梯度因为异常数据爆炸使 \(\|g\|_2 > M\)（超速），比值 \(< 1\)，乘以该比例就把总长度等比例压回上限 \(M\)，梯度爆炸导致参数变 NaN 的风险就没了。</li>
-  </ul>
-</section>
-<p>
-  <strong>逐行代数解析</strong>：反向传播计算全部参数的偏导数；<code>clip_grad_norm_</code> 将全局梯度向量的 \(L_2\) 范数限制在 1.0 以内；最后由 <code>optimizer.step()</code> 按照动量轨迹更新权重矩阵。
-</p>
-  <p>
-    <strong>必须记录的实验日志</strong>：全局步数、学习率、loss、梯度范数、tokens/s、显存峰值。
-    把 loss 画出来，你会亲眼看到 warmup 段的下降、余弦末期的变缓，以及过拟合（验证 loss 回升）。
-  </p>
-</section>
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>与未来这类项目的关系（学完就知道以后该怎么迁移）</h4>
@@ -400,6 +347,102 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
     否则你无法回答「提升到底来自哪里」——而这正是 Cambridge 面试会追问的第一个问题。
   </p>
 </section>
+
+<h3>7. 超越 AdamW：Muon 正交化优化器与牛顿–舒尔茨直觉</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：前面讲了 AdamW 如何给每个参数单独维护一阶动量和二阶方差。
+  <strong>本节只加一件事</strong>：把目光从「单个数字」抬升到「整块权重矩阵」，看现代前沿为什么转向 Muon。
+  <strong>怎么读</strong>：先抓住「AdamW 逐坐标限速 vs Muon 整矩阵拉平奇异值」这个核心反差，再跟一遍 2×2 手算，瞬间通透。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：2024–2025 年间，Keller Jordan 在 <strong>NanoGPT Speedrun</strong> 中用 <span class="t" data-tterm="Muon" data-d="MomentUm Orthogonalized by Newton-Schulz：对二维权重矩阵的动量做正交化（将所有奇异值拉齐为 1）的矩阵级优化器。">Muon</span> 把 GPT-2 (124M) 的训练步数直接砍掉约一半；随后 Moonshot AI 在万亿参数 MoE 模型 <strong>Kimi K2</strong> 上端到端规模化落地 Muon，证明矩阵级优化器在大规模预训练中能以更少 FLOPs 达到同等验证损失。
+</p>
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻：为什么 AdamW 会把大部分学习预算浪费在「一两条车道」上？</h4>
+  <p>
+    把一个权重矩阵 \(W \in \mathbb{R}^{m \times n}\) 想象成一条 <strong>100 车道的超级高速</strong>。
+    反向传播算出来的动量矩阵 \(M\) 往往是严重「偏科」的——做奇异值分解 \(M = U \Sigma V^\top\) 后，最大的 1–2 个奇异值（最喧闹的梯度方向）可能比其余 98 个方向大上百倍。
+    <strong>AdamW 只看单个元素 \(M_{ij}\)，相当于只在每个收费口各自限速，却完全不知道整张矩阵的几何方向被少数主奇异方向霸占了</strong>：结果 98 条安静但关键的语义车道几乎没动，而 2 条热门车道反复来回震荡。
+  </p>
+  <p>
+    <strong>Muon 的神来之笔</strong>：既然矩阵的更新方向应该在所有正交子空间上「雨露均沾」，那干脆把动量矩阵 \(M = U \Sigma V^\top\) 里的所有非零奇异值<strong>全部拉齐为 1</strong>，直接取它的极因子（Polar Factor）：
+  </p>
+  \[ \mathrm{Orth}(M) = U V^\top = M (M^\top M)^{-1/2} \]
+  <p>
+    <strong>一语点破</strong>：原来在 AdamW 里被压扁 100 倍的细微特征方向，现在和最强方向迈出<strong>完全一样大的步子</strong>——整个权重空间的 100 条车道同时全速推进！
+  </p>
+</section>
+
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>为什么不用 SVD？牛顿–舒尔茨（Newton–Schulz）5 步纯矩阵乘手算</h4>
+  <p>
+    精确算一次 SVD 在 GPU 上太慢（通信多、难以吃满 Tensor Core）。Muon 用一个只含奇数次幂的矩阵多项式迭代，只需 <strong>5 次纯 <code>bf16</code> 矩阵乘法</strong> 就能把所有奇异值推向 1：
+  </p>
+  \[ X_0 = \frac{M}{\|M\|_F}, \qquad X_{k+1} = a X_k + b (X_k X_k^\top) X_k + c (X_k X_k^\top)^2 X_k \]
+  <p>
+    其中经典系数为 \(a = 3.4445,\; b = -4.7750,\; c = 2.0315\)（只需对归一化后的奇异值 \(0 < \sigma \le 1\) 作用标量函数 \(f(\sigma) = a\sigma + b\sigma^3 + c\sigma^5\)）。
+  </p>
+  <p><strong>极简 2×2 手算验证</strong>：设某层动量矩阵为对角阵 \(M = \mathrm{diag}(10, 0.1)\)，条件数高达 \(100\)：</p>
+  <ol>
+    <li><strong>Frobenius 归一化</strong>：\(\|M\|_F = \sqrt{10^2 + 0.1^2} \approx 10.0005\)，故初始奇异值为 \(\sigma_1^{(0)} \approx 1.000,\; \sigma_2^{(0)} \approx 0.010\)。</li>
+    <li><strong>第 1 步迭代</strong>：弱方向放大 \(3.44\) 倍（\(\sigma_2^{(1)} \approx 3.4445 \times 0.010 = 0.0344\)），而强方向被压回 \(3.4445 - 4.7750 + 2.0315 = 0.701\)；条件数一步就从 \(100\) 骤降到 \(20.4\)！</li>
+    <li><strong>第 5 步迭代后</strong>：弱方向一路被抬升到 \(\approx 0.88\)，强方向稳定在 \(\approx 0.96\)，两个方向的更新步长几乎完全拉平（且全程只需 5 次 GEMM，额外算力开销不到总训练 FLOPs 的 1%）。</li>
+  </ol>
+</section>
+
+<table class="tbl small">
+  <thead><tr><th>优化器</th><th>预处理粒度</th><th>额外显存（每参数）</th><th>核心几何直觉</th><th>真实世界代表</th></tr></thead>
+  <tbody>
+    <tr><td><strong>AdamW</strong></td><td>逐标量元素（对角近似）</td><td>8 字节（\(m, v\)）</td><td>每个坐标独立按历史平方梯度缩放</td><td>GPT-3、Llama-3、Qwen-2.5</td></tr>
+    <tr><td><strong>Shampoo / SOAP</strong></td><td>左右 Kronecker 二阶曲率矩阵</td><td>较高（需存左右协方差根）</td><td>近似完整二阶牛顿法的局部曲率</td><td>Google 内部大规模预训练基准</td></tr>
+    <tr><td><strong>Muon</strong></td><td>二维隐藏层权重整矩阵正交化</td><td>4 字节（仅需一阶动量，省一半！）</td><td>用 5 步 Newton–Schulz 把奇异值全部拉齐，消除方向偏科</td><td>NanoGPT Speedrun、Moonshot Kimi K2 (1T MoE)</td></tr>
+  </tbody>
+</table>
+
+<h3>8. 顿悟（Grokking）、双下降与隐式偏置：为什么过参数化反而泛化？</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：我们一直在算怎么把训练损失压下去。
+  <strong>本节只加一件事</strong>：回答深度学习最迷人的理论之谜——参数比数据还多，为什么模型没有变成一台死记硬背的查表机？
+  <strong>怎么读</strong>：把「双下降」和「顿悟」当成同一枚硬币的两面：都是<strong>低复杂度电路在权重衰减的暗中推动下，击败死记硬背电路</strong>的故事。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：经典统计学教科书画过一条著名的 <strong>U 形偏差–方差曲线</strong>——参数越多、模型越复杂，测试误差先降后升（过拟合）。但真实大模型彻底击碎了这条 U 形曲线：
+</p>
+<ul>
+  <li><strong>双下降（Deep Double Descent，Belkin 2019 / OpenAI Nakkiran 2020）</strong>：在 ResNet 与 Transformer 上，随着参数量 \(N\) 跨过「刚好背下全部训练样本」的插值阈值（Interpolation Threshold），测试误差确实先飙升到一个尖峰；但当你继续把参数放大 10 倍、100 倍，测试误差竟然<strong>掉头二次下降，并且降得比传统最优区还要低</strong>！</li>
+  <li><strong>顿悟（Grokking，OpenAI Power et al. 2022）</strong>：让一个小 Transformer 学模加法 \((a + b) \bmod 97\)。训练到第 1,000 步时，训练集准确率已经 100%，验证集准确率却是惨不忍睹的 0%（彻底死记硬背）。普通工程师此刻早就停训了——但如果你坚持继续跑，到了第 100,000 步，验证集准确率会在极短时间内<strong>从 0% 垂直跳到 99%+</strong>，模型突然「开窍」了！</li>
+</ul>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Aha 时刻：Neel Nanda 拆解 Grokking——「权重衰减」是如何逼出真正算法电路的？</h4>
+  <p>
+    想象你在考前背 500 道三角函数题。有两种解法都能让练习册拿 100 分：
+  </p>
+  <ul>
+    <li><strong>电路 A（死记硬背查表）</strong>：把 500 道题的答案硬背下来。上手最快，但脑子里要塞进海量零碎记忆——在神经网络里对应<strong>巨大的权重范数 \(\|W\|_2^2\)</strong>；</li>
+    <li><strong>电路 B（真正理解公式）</strong>：用傅里叶旋转角把 \((a+b)\bmod p\) 编码成圆周上的相位相加 \(\cos(\omega(a+b))\)。学会它更慢，但电路极其紧凑——对应<strong>极小的权重范数 \(\|W\|_2^2\)</strong>。</li>
+  </ul>
+  <p>
+    现在看总优化目标：\(\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{CE}} + \frac{\lambda}{2}\|W\|_2^2\)。
+  </p>
+  <ol>
+    <li><strong>阶段 1（记忆期）</strong>：\(\mathcal{L}_{\text{CE}}\) 占绝对主导，容易找到的「查表电路 A」抢先跑出来，把训练损失砸到几乎为 0；</li>
+    <li><strong>阶段 2（暗流清理期）</strong>：一旦 \(\mathcal{L}_{\text{CE}} \approx 0\)，交叉熵梯度消失了，但<strong>权重衰减 \(\frac{\lambda}{2}\|W\|_2^2\) 还在每一步悄悄收税</strong>！胖乎乎的查表电路 A 每天交巨额范数税，被迫一点点萎缩；</li>
+    <li><strong>阶段 3（顿悟相变）</strong>：瘦小精悍的傅里叶「通用算法电路 B」因为交税极少、存活成本最低，突然接管全场——测试集准确率垂直起飞！</li>
+  </ol>
+  <p>
+    <strong>这就是过参数化与隐式偏置（Implicit Bias）的终极直觉</strong>：海量参数并不是用来「背更多答案」，而是为优化器提供一张足够宽广的高维地图，让它更容易找到那条<strong>既满足训练数据、又拥有最小权重范数（最简洁算法结构）的泛化通路</strong>。
+  </p>
+</section>
+
+<table class="tbl small">
+  <thead><tr><th>现象</th><th>发生条件</th><th>直觉解释</th><th>对大模型预训练的启示</th></tr></thead>
+  <tbody>
+    <tr><td><strong>经典过拟合（U 形左侧）</strong></td><td>参数刚好接近数据自由度（插值阈值附近）</td><td>只有一个扭曲的高范数解能勉强穿过所有训练点，导致剧烈震荡</td><td>模型最危险的不是「太大」，而是「刚好卡在临界容量附近」</td></tr>
+    <tr><td><strong>现代过参数化区（二次下降）</strong></td><td>\(N \gg\) 临界容量，配合 SGD/AdamW + Weight Decay</td><td>解空间里存在大量零误差解，优化器的隐式偏置挑出范数最小、最平滑的那个</td><td>大模型即便能记住训练语料，仍能学出强泛化表征</td></tr>
+    <tr><td><strong>顿悟（Grokking）</strong></td><td>训练损失归零后继续训练 + 非零 Weight Decay</td><td>「低范数泛化电路」在权重衰减竞争中缓慢取代「高范数记忆电路」</td><td>验证损失短期停滞不一定是终点；正则化强度与训练步数共同决定泛化相变</td></tr>
+  </tbody>
+</table>
 
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>
@@ -465,7 +508,7 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
 
 <div class="quiz quiz-blank" data-ans="160" data-tol="5">
   <div class="qlabel">填空 · 计算推演</div>
-  <p class="q">在标准 FP16 混合精度预训练中（AdamW 优化器维护 FP32 主权重、一阶动量与二阶方差），每个可学习参数约消耗 16 字节静态显存。若在 Kaggle T4 上训练一个 \(N = 10\text{M}\)（1000 万）参数的 miniGPT 模型，仅模型参数与优化器状态所占用的静态显存约为多少 MB？（填入整数，如 160）</p>
+  <p class="q">在标准 FP16 混合精度预训练中（AdamW 优化器维护 FP32 主权重、一阶动量与二阶方差），每个可学习参数约消耗 16 字节静态显存。若在 16GB 显存 上训练一个 \(N = 10\text{M}\)（1000 万）参数的 miniGPT 模型，仅模型参数与优化器状态所占用的静态显存约为多少 MB？（填入整数，如 160）</p>
   <div class="blank-wrap">
     <input type="text" class="blank-input" placeholder="输入静态显存 MB 数后点提交验证..." />
     <button class="blank-btn">提交验证</button>
@@ -473,6 +516,34 @@ LLM 回报：拿预算反推 \(N_{\text{opt}} \approx \sqrt{C/120}\)，申请多
   </div>
   <p class="why">
     根据公式 \(M_{\text{static}} \approx 16 \times N\) 字节，\(16 \times 10^7 \text{ bytes} = 1.6 \times 10^8 \text{ bytes} \approx 160\text{ MB}\)。在单张 16GB 显存的 T4 上只占约 1% 的显存。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 5</div>
+  <p class="q">相比 AdamW，Muon 优化器用 5 步 Newton–Schulz 迭代对二维权重动量矩阵 \(M\) 做近似正交化（\(U V^\top\)），最核心的数学效果是？</p>
+  <ul class="opts">
+    <li>把所有权重矩阵的元素都截断到 \(\{-1, +1\}\)</li>
+    <li data-ok>将动量矩阵的各非零奇异值拉齐到同一量级（\(\approx 1\)），防止少数大奇异方向霸占更新步长，让弱信号正交方向也能同等推进</li>
+    <li>彻底取消梯度裁剪，让学习率可以设为 100</li>
+    <li>用精确 SVD 替代反向传播，从而免去矩阵乘法</li>
+  </ul>
+  <p class="why">
+    AdamW 只按单个坐标归一化，无法纠正矩阵整体的奇异值偏科；Muon 通过 5 步纯矩阵乘的奇数次多项式迭代近似 \(U V^\top\)，把动量条件数压向 1，同时还省去二阶方差状态（显存减半），在 NanoGPT Speedrun 和 Kimi K2 上均实现了显著加速。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 6</div>
+  <p class="q">在 OpenAI 的模加法顿悟（Grokking）实验里，训练集早就达到 100% 准确率、交叉熵几乎为 0 后，是什么力量在后台持续推动模型最终「开窍」泛化？</p>
+  <ul class="opts">
+    <li>测试集梯度悄悄泄漏进了反向传播</li>
+    <li>学习率在训练后期被人工调大到了初始值的 100 倍</li>
+    <li data-ok>权重衰减（Weight Decay）持续惩罚高范数的「死记硬背查表电路」，迫使模型切换到范数更低、结构更紧凑的「泛化算法电路」</li>
+    <li>模型在训练后期自动删除了 90% 的神经元</li>
+  </ul>
+  <p class="why">
+    当训练交叉熵接近 0 时，总损失里剩下的主要驱动力是权重衰减 \(\frac{\lambda}{2}\|W\|_2^2\)。死记硬背查表需要极高的权重范数，而真正的模加法傅里叶算法电路权重范数极小，因此权重衰减会缓慢清理记忆电路、触发泛化相变。
   </p>
 </div>
 

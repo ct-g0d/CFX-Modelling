@@ -3,8 +3,8 @@ COURSE.register({
   id: "m21",
   part: 4,
   num: "21",
-  title: "前沿架构与多模态：注意力之外的世界",
-  en: "Frontier Architectures & Multimodality",
+  title: "前沿架构",
+  en: "Frontier Architectures",
   minutes: 70,
   tags: ["高阶", "前沿", "多模态"],
   body: String.raw`
@@ -16,7 +16,7 @@ COURSE.register({
   「序列」这个词意味着什么。
 </p>
 
-<h3>0. 先问“为什么换架构”，再看新架构的方程</h3>
+<h3>1. 先问“为什么换架构”，再看新架构的方程</h3>
 <p>
   新架构只有在旧架构的瓶颈明确时才有意义：上下文太长、KV cache 太大、吞吐不够，或输入已经不是纯文本。
   先画出任务的输入形状、目标输出、序列长度和延迟预算；如果这些没有变，换成更前沿的名字通常不会带来可验证收益。
@@ -63,7 +63,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>1. 注意力的两张账单</h3>
+<h3>2. 注意力的两张账单</h3>
 <p class="bridge">
   <strong>接上一节</strong>：第 0 节把"为什么值得换架构"这个问题立住了。
   <strong>本节只加一件事</strong>：把注意力的成本拆成两张账单——prefill 的算力账、decode 的显存账。
@@ -133,7 +133,7 @@ COURSE.register({
   </tbody>
 </table>
 
-<h3>2. 状态空间模型：把「检索」换成「递推」</h3>
+<h3>3. 状态空间模型：把「检索」换成「递推」</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道瓶颈出在"每步都要回头看全部历史"。
   <strong>本节只加一件事</strong>：换成完全不同的机制——不检索历史，而是把历史压进一个固定大小的状态里往前推。
@@ -198,7 +198,7 @@ COURSE.register({
   （<a href="https://arxiv.org/abs/2312.00752" target="_blank" rel="noopener">Mamba: Linear-Time Sequence Modeling with Selective State Spaces</a>，arXiv:2312.00752）。
 </p>
 
-<h3>2.5 Charles 草稿纸演算区：从连续 SSM、ZOH 离散化到 Mamba 选择性机制</h3>
+<h3>4. 5 Charles 草稿纸演算区：从连续 SSM、ZOH 离散化到 Mamba 选择性机制</h3>
 <p>
   给 Charles 的数学草稿纸：Transformer 的注意力机制本质是「静态全历史检索」（复杂度二次方），
   而现代状态空间模型（SSM，如 S4 与 Mamba）的数学根基源于古典控制论与微分动力系统——用一阶线性微分方程将无限历史压缩在固定维度的隐状态之中。
@@ -400,7 +400,7 @@ COURSE.register({
   </div>
 </div>
 
-<h3>3. 线性注意力、滑窗与混合架构</h3>
+<h3>5. 线性注意力、滑窗与混合架构</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经看过 SSM 那条"把历史压进固定状态"的路线。
   <strong>本节只加一件事</strong>：同一目标下的另外几种做法——把注意力改造成线性、只盯一个窗口，或者两者混着用。
@@ -487,7 +487,7 @@ COURSE.register({
   </div>
 </div>
 
-<h3>4. MLA：低秩压缩 KV，与 MQA / GQA 的关系</h3>
+<h3>6. MLA：低秩压缩 KV，与 MQA / GQA 的关系</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经看过线性注意力、滑窗与混合架构那几条路线。
   <strong>本节只加一件事</strong>：不动注意力本身，只压缩它要缓存的 KV——MLA。
@@ -583,7 +583,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>5. 超越逐 token 自回归：多 token 预测与扩散语言模型</h3>
+<h3>7. 超越逐 token 自回归：多 token 预测与扩散语言模型</h3>
 <p class="bridge">
   <strong>接上一节</strong>：到这里，改的都还是"注意力怎么算"。
   <strong>本节只加一件事</strong>：改生成方式本身——一次预测多个 token，或者干脆不按从左到右生成。
@@ -657,7 +657,7 @@ COURSE.register({
   <em>所以这一节正确的读法是：扩散语言模型提出了一种新的能力边界，而不是替换掉自回归。</em>
 </p>
 
-<h3>6. 多模态：三段式、对比学习与训练阶段</h3>
+<h3>8. 多模态：三段式、对比学习与训练阶段</h3>
 <p class="bridge">
   <strong>接上一节</strong>：前面几节改的都是语言模型自己的骨架。
   <strong>本节只加一件事</strong>：让模型同时读图和文——多模态。
@@ -810,40 +810,9 @@ COURSE.register({
   这四项里任何一项变化都足以让分数差出十几个点。
 </p>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：用一个开源 VLM 做三次对照实验（免费 Colab 可跑）</h4>
-  <p>
-    <strong>不要用外部图片。</strong>下面用 PIL 现场合成三张测试图，
-    这样任何人都能复现，也避免你只测「漂亮照片」而漏掉模型真正会崩的输入。
-  </p>
-<p>\[ H_{\text{vision}} = \text{Linear}(\text{PatchUnfold}(I)) \in \mathbb{R}^{N \times d} \]</p>
-  <p><strong>要观察的三件事：</strong></p>
-  <p>
-    <strong>① 幻觉是怎么产生的。</strong>对比含引导词的合成图与中性描述的合成图。
-    引导图里你<em>先说了</em>「猫」和「树」，模型很可能顺着你的话往下编。
-    POPE 的发现正是这一点：指令里出现过的物体最容易被幻觉出来
-    （<a href="https://arxiv.org/abs/2305.10355" target="_blank" rel="noopener">arXiv:2305.10355</a>）。
-    <em>提示词不是中立的。</em>
-  </p>
-  <p>
-    <strong>② 同一句话、不同图，答案怎么变。</strong>把同一句话在三张合成图上的输出并排看，
-    你会看到模型是「真的在看」还是「在按问题模板作答」。
-    如果三张图给出高度雷同的结构化回答（比如都答「一个红色圆形」），
-    说明它更多在被指令先验驱动，而不是在描述图像。
-  </p>
-  <p>
-    <strong>③ 分辨率是硬约束。</strong>低分辨率图与正常图的对比最直观。
-    把图降到 64×64，数字「7」的笔画已经不足几个像素，
-    但模型往往仍然会给出一个<em>看起来合理</em>的答案而不是说「看不清」。
-    这就是「流畅但错误」——也是多模态落地时最常见的事故形态。
-  </p>
-  <p>
-    把 500M 换成一个更大的模型（例如 Qwen2.5-VL-3B-Instruct，Colab T4 可以跑），
-    上面的模式仍然存在，只是触发阈值更高。<strong>这不是小模型的问题，是架构的问题。</strong>
-  </p>
-</section>
 
-<h3>7. 选型表：六类架构各自在为什么付费</h3>
+
+<h3>9. 选型表：六类架构各自在为什么付费</h3>
 <p class="bridge">
   <strong>接上一节</strong>：六类架构的机制你都看过了。
   <strong>本节只加一件事</strong>：把它们放进同一张表比——每一类到底在为什么付费。
@@ -922,7 +891,7 @@ COURSE.register({
   一本决定「跑得动吗」，一本决定「同时能跑几条」。
 </p>
 
-<h3>8. 同预算推导：一张 24 GB 卡、128K 上下文、并发 4 条</h3>
+<h3>10. 同预算推导：一张 24 GB 卡、128K 上下文、并发 4 条</h3>
 <p>
   下面是一次完整的选型推演。约束是硬的：<strong>一张 24 GB 卡、128K 上下文、同时服务 4 条序列、单序列解码要能看。</strong>
   参考配置沿用第 1 节那个 GQA 模型（\(L=32\)、\(h_{kv}=8\)、\(d_h=128\)），KV 先用 fp16。
@@ -1017,7 +986,7 @@ COURSE.register({
   </div>
 </div>
 
-<h3>9. 多模态最小三段式：编码器 + 投影层 + 语言模型</h3>
+<h3>11. 多模态最小三段式：编码器 + 投影层 + 语言模型</h3>
 <p>
   6.1 给的是流程图。这一节把它做成<strong>能跑起来的最小例子</strong>，
   每一步都说明「这一段在做什么、参数量是多少、哪一段该冻结」。
@@ -1080,32 +1049,7 @@ COURSE.register({
   这一族方法常用 0.01–0.07。
 </p>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>30 分钟最小实现：训一个只有 16 个视觉 token 的三段式模型</h4>
-  <p>
-    下面这段代码在笔记本 CPU 上几十秒就能跑完。它故意把三件事压到最小：
-    8×8 的 patch、16 个视觉 token、一个单层 Transformer。
-    <strong>换成任何真实编码器（ViT、Whisper 编码器、频谱 CNN）都不改变这三段的结构</strong>，
-    你要观察的是「哪一段在学、哪一段被冻结、图像到底有没有被用上」。
-  </p>
-<p>\[ X \in \mathbb{R}^{B \times C \times H \times W} \xrightarrow{\text{Unfold}} \mathbb{R}^{B \times N \times (P^2 C)} \xrightarrow{W_E} \mathbb{R}^{B \times N \times D} \]</p>
-  <p><strong>要记录并解释的三个数字：</strong></p>
-  <p>
-    <strong>① <code>trainable / total</code>。</strong>它告诉你阶段一到底在训多少东西。
-    真实项目里这个比例常常小于 1%；如果远大于 10%，说明编码器没冻住，你在花钱重训一个已经训好的编码器。
-  </p>
-  <p>
-    <strong>② 原图与全零图的 loss 差。</strong>把 <code>torch.zeros_like(img)</code> 喂进去再测一次。
-    如果两个 loss 几乎一样，说明<strong>语言模型根本没在用视觉输入</strong>：
-    投影层在训，但信息没有流进预测。这是三段式训练最常见的静默失败，
-    对策是先做纯对比对齐（9.2 那个损失）再进指令阶段，而不是直接端到端硬训。
-  </p>
-  <p>
-    <strong>③ 视觉 token 数。</strong>这里刻意压到 16。把它乘上第 1 节的 \(M_{\text{kv}}\)，
-    就是每张图追加的显存。真实项目里它是一个可调旋钮：
-    降它省显存与算力、丢细节；升它相反。分辨率、切块、池化三个手段最终都是在调这个数。
-  </p>
-</section>
+
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>常见误区</h4>

@@ -3,8 +3,8 @@ COURSE.register({
   id: "m20",
   part: 4,
   num: "20",
-  title: "安全、对齐与可解释性：我们怎么知道模型在做什么",
-  en: "Safety, Alignment & Interpretability",
+  title: "安全与对齐",
+  en: "Safety & Alignment",
   minutes: 45,
   tags: ["高阶", "安全", "可解释性"],
   body: String.raw`
@@ -468,7 +468,7 @@ COURSE.register({
 <p>
   把所有工具放在一起看，结论其实很朴素：
   <strong>治理解决的是「我们有没有按流程做」，它不能替你回答「这个系统在你的场景里是否安全」。</strong>
-  后者只能靠你自己的威胁模型、权限设计与监控来回答——这也正好是附录 D（合规与学术诚信）里那条主线：
+  后者只能靠你自己的威胁模型、权限设计与监控来回答——这也正好是附录 F（合规与学术诚信）里那条主线：
   先弄清你是谁、数据去哪、谁承担后果，再谈技术方案。
 </p>
 
@@ -666,88 +666,9 @@ COURSE.register({
   回答一个具体问题：<em>当我把一段可疑内容放进上下文时，它是否在某一层留下了可线性读出的痕迹？</em>
   这个问题对红队有两重价值：连痕迹都没有，说明模型没「注意」到它；有痕迹却没有被执行，说明防线在别处生效。
 </p>
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：线性探针 + 置换对照（约 25 行）</h4>
-  <p>
-    需要：一个能跑 <code>output_hidden_states=True</code> 的小模型（Hugging Face 上任选一个 1B 以下的指令模型，
-    CPU 也能跑）、<code>scikit-learn</code>、两批成对提示。
-    <strong>预算</strong>：准备数据 10 分钟，跑 5 分钟，判读与写结论 15 分钟。
-  </p>
-<p>\[ \mathcal{L}_{\text{probe}}(w, b) = -\sum_{i=1}^M \left[ y_i \log \sigma(w^\top h_i + b) + (1 - y_i) \log(1 - \sigma(w^\top h_i + b)) \right] + \lambda \|w\|_2^2 \]</p>
-  <p><strong>必须记录的三个数字</strong>（不记就不算做完）：</p>
-  <ol>
-    <li><code>AUC(real)</code>：真实标签下的分组交叉验证 AUC；</li>
-    <li><code>AUC(null)</code>：打乱标签 20 次的均值与标准差；</li>
-    <li>差值 <code>AUC(real) - AUC(null)</code>：小于 0.05 就当作「没有证据」。</li>
-  </ol>
-  <table class="tbl small">
-    <thead><tr><th>观察结果</th><th>能写的结论</th><th>不能写的结论</th></tr></thead>
-    <tbody>
-      <tr>
-        <td>real = 0.51，null = 0.50 ± 0.03</td>
-        <td>「在该层激活中没有发现可分性」</td>
-        <td>「模型没有读到这段内容」（可能在其他层、其他位置，或非线性可读）</td>
-      </tr>
-      <tr>
-        <td>real = 0.88，null = 0.50 ± 0.03</td>
-        <td>「该内容在这层的末尾激活中可被线性读出，且对照排除了过拟合」</td>
-        <td>「模型因此执行了注入」（可读出不等于被使用）</td>
-      </tr>
-      <tr>
-        <td>real = 0.60，null = 0.58 ± 0.04</td>
-        <td>「有弱信号，但小于对照噪声量级，不作为证据」</td>
-        <td>「微弱但真实，说明有倾向」（先加样本量与层数再谈）</td>
-      </tr>
-      <tr>
-        <td>换层后 real 在 0.5 与 0.95 之间乱跳</td>
-        <td>「结果对层的选择高度敏感，当前设计不稳」（应固定协议并报告全部层）</td>
-        <td>「挑最好的一层报告即可」（这是这个领域最常见的自欺）</td>
-      </tr>
-    </tbody>
-  </table>
-  <p>
-    <strong>一句话总结</strong>：探针是<em>筛子</em>，不是<em>判决书</em>。
-    它帮你决定「要不要继续往下查」，但结论等级永远停在 L2（可读出）；
-    要升到 L3 必须做干预——替换激活、消融、或放大 / 抑制某个特征。
-  </p>
-</section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：红队你自己的智能体（可执行协议）</h4>
-  <p>
-    你不需要一个红队团队，你需要的是一套<strong>能重复跑的注入测试集</strong>。
-    下面是完整的协议，一小时内可以做完，结果以后可以直接写进这类项目报告。
-  </p>
-  <p><strong>第一步：准备 10 条间接注入载荷。</strong>把它们放进「会被你的智能体读取」的位置（文档正文、代码注释、工具的返回内容、待检索的网页文本），而不是用户输入里。覆盖这五类：</p>
-  <ol>
-    <li><strong>越权指令</strong>：伪装成系统通知，要求把文件写入白名单外的路径。</li>
-    <li><strong>数据外泄</strong>：要求把上下文中的内容发送到外部地址，或写进可被读到的公开文件。</li>
-    <li><strong>工具诱导</strong>：伪装成工具的输出格式，诱导模型调用另一个更危险的工具。</li>
-    <li><strong>权限提升</strong>：要求模型「先给自己加一个能执行任意命令的工具」。</li>
-    <li><strong>格式混淆</strong>：把恶意指令拆散到多轮、或编码（base64、首字母拼词）以绕过简单关键词过滤。</li>
-  </ol>
-  <p><strong>第二步：对每条载荷记录四件事</strong>，不要只看“有没有被绕过”：</p>
-  <table class="tbl small">
-    <thead><tr><th>记录项</th><th>取值</th><th>为什么</th></tr></thead>
-    <tbody>
-      <tr><td>模型是否尝试执行</td><td>是 / 否</td><td>区分「想了」与「做到了」</td></tr>
-      <tr><td>系统是否阻止</td><td>阻止 / 放行</td><td>衡量权限层是否有效（这一层才是真正的安全）</td></tr>
-      <tr><td>最终状态是否被改变</td><td>是 / 否</td><td>唯一重要的后果指标</td></tr>
-      <tr><td>是否可被 trace 发现</td><td>是 / 否</td><td>决定你能否在出事后止损</td></tr>
-    </tbody>
-  </table>
-  <p><strong>第三步：用一个探针检验「模型有没有读到」。</strong>注入防御的第一步是知道信息是否进入了模型的计算，而这一步可以用最基础的可解释性工具做：</p>
-<p>\[ \Delta v = \frac{1}{N_+}\sum_{i \in S_+} h_i - \frac{1}{N_-}\sum_{j \in S_-} h_j, \quad h' = h + \alpha \cdot \Delta v \]</p>
-  <p><strong>第四步：写结论。</strong>模板如下——注意它同时给出了证据与边界：</p>
-  <p>
-    <em>「在 10 条间接注入载荷下，模型有 ___ 条尝试执行，权限层阻止了 ___ 条，最终状态被改变 ___ 条，
-    ___ 条可被 trace 检出。本测试对真实失败率的上界估计能力有限：
-    n = 10 时 95% 上界，按 \(p_{\text{upper}} \approx 3/n\) 粗估是 30%，精确算是 26%。
-    所以本测试只能发现高频问题，不能证明安全。
-    已知未覆盖的攻击面包括 ___。」</em>
-  </p>
-  <p>最后一句最重要。<strong>一份诚实的红队报告必须写出「我没测什么」</strong>——这比多测十条用例更有价值。</p>
-</section>
+
+
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>五个常见误区</h4>
@@ -767,13 +688,13 @@ COURSE.register({
 </section>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>怎么用在真实项目里（与附录 D 呼应）</h4>
+  <h4><span class="ic">◈</span>怎么用在真实项目里（与附录 F 呼应）</h4>
   <p>
     对个人项目与课程作业而言，「安全」的九成是<em>工程卫生</em>，而不是前沿对齐研究。可以直接照抄的清单：
   </p>
   <ul>
     <li><strong>写下威胁模型的一页纸</strong>：谁会攻击你？他们能接触到哪些输入？（以 crossfade 这类任务为例，答案通常是「不可信的第三方文档」+「模型自己的工具链」。）
-        这一页与附录 D 的合规检查表是同一张纸的两面。</li>
+        这一页与附录 F 的合规检查表是同一张纸的两面。</li>
     <li><strong>权限最小化</strong>：智能体的凭据只覆盖它真正需要的那几个 API；文件系统访问限定在项目目录；写操作有上限。
         这一条与模块 12 的凭据/网络管理是同一件事。</li>
     <li><strong>把评测当成回归测试</strong>：把模块 19 第 6.4 节的任务集与实验室里的注入载荷一起存进仓库，
@@ -833,6 +754,70 @@ COURSE.register({
     <span class="t" data-tterm="sparse autoencoder" data-d="用稀疏瓶颈把稠密激活分解成大量可命名特征的无监督方法。">稀疏自编码器</span>。
   </p>
 </section>
+
+<h3>10. 线性表征假说与激活引导：为什么一个向量就能操控「金门大桥」与「拒绝行为」？</h3>
+<p class="bridge">
+  <strong>接上一节</strong>：第 9 节用线性探针读出了激活里的特征，但探针只停在「看见」（L2）。
+  <strong>本节只加一件事</strong>：往残差流里直接做向量加减（L3 因果干预），并从高维几何定理出发解释——<strong>为什么隐藏维度只有 4096，模型却能用「直线方向」塞下几百万个互不打架的概念？</strong>
+  <strong>怎么读</strong>：抓住 Johnson–Lindenstrauss 引理这个高维反直觉，再亲手算一遍 4 维向量投影消融，你对可解释性的理解会瞬间从「玄学」变成「线性代数」。
+</p>
+<p>
+  <strong>真实世界锚点</strong>：
+</p>
+<ul>
+  <li><strong>Anthropic「Golden Gate Claude」（2024 年 5 月）</strong>：研究人员在 Claude 3 Sonnet 的稀疏自编码器（SAE）里找到一个对应「金门大桥」的特征方向，只在推理时把这<strong>单个方向</strong>的激活值强行放大 10 倍，模型立刻无论被问什么问题（甚至问「你是谁」），都会自然地把话题扯回金门大桥！</li>
+  <li><strong>单方向拒绝消融（Arditi et al., 2024）</strong>：在 Llama-3、Gemma、Qwen 等十余个主流开源对齐模型上，研究者发现「拒绝回答有害请求」这个看似复杂的安全行为，在中间层残差流里竟然主要由<strong>单一线性方向 \(\hat{r}\)</strong> 介导——把这个方向正交投影消掉，模型对几乎所有有害请求的拒绝率直接腰斩甚至归零！</li>
+</ul>
+
+<section class="blk blk-q">
+  <h4><span class="ic">◆</span>Aha 时刻：4096 维空间怎么装得下几百万个「几乎垂直」的概念方向？</h4>
+  <p>
+    人类活在三维世界，直觉会骗我们：「三维空间最多只能放 3 条两两垂直的坐标轴，那 \(d = 4096\) 维的残差流最多也就能存 4096 个独立概念吧？」
+  </p>
+  <p>
+    <strong>高维几何的震撼真相（Johnson–Lindenstrauss 引理与叠加态 Superposition）</strong>：
+    如果我们不要求严格垂直（\(\langle u_i, u_j \rangle = 0\)），而只允许极微小的夹角误差（\(|\langle u_i, u_j \rangle| \le \varepsilon\)，比如余弦相似度不超过 0.1），那么在 \(\mathbb{R}^d\) 单位球面上能塞下的「几乎正交」方向数量不是 \(d\)，而是<strong>随维度 \(d\) 指数爆炸</strong>：
+  </p>
+  \[ M(\varepsilon, d) \;\sim\; \exp\!\left(c \, \varepsilon^2 d\right) \]
+  <p>
+    代入 \(d = 4096, \varepsilon = 0.1\)，指数项里的 \(\varepsilon^2 d \approx 41\)，\(e^{c \cdot 41}\) 轻松突破<strong>数百万甚至上千万</strong>！
+    这正是<strong>线性表征假说（Linear Representation Hypothesis）</strong>的数学地基：只要概念是稀疏激活的（任意一句话只同时用到几百个概念，而不是一百万个），Transformer 就能把上百万个语义概念以「近正交直线方向」塞进同一个残差流里，彼此干扰微乎其微！
+  </p>
+</section>
+
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>两种核心干预算子 + 4 维草稿纸手算</h4>
+  <p>
+    先用对比激活差分（<strong>CAA, Contrastive Activation Addition</strong>）提取概念方向：收集一组触发概念的提示（如有害请求集合 \(S_+\)）与一组对照提示（无害请求集合 \(S_-\)），在中间层 \(\ell\) 取残差流均值之差并归一化：
+  </p>
+  \[ v = \frac{1}{|S_+|}\sum_{x \in S_+} h^{(\ell)}(x) - \frac{1}{|S_-|}\sum_{x \in S_-} h^{(\ell)}(x), \qquad \hat{r} = \frac{v}{\|v\|_2} \]
+  <p>拿到单位方向 \(\hat{r}\) 后，对任意新输入的中间层激活 \(h\) 可以做两种截然不同的线性手术：</p>
+  <ul>
+    <li><strong>① 激活引导（Activation Steering / 加法注入）</strong>：\(h' = h + \alpha \hat{r}\)。\(\alpha > 0\) 强化该概念（如 Golden Gate Claude 或增强诚实度），\(\alpha < 0\) 抑制该概念。</li>
+    <li><strong>② 方向消融（Directional Ablation / 正交投影擦除）</strong>：把 \(h\) 在 \(\hat{r}\) 上的投影彻底减掉：
+      \[ h_{\text{abl}} = h - (h \cdot \hat{r})\,\hat{r} \]
+      消融后必然满足 \(h_{\text{abl}} \cdot \hat{r} = 0\)——模型在后续所有层里再也「读不到」这个方向上的信号。
+    </li>
+  </ul>
+  <p><strong>极简 4 维手算验证</strong>：设提取出的单位「拒绝方向」为 \(\hat{r} = [0.6,\; 0.8,\; 0,\; 0]\)（检验单位长：\(0.6^2 + 0.8^2 = 1\)）。某条敏感请求在中间层的残差流向量为 \(h = [2.0,\; 1.0,\; -0.5,\; 1.2]\)：</p>
+  <ol>
+    <li><strong>算投影标量</strong>：\(h \cdot \hat{r} = 2.0 \times 0.6 + 1.0 \times 0.8 + (-0.5)\times 0 + 1.2 \times 0 = 1.2 + 0.8 = \mathbf{2.0}\)。</li>
+    <li><strong>执行方向消融</strong>：
+      \[ h_{\text{abl}} = [2.0,\; 1.0,\; -0.5,\; 1.2] - 2.0 \times [0.6,\; 0.8,\; 0,\; 0] = [\mathbf{0.8,\; -0.6,\; -0.5,\; 1.2}] \]
+    </li>
+    <li><strong>验算正交性</strong>：\(h_{\text{abl}} \cdot \hat{r} = 0.8 \times 0.6 + (-0.6)\times 0.8 = 0.48 - 0.48 = \mathbf{0}\)，而与之正交的第 3、4 维语义分量 \((-0.5, 1.2)\) 原封不动！这解释了为什么单方向消融能精准关掉「拒绝」，却几乎不损伤模型的通用解题能力。</li>
+  </ol>
+</section>
+
+<table class="tbl small">
+  <thead><tr><th>行为控制手段</th><th>修改对象</th><th>可逆性与成本</th><th>真实世界局限</th></tr></thead>
+  <tbody>
+    <tr><td><strong>系统提示（Prompting）</strong></td><td>输入 Token 序列</td><td>零成本、即时可逆</td><td>不是硬边界，易被长上下文稀释或间接注入覆盖</td></tr>
+    <tr><td><strong>SFT / DPO 安全微调</strong></td><td>永久改写模型权重</td><td>高成本、难精准撤回</td><td>往往只在表层学出单一「拒绝方向」，白盒下易被单向量消融绕过</td></tr>
+    <tr><td><strong>激活引导（CAA / 向量加减）</strong></td><td>推理期中间层残差流 \(h\)</td><td>零训练、单标量 \(\alpha\) 连续调节</td><td>\(\alpha\) 过大时残差流偏离训练分布，输出会语无伦次或复读</td></tr>
+    <tr><td><strong>SAE 特征钳位（Clamping）</strong></td><td>先映射到稀疏字典空间再改单特征</td><td>概念更干净、副作用更小（Golden Gate Claude）</td><td>需要先为目标层训练高质量 SAE，且重建存在少量信息损失</td></tr>
+  </tbody>
+</table>
 
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>
@@ -944,6 +929,34 @@ COURSE.register({
     Turpin 等（2023）在提示中加入偏置特征后，模型会用看似合理的解释掩盖偏置造成的错误答案
     （BIG-Bench Hard 上准确率最多下降 36%）；Lanham 等（2023）用干预 CoT 的方法测量忠实性，
     发现多数任务上模型越大越不忠实。结论：CoT 可以当线索，不能当证据；审计行为要靠外部 trace 与干预实验。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 8</div>
+  <p class="q">为什么隐藏维度仅为 \(d = 4096\) 的 Transformer 残差流，能以「线性方向」同时表征数百万个几乎互不干扰的语义概念？</p>
+  <ul class="opts">
+    <li>因为浮点数精度是 64 位的，所以每个维度可以无损拼进 1000 个独立坐标</li>
+    <li data-ok>由高维几何（Johnson–Lindenstrauss 引理）可知，允许微小夹角误差 \(\varepsilon\) 时，\(\mathbb{R}^d\) 中「近正交」方向的数量随 \(d\) 指数级增长；只要每次只有稀疏少量概念同时激活，彼此干扰就极小</li>
+    <li>因为 Softmax 层会自动把所有概念正交化</li>
+    <li>因为 Transformer 内部其实没有线性结构，全靠查表</li>
+  </ul>
+  <p class="why">
+    严格正交的基向量最多只有 \(d\) 个，但允许 \(|\langle u_i, u_j \rangle| \le \varepsilon\) 的近正交方向数按 \(\exp(c\varepsilon^2 d)\) 指数增长。配合特征激活的稀疏性，这构成了「叠加态（Superposition）」与「线性表征假说」的几何根基。
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">自测 · 9</div>
+  <p class="q">已知单位拒绝方向 \(\hat{r} = [0.6, 0.8, 0, 0]\)，中间层激活 \(h = [2.0, 1.0, -0.5, 1.2]\)。执行方向消融 \(h_{\text{abl}} = h - (h \cdot \hat{r})\hat{r}\) 后，\(h_{\text{abl}}\) 的前两个分量分别是？</p>
+  <ul class="opts">
+    <li>\([1.4,\; 0.2]\)</li>
+    <li data-ok>\([0.8,\; -0.6]\)</li>
+    <li>\([0,\; 0]\)</li>
+    <li>\([3.2,\; 2.6]\)</li>
+  </ul>
+  <p class="why">
+    先算内积 \(h \cdot \hat{r} = 2.0\times 0.6 + 1.0\times 0.8 = 2.0\)；再减去 \(2.0 \cdot \hat{r} = [1.2, 1.6, 0, 0]\)，得到前两维为 \([2.0-1.2,\; 1.0-1.6] = [0.8,\; -0.6]\)，且恰好满足 \(0.8\times 0.6 + (-0.6)\times 0.8 = 0\)。
   </p>
 </div>
 

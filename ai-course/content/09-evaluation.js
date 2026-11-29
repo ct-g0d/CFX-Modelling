@@ -3,8 +3,8 @@ COURSE.register({
   id: "m9",
   part: 2,
   num: "09",
-  title: "评估与科研方法：怎么证明「真的变好了」",
-  en: "Evaluation & Research Methods",
+  title: "评估与科研方法",
+  en: "Evaluation & Research Method",
   minutes: 40,
   tags: ["核心", "统计", "必做"],
   body: String.raw`
@@ -266,17 +266,7 @@ COURSE.register({
   </ul>
 </section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：把 Checkpoint 7 完整做一遍（附录 B · E7）</h4>
-  <p>用合成数据（或你的真实测量）完成下面三件事，写成一页报告：</p>
-  <ol>
-    <li><strong>模型阶梯</strong>：Level 0 规则、Ridge、核岭回归/随机森林、小 MLP。</li>
-    <li><strong>分组交叉验证</strong>：按「艺人」分组，5 折，报告每折 RMSE 与均值±标准差。</li>
-    <li><strong>置换检验</strong>：\(B=500\) 次，报告 p 值与零分布图。</li>
-  </ol>
-  <p>结论模板：<em>「在 N=___ 条按艺人分组的样本上，Level k 相对 Level 0 的 RMSE 降低 __%，置换检验 p=___。
-  因此我们（可以/不能）拒绝『学习没有带来增益』的原假设。」</em></p>
-</section>
+
 
 <h3>7. 草稿纸演算区：把指标算到小数点后三位</h3>
 <p class="lead">

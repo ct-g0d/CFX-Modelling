@@ -3,8 +3,8 @@ COURSE.register({
   id: "appB",
   part: 9,
   num: "B",
-  title: "附录 B · Kaggle 实验手册（8 个可运行实验）",
-  en: "Appendix B: Hands-on Kaggle Labs (8 Executable Experiments)",
+  title: "附录 B · 实验手册",
+  en: "Appendix B · Kaggle Labs",
   minutes: 180,
   tags: ["动手", "实验", "Kaggle", "PyTorch", "JAX", "1.5B实战", "CUDA排错"],
   body: String.raw`

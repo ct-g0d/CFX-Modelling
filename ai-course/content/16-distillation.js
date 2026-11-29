@@ -3,8 +3,8 @@ COURSE.register({
   id: "m16",
   part: 4,
   num: "16",
-  title: "蒸馏全谱系：把大模型的能力搬进小模型",
-  en: "Distillation — From Logits to Reasoning",
+  title: "蒸馏",
+  en: "Distillation",
   minutes: 55,
   tags: ["高阶", "训练", "实用"],
   body: String.raw`
@@ -15,7 +15,7 @@ COURSE.register({
   以及一条很多人忽略的红线——<em>用谁的数据蒸馏，可能违反谁的服务条款</em>。
 </p>
 
-<h3>0. 先回答一个工程问题：为什么要蒸馏</h3>
+<h3>1. 先回答一个工程问题：为什么要蒸馏</h3>
 <p>
   蒸馏不是为了让公式更漂亮，而是为了把<strong>一个太慢、太贵或不能放进产品的教师模型</strong>变成一个更小的学生模型。
   先确认瓶颈是延迟、显存、隐私还是离线部署；如果只是想让答案更好，先改数据和评估集，蒸馏通常不是第一步。
@@ -52,7 +52,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>1. 软标签里的「暗知识」</h3>
+<h3>2. 软标签里的「暗知识」</h3>
 <p class="bridge">
   <strong>接上一节</strong>：上一节把"要不要蒸馏"这个问题先定下来了。
   <strong>本节只加一件事</strong>：教师给出的完整概率分布里，比硬标签多出来的那部分信息到底是什么。
@@ -128,7 +128,7 @@ COURSE.register({
   </div>
 </div>
 
-<h3>2. 语言模型上的四条路线</h3>
+<h3>3. 语言模型上的四条路线</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道软标签里带着"暗知识"，也知道温度在调什么。
   <strong>本节只加一件事</strong>：把这件事落到语言模型上，拆成四条可实施的路线。
@@ -170,7 +170,7 @@ COURSE.register({
     让学生自己采样，再由教师对这些<em>学生自己的</em>输出打分纠正。它同时缓解了 exposure bias 与训练/推理分布不一致。</dd>
 </dl>
 
-<h3>3. 什么时候蒸馏有效，什么时候白费</h3>
+<h3>4. 什么时候蒸馏有效，什么时候白费</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道四条路线各自让学生看什么。
   <strong>本节只加一件事</strong>：判断在什么条件下蒸馏有效、什么条件下纯属白费。
@@ -197,7 +197,7 @@ COURSE.register({
   </ol>
 </section>
 
-<h3>4. 与量化、剪枝的分工</h3>
+<h3>5. 与量化、剪枝的分工</h3>
 <table class="tbl small">
   <thead><tr><th>手段</th><th>压的是什么</th><th>要不要重训</th><th>主要代价</th></tr></thead>
   <tbody>
@@ -209,7 +209,7 @@ COURSE.register({
 <p>三者可以叠加：<strong>先用教师生成数据蒸馏出一个 1B 学生 → 再做 QLoRA 微调 → 最后 4-bit 量化部署</strong>。
 这是目前把「大模型能力」放进消费级硬件最常见的三级流水线。</p>
 
-<h3>5. 实用配方</h3>
+<h3>6. 实用配方</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道蒸馏在什么条件下有效、什么条件下白费。
   <strong>本节只加一件事</strong>：把这些条件变成一份可以照着填的配方。
@@ -226,7 +226,7 @@ COURSE.register({
       ③成本曲线（每百万 token 的费用与延迟）。<em>第二项最容易被跳过，但它才是「蒸馏有没有用」的唯一证据。</em></li>
 </ol>
 
-<h3>6. 数据工厂：一场蒸馏要生成多少条、怎么过滤</h3>
+<h3>7. 数据工厂：一场蒸馏要生成多少条、怎么过滤</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你手上已经有配方，知道该调哪些旋钮。
   <strong>本节只加一件事</strong>：配方里最贵的那一项——数据从哪来、要生成多少条、怎么过滤。
@@ -352,7 +352,7 @@ COURSE.register({
   </tbody>
 </table>
 
-<h3>7. 词级蒸馏的存储账：为什么你只会存 top-k logits</h3>
+<h3>8. 词级蒸馏的存储账：为什么你只会存 top-k logits</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经算过一场蒸馏要生成多少条数据。
   <strong>本节只加一件事</strong>：这些数据要存成什么样子——为什么只能存前 k 个 logits。
@@ -407,7 +407,7 @@ COURSE.register({
   <p>同一个量也可以按名次写：把这个位置上的概率从大到小排序，只保留第 1 名时被截掉的那部分质量就是下面第二式——它和上面定义的尾部质量是同一个量，只是这里把累加截到第 10 名。\[ p_i(T) = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}, \quad m_{\text{tail}}(T) = \sum_{k=2}^{10} p_{(k)}(T) \]</p>
 </section>
 
-<h3>8. 怎么证明蒸馏有用：评估协议与最小样本量</h3>
+<h3>9. 怎么证明蒸馏有用：评估协议与最小样本量</h3>
 <p>
   第 3 节说过「唯一证据是对照实验」。这里补上两个更硬的约束：<strong>测试集要多大</strong>、
   以及<strong>怎么防止训练数据把测试集污染掉</strong>。没有这两条，你手里的「提升 X%」只是噪声。
@@ -462,21 +462,11 @@ COURSE.register({
     <li><strong>开源模型也要看许可证</strong>：有的是 Apache 2.0（宽松），有的是自带使用限制的社区许可（例如对月活规模或用途有条件）。
         蒸馏出的学生模型通常还要遵守教师的许可条款。</li>
     <li><strong>数据来源同样要干净</strong>：教师生成的文本若混入了受版权保护的原文，问题会转到你的学生模型上。</li>
-    <li>详见<a href="#appD">附录 D</a>：那里把「可做 / 不可做 / 灰色地带」列成了表。</li>
+    <li>详见附录 F：那里把「可做 / 不可做 / 灰色地带」列成了表。</li>
   </ul>
 </section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：给一个 0.5B 教师做一次词级蒸馏</h4>
-  <p>在免费 Colab（T4）上可跑。思路：学生也是 0.5B，但只训练 LoRA，让它在<em>教师自己的分布</em>上对齐——
-  这样能在 30 分钟内看到 KL 损失下降，还能对比「只用硬标签」的差别。</p>
-<p>\[ \mathcal{L}_{\text{total}} = \alpha T^2 \cdot D_{\text{KL}}(\sigma(z_t / T) \parallel \sigma(z_s / T)) + (1 - \alpha) \cdot \mathcal{L}_{\text{CE}}(y, \sigma(z_s)) \]</p>
-  <p>
-    <strong>要记录的三件事</strong>：①<code>kl</code> 是否单调下降（说明学生在逼近教师分布）；
-    ②把 <code>ALPHA</code> 设为 0.0（纯硬标签）再跑一遍，对比同样的验证集表现——这就是「蒸馏到底加了多少价值」；
-    ③同一个提示下教师与学生的输出差异（肉眼可辨的模板化程度）。
-  </p>
-</section>
+
 
 <section class="blk blk-eco">
   <h4><span class="ic">◈</span>怎么用在真实项目里</h4>
@@ -490,35 +480,7 @@ COURSE.register({
   </ul>
 </section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：30 分钟最小实现——把教师输出变成可训练数据集</h4>
-  <p>
-    这个实验<strong>训练那一步可以跳过</strong>也能完成大半：你要亲手把 200 条提示变成一份干净的数据集，
-    并打印三个决定成败的数字。全程 CPU，30 分钟内可跑完。
-  </p>
-  <ol>
-    <li><strong>准备 200 条提示（5 分钟）。</strong>写进 <code>prompts.txt</code>，一行一条，覆盖你真实的任务形态；
-        不要把 200 条都写成同一个问题的不同措辞。</li>
-    <li><strong>每题生成 4 条（10 分钟）。</strong>教师可以是本地小模型，也可以是你能合法调用、条款允许批量生成的接口。
-        写出 <code>raw.jsonl</code>，字段为 <code>prompt</code> 与 <code>completion</code>。</li>
-    <li><strong>去重 + 过滤（5 分钟）。</strong>跑下面这段脚本，它按 4-gram Jaccard 去重、按长度与复读过滤，
-        并打印保留率。</li>
-    <li><strong>训练两组（10 分钟，可跳过）。</strong>A 组只用每题第一条（等价硬标签）；B 组用全部过滤后的样本。
-        两组用同样的步数与超参。</li>
-    <li><strong>评估。</strong>在同一批测试题上比 A/B 的 pass@1，以及平均输出长度。</li>
-  </ol>
-<p>\[ J(A, B) = \frac{|A \cap B|}{|A \cup B|}, \quad A, B \in \text{Shingles}_n(\text{text}) \]</p>
-  <p><strong>要记录的三个数字：</strong></p>
-  <ol>
-    <li><strong>保留率 <code>keep_rate</code></strong>：低于 0.5 说明提示太像或过滤太狠，先回头核对 6.1 的去重保留率。</li>
-    <li><strong>A/B 的 pass@1 差</strong>：这是「蒸馏有没有用」的唯一证据；差 5 个点以内请按第 8 节先扩测试集。</li>
-    <li><strong>每条正确回答的平均 token 数</strong>：如果 B 组更准但长了 2 倍，你的账单会先撑不住。</li>
-  </ol>
-  <p>
-    规模化提示：200 条提示 × 4 条采样刚好是一次可解释的实验。把它放大到 \(P = 2000\) 之前，
-    先把上面三个数字量一遍——否则你只是把噪声放大了 10 倍。
-  </p>
-</section>
+
 
 <section class="blk blk-eco">
   <h4><span class="ic">◈</span>落地决策单：以 crossfade 这类音频建模任务为例，该不该上蒸馏（你以后可以照此判断）</h4>
@@ -566,7 +528,7 @@ COURSE.register({
   </p>
 </section>
 
-<h3>9. 本讲术语</h3>
+<h3>10. 本讲术语</h3>
 <ul>
   <li><span class="t" data-tterm="Knowledge distillation" data-d="让学生模型的输出分布去逼近教师模型，而不只学硬标签。">知识蒸馏</span>、
       <span class="t" data-tterm="Soft targets" data-d="教师模型给出的完整概率分布，包含类间相似性（暗知识）。">软标签</span>。</li>

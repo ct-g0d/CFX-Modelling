@@ -3,8 +3,8 @@ COURSE.register({
   id: "m18",
   part: 4,
   num: "18",
-  title: "检索增强与上下文工程：把知识放进提示，而不是权重里",
-  en: "RAG & Context Engineering",
+  title: "检索增强",
+  en: "Retrieval Augmentation",
   minutes: 45,
   tags: ["高阶", "系统", "实用"],
   body: String.raw`
@@ -63,7 +63,7 @@ COURSE.register({
   在当时三个开放域问答任务上取得最好成绩，并且生成的文本更具体、更多样、更符合事实。
   注意成本结构不同：RAG 把成本放在<em>每一次请求</em>（输入 token 变多），
   微调把成本放在<em>一次性训练</em>。请求量大时，这个差别会放大到完全不同的量级
-  （见 <a href="#m23">模块 23</a> 算力法则与训练规模）
+  （见 附录 F 算力法则与训练规模）
 </p>
 
 <h3>2. 完整管线：七个必须分开调试的环节</h3>
@@ -697,54 +697,9 @@ COURSE.register({
   每周只跑这一套，改动前后对比同一批题，才谈得上「优化」。
 </p>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>动手：最小可用 RAG，并对比「无检索 / 有检索」</h4>
-  <p>
-    目标：在免费 Colab（CPU 也能跑）上跑通嵌入 + 本地向量检索 + 小模型生成，
-    并在留出问题上比较两种模式。全流程不依赖任何向量数据库服务。
-  </p>
-<p>\[ \text{Sim}(q, d) = \frac{\mathbf{e}_q^\top \mathbf{e}_d}{\|\mathbf{e}_q\|_2 \|\mathbf{e}_d\|_2}, \quad \mathbf{e} = \text{MeanPool}(\text{Encoder}(\text{text})) \]</p>
-  <p><strong>要产出的一张表</strong>（这是本实验的真正成果，不是代码）：</p>
-  <table class="tbl small">
-    <thead><tr><th>指标</th><th>无检索</th><th>有检索</th><th>怎么得到</th></tr></thead>
-    <tbody>
-      <tr><td>答案正确率</td><td>___</td><td>___</td><td>人工或规则判定，逐题记录</td></tr>
-      <tr><td>注入上下文后的忠实度</td><td>不适用</td><td>___</td><td>抽查回答里每个论断能否在资料中找到</td></tr>
-      <tr><td>Recall@4</td><td>不适用</td><td>___</td><td>gold 来源是否出现在 top-4</td></tr>
-      <tr><td>每问输入 token</td><td>___</td><td>___</td><td>直接用 <a href="#m2">模块 02</a> 的 tokenizer 数</td></tr>
-      <tr><td>每问成本</td><td>___</td><td>___</td><td>代入第 6 节的成本公式</td></tr>
-    </tbody>
-  </table>
-  <p>
-    <strong>最后一步别跳过</strong>：把 20–30 道题做成留出集，
-    用 <a href="#m9">模块 09</a> 的<em>配对</em>比较（同一批问题上两个方案的差）来回答「提升是否超过噪声」，
-    并报告效应量。只贴两段示例回答不构成结论。
-  </p>
-</section>
 
-<section class="blk blk-lab">
-  <h4><span class="ic">🧪</span>30 分钟最小实现：零托管服务的混合检索</h4>
-  <p>
-    限制条件：只用 Python 标准库加 numpy，不调任何托管 API、不装向量数据库。
-    稀疏一路用 SQLite 自带的 FTS5（SQLite 3.9.0 起内置，2015-10-14 发布；FTS5 提供 bm25() 排名函数），
-    稠密一路的下限做法是一段 10 行左右的哈希向量伪代码（零下载、零模型），两路融合的接口约定为下面的 RRF 公式。
-    这是教学用的下限实现：真实项目里把哈希向量换成 <code>sentence-transformers</code> 等本地模型，
-    再把 FTS5 换成 <code>rank_bm25</code> 或自己的倒排索引即可，接口不变。
-  </p>
-<p>\[ \text{RRF\_score}(d) = \sum_{m \in \mathcal{M}} \frac{1}{k + \text{rank}_m(d)}, \quad k = 60 \]</p>
-  <p>
-    <strong>要记录的三个数字</strong>（缺一个这次实验就白做）：
-    ① 留出 20 题上的 <strong>Recall@5</strong>（gold 块是否进前 5）；
-    ② 同一批题的 <strong>MRR</strong>（第一条命中的名次倒数平均）；
-    ③ 每次查询的 <strong>最终上下文 token 数</strong>（决定成本上限）。
-    先只跑 BM25、再只跑向量、最后跑 RRF，三个数字各记一遍——
-    你就能亲眼看到混合检索的收益到底来自哪一路，而不是凭感觉相信「混合一定更好」。
-  </p>
-  <p>
-    最后加一步，把第 9.2 节的表用起来：从 50 道留出题里挑 5 道错得最典型的，
-    按「症状 → 一行验证 → 对策」填满，作为你下一次改动的清单。
-  </p>
-</section>
+
+
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>五个最常见的误区</h4>

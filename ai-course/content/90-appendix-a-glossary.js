@@ -3,8 +3,8 @@ COURSE.register({
   id: "appA",
   part: 9,
   num: "A",
-  title: "附录 A · 术语表（中英对照）",
-  en: "Appendix A — Glossary",
+  title: "附录 A · 术语表",
+  en: "Appendix A · Glossary",
   minutes: 45,
   tags: ["附录", "术语"],
   body: String.raw`
@@ -145,7 +145,7 @@ COURSE.register({
     <tr><td>Orbax</td><td>Orbax</td><td>JAX 的检查点与导出库，支持异步、分片感知的保存恢复；用于在数千设备规模下可靠落盘而不阻塞训练。</td></tr>
     <tr><td>Grain</td><td>Grain</td><td>JAX 生态的数据加载库，提供可随机访问与流式的数据集抽象、并行读取与确定性打乱；替代手写 sampler。</td></tr>
     <tr><td>XLA</td><td>Accelerated linear algebra</td><td>把计算图编译成设备代码的编译器，负责算子融合、内存规划与集合通信；JAX 与 TensorFlow 都建立在它之上。</td></tr>
-    <tr><td>TPU v5e</td><td>TPU v5e</td><td>Google 的中端加速器，单芯片约 16GB HBM、bf16 峰值约 197 TFLOP/s，通过 ICI 组成 pod；Kaggle 免费层的 v5e-8 就是 8 颗芯片。</td></tr>
+    
   </tbody>
 </table>
 
@@ -313,8 +313,8 @@ COURSE.register({
     <tr><td>6ND 估算式</td><td>Compute estimate 6ND</td><td>训练总算力约为 6 乘 参数量 乘 训练 token 数：前向约 2ND，反向约 4ND；它让「这个模型要多少算力」变成一行算术。</td></tr>
     <tr><td>GPU 小时</td><td>GPU hour</td><td>一张加速器运行一小时，是算力市场的计价单位；换算时要用实测利用率与功率，标称峰值几乎不可能跑满。</td></tr>
     <tr><td>T4/A100/H100</td><td>T4, A100, H100</td><td>三代常用加速器：T4 为 16GB 显存、约 320GB/s、只适合 fp16；A100 80GB 约 2TB/s、bf16 约 312 TFLOP/s；H100 约 3.35TB/s、bf16 约 990 TFLOP/s。</td></tr>
-    <tr><td>Colab 免费层与 Pro</td><td>Colab free and Pro</td><td>免费层通常给 T4 并有会话时长与闲置断开限制，Pro 可能分配到 A100 或 L4；具体型号与配额随时段和地区变化，不能写进复现实验的前提里。</td></tr>
-    <tr><td>Kaggle TPU v5e-8</td><td>Kaggle TPU v5e-8</td><td>Kaggle 每周发放的免费 TPU 配额，8 颗 v5e 芯片、单芯约 16GB；适合 JAX 小模型训练，需按每周配额与单次会话上限规划。</td></tr>
+    
+    
     <tr><td>HF Jobs</td><td>Hugging Face Jobs</td><td>Hugging Face 的托管作业，按 GPU 型号计费并可直接挂载 Hub 上的模型与数据集；适合短时微调与批量推理。</td></tr>
     <tr><td>Spaces</td><td>Hugging Face Spaces</td><td>托管应用（Gradio、Streamlit、Docker），有免费 CPU 档与按小时计费的 GPU 档；定位是演示与分享，不是高并发生产服务。</td></tr>
     <tr><td>RunPod/Vast</td><td>RunPod and Vast.ai</td><td>两类按小时租用 GPU 的平台：RunPod 提供托管 pod 与社区云，Vast 是竞价式聚合市场；后者更便宜但实例稳定性与网络差异更大。</td></tr>
