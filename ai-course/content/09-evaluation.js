@@ -227,6 +227,20 @@ COURSE.register({
   </div>
 </div>
 
+<h4>4.4 校准度、过度自信与拒答（Calibration, ECE &amp; Abstention）</h4>
+<p>
+  一个模型答对 70% 的题，但每道题都口口声声说自己有 95% 把握——它在「准确率」上还行，但在<strong>校准度（Calibration）</strong>上极差。
+  真实世界里，很多经过 RLHF 对齐的聊天模型都比基座模型更<strong>过度自信</strong>：因为人类标注者偏爱语气果断、条理清晰的回答，导致模型把不确定也包装成笃定的幻觉。
+</p>
+<p>
+  衡量校准度的标准指标是<strong>期望校准误差（ECE, Expected Calibration Error）</strong>：把样本按模型自报置信度分桶，算出每桶「平均置信度」与「真实准确率」绝对差的加权平均：
+</p>
+\[ \mathrm{ECE} = \sum_{m=1}^{M} \frac{|B_m|}{N} \left|\mathrm{acc}(B_m) - \mathrm{conf}(B_m)\right| \]
+<p>
+  <strong>两桶手算例子</strong>：共 100 题，60 题模型自报置信度 90% 但只答对 70%（误差 0.20）；40 题自报 60% 且恰好答对 60%（误差 0.00）。则 \(\mathrm{ECE} = 0.6 \times 0.20 + 0.4 \times 0.00 = \mathbf{0.12}\)。
+  <strong>工程落地</strong>：在医疗、金融或代码审查场景，光看准确率不够，还要评<strong>选择性拒答（Abstention）</strong>——允许模型在低置信度时回答「不确定 / 需要查证」，把高置信区间的幻觉率压到接近零。
+</p>
+
 <h3>5. 一个可直接复用的评估协议</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经拿到三件工具——分组切分、模型阶梯、置换检验。

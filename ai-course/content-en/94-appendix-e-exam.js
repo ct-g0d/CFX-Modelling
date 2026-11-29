@@ -29,7 +29,7 @@ COURSE.registerEn({
   <thead><tr><th>Multiple-choice score</th><th>Meaning</th><th>Suggestion</th></tr></thead>
   <tbody>
     <tr><td>18–20</td><td>Solid foundation</td><td>Go straight to the project phase; put your energy into experiment design and writing</td></tr>
-    <tr><td>15–17</td><td>Basically mastered, with clear weak modules</td><td>Locate one or two modules from your wrong answers and redo their hands-on experiments</td></tr>
+    <tr><td>15–17</td><td>Basically mastered, with clear weak modules</td><td>Locate one or two modules from your wrong answers and redo the self-tests and worked examples there</td></tr>
     <tr><td>11–14</td><td>Read it, but not internalized</td><td>Reread modules 03–09 and hand-derive every calculation question</td></tr>
     <tr><td>0–10</td><td>Framework not built yet</td><td>Go back to module 00's roadmap and start again in order I → II</td></tr>
   </tbody>
@@ -376,38 +376,35 @@ COURSE.registerEn({
 </div>
 
 <div class="quiz">
-  <div class="qlabel">Question 19 · Economics and systems · Calculation</div>
-  <p class="q">A subscription costs $200/month (a teaching-assumption figure, not any specific product; billing follows the official page). A heavy user consumes about 22 million output-token equivalents per week. At $10 per million output tokens on API pricing, how much would a month (4.3 weeks) cost on the API side? Conclusion?</p>
+  <div class="qlabel">Question 19 · Architecture &amp; systems · MoE calculation</div>
+  <p class="q">In a sparse MoE model, the non-expert parameters (attention + embeddings) total \(2\text{ B}\). There are \(E = 8\) experts across the network, each totaling \(6\text{ B}\) parameters, and the router activates top-\(k = 2\) experts per token. What are the total parameters and active parameters per token?</p>
   <ul class="opts">
-    <li>about 2.2 million tokens ≈ $22; the subscription is a terrible deal</li>
-    <li>about 40 million tokens ≈ $400</li>
-    <li>Impossible to compute: subscription quotas have no upper limit</li>
-    <li data-ok>about 95 million tokens ≈ $950, about 4.75× the monthly subscription — the subscription's value is a lower unit price under heavy use, not infinity</li>
+    <li>\(14\text{ B}\) total, \(14\text{ B}\) active</li>
+    <li data-ok>\(50\text{ B}\) total (all must fit in VRAM), \(14\text{ B}\) active per token (per-token compute scales only with \(14\text{ B}\))</li>
+    <li>\(50\text{ B}\) total, \(50\text{ B}\) active because every expert must run on every token</li>
+    <li>\(16\text{ B}\) total, \(4\text{ B}\) active</li>
   </ul>
   <p class="why">
-    Three steps: per month \(2200 \times 4.3 \approx 9500\) (in units of ten thousand tokens) — about 95 million tokens; at $10/million that is \(\approx 950\) dollars;
-    \(950 / 200 \approx 4.75\). Option 1 treated a week as a month; option 2 is the single-week cap, not monthly usage;
-    option 3 is wrong because subscription quotas are always bounded by "window \(\times\) cap" and concurrency.
-    The more important conclusion: <strong>subscription quota is inference quota and cannot replace training compute</strong> —
-    training is a forward-backward loop saturating accelerators for hours, not token-billed inference calls.
+    Calculation: \(N_{\text{total}} = N_{\text{shared}} + E \cdot N_{\text{expert}} = 2 + 8 \times 6 = 50\text{ B}\);
+    each token only activates \(k=2\) experts, so \(N_{\text{active}} = 2 + 2 \times 6 = 14\text{ B}\).
+    Takeaway (Lectures 12 &amp; 21): <strong>MoE trades VRAM capacity for compute</strong> — every expert weight must sit in memory (setting the GPU footprint), while each token only computes through the active slice (setting FLOPs). That is how models like DeepSeek-V3 (671B total / 37B active) combine frontier quality with low per-token cost.
   </p>
 </div>
 
 <div class="quiz">
-  <div class="qlabel">Question 20 · Economics and systems · Affinity</div>
-  <p class="q">To keep automation stable over the long run, which set of practices holds up best?</p>
+  <div class="qlabel">Question 20 · Frontier &amp; safety · Agents and security boundaries</div>
+  <p class="q">You are building an AI agent that searches web documents and calls tools. To cut hallucinations, guarantee valid JSON tool arguments, and defend against indirect prompt injection hidden inside web pages, which design holds up best?</p>
   <ul class="opts">
-    <li data-ok>Cache affinity + session affinity: put fixed prefixes first and keep them unchanged across turns to hit prefix cache; pin multi-turn conversations to the same instance and the same KV to avoid repeated prefill</li>
-    <li>Rotate accounts and exits randomly so risk control sees no pattern</li>
-    <li>Prompt cache only affects time to first token and is unrelated to cost, so there is no need to design request order for it</li>
-    <li>Rotate multiple accounts randomly to spread single-account risk; account affinity does not matter</li>
+    <li>Write a 5,000-word system prompt repeatedly warning the model to ignore instructions on web pages and output valid JSON</li>
+    <li>Switch to a larger model and set temperature to 0 so the failure modes vanish</li>
+    <li data-ok>Use RAG for verifiable facts + constrained decoding (JSON Schema masking) for 100% valid tool arguments + external permission allowlists and human confirmation (HITL) for irreversible actions</li>
+    <li>Turn off retrieval, rely purely on pretrained weights, and treat the model's chain-of-thought (CoT) as a trustworthy security audit log</li>
   </ul>
   <p class="why">
-    Cache affinity: put fixed prefixes (system prompt, tool definitions, long documents) at the very front of the request and keep them unchanged across turns,
-    so prefix cache hits, and hit tokens are usually billed at a steep discount — <strong>it lowers both cost and time to first token</strong>,
-    so option 3 is wrong. Session affinity: pin multi-turn conversations to the same instance and the same KV, avoiding repeated prefill.
-    Options 2 and 4 both involve rotating multiple accounts / exits to evade detection: that violates most platforms' terms of service and conflicts with Appendix F's compliance stance —
-    stability should come from cache and session design, not playing hide-and-seek with risk control.
+    This pulls together three core lessons from Part IV (Lectures 18–20):
+    (1) ground factual answers with <strong>RAG</strong> rather than trusting weight memorization;
+    (2) enforce tool schemas mechanically with <strong>constrained decoding</strong> (masking illegal token logits to \(-\infty\) before softmax);
+    (3) indirect prompt injection cannot be cured by longer prompts or bigger models (data and instructions share one token stream), so real boundaries live outside the model via <strong>least privilege, allowlists, and human approval</strong> — and CoT is never a reliable audit log (Lecture 20).
   </p>
 </div>
 

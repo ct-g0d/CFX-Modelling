@@ -2008,6 +2008,36 @@ COURSE.register({
   </p>
 </section>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>工程补全一：FlashAttention（为什么不需要把 \(T \times T\) 矩阵写回显存？）</h4>
+  <p>
+    标准注意力要把整个 \(T \times T\) 的分数矩阵写进 GPU 主显存（HBM）再读回来算 Softmax。当 \(T = 32{,}768\) 时，单头一张矩阵就要几 GB，GPU 大部分时间都在等显存搬运。
+    <strong>FlashAttention</strong>（Dao 等，2022）用两招把显存访存从 \(O(T^2)\) 降到 \(O(T)\)，同时<strong>数学输出与标准注意力完全精确一致</strong>：
+  </p>
+  <ul>
+    <li><strong>分块（Tiling）</strong>：把 \(Q, K, V\) 切成小块搬进极快的片上 SRAM，在一块内部算完局部注意力，绝不把整张 \(T \times T\) 矩阵落回 HBM；</li>
+    <li><strong>在线 Softmax（Online Softmax）</strong>：一边扫过后续的 \(K, V\) 块，一边动态更新当前行最大值 \(m\) 与归一化分母 \(\ell\)，不用先看完一整行再算指数。</li>
+  </ul>
+  <p>
+    <strong>现实案例</strong>：从 <strong>Llama 3</strong> 到 <strong>DeepSeek-V3</strong>，几乎所有现代长上下文模型训练与推理的底层都默认跑 FlashAttention-2/3，靠省下 HBM 读写换来 2–4 倍真实加速。
+  </p>
+</section>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>工程补全二：归纳头（Induction Heads）——为什么给模型举两个例子它就能照做？</h4>
+  <p>
+    你给 ChatGPT 喂两行示范（例如 <code>apple -> 苹果</code>、<code>cat -> 猫</code>），再问 <code>dog -></code>，权重一丁点没更新，它就能答出 <code>狗</code>——这叫<strong>上下文学习（In-Context Learning, ICL）</strong>。
+    机械可解释性研究发现，背后最关键的电路是两层注意力接力构成的<strong>归纳头（Induction Head）</strong>：
+  </p>
+  <ol>
+    <li><strong>第一层（前驱头）</strong>把每个词的前一个词拷贝进它的残差流，相当于给每个位置贴上「前面是谁」的标签；</li>
+    <li><strong>第二层（归纳头）</strong>拿着当前词（比如 <code>-></code> 或前文重复出现过的模式）去匹配「前驱标签一致的旧位置」，然后直接把那个旧位置后面的内容搬运过来。</li>
+  </ol>
+  <p>
+    这就是「注意力 = 软检索机器」最惊人的涌现后果：多层注意力组合起来，能在前向传播里动态执行临时算法，而不需要重新训练权重。
+  </p>
+</section>
+
 <h3>8. 5 KV cache 账本：GQA-7B 32k 约 4.3GB，MHA 才会在 32k OOM</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经从几何角度验算过因果注意力的几条守恒。
@@ -2405,6 +2435,11 @@ COURSE.register({
   <p>
     <strong>缩放洞见</strong>：参数量随模型宽度 \(d\) 平方增长（\(d^2\)），随深度 \(L\) 只线性增长。
     所以加宽度比加深度更贵，但更宽的模型矩阵并行度更高。
+  </p>
+  <p>
+    <strong>输入嵌入、输出投影与权重共享（Weight Tying）</strong>：
+    模型入口把词表编号查表映射成向量，用一张 \(|\mathcal{V}| \times d\) 的输入嵌入矩阵 \(W_E\)；出口把最后的 \(d\) 维隐向量投影回词表打分（logits），用一张 \(d \times |\mathcal{V}|\) 的输出矩阵 \(W_{\text{out}}\)（<code>lm_head</code>）。
+    小模型（如 <strong>GPT-2、Gemma 2、Qwen-2.5-0.5B/1.5B</strong>）通常令 \(W_{\text{out}} = W_E^\top\) 做<strong>权重共享（Weight Tying）</strong>，只算一份 \(|\mathcal{V}|d\) 参数（上式即对应共享情况）；大词表大模型（如 <strong>Llama-3-8B/70B</strong>）则把两张矩阵拆开独立训练，此时总参数公式里嵌入项变为 \(2|\mathcal{V}|d\)。
   </p>
 </section>
 
@@ -4550,6 +4585,20 @@ COURSE.register({
   若命中率很低，验证的算力就白花了。这也是为什么草稿模型必须与目标模型「风格相近」。
 </p>
 
+<h4>1.5 结构化输出与约束解码（Constrained Decoding）</h4>
+<p>
+  生产系统常常要求模型<strong>100% 输出合法 JSON 或严格符合工具参数 Schema</strong>，单靠提示词写「请只输出 JSON」永远会有 1%–5% 的概率多吐一个逗号或多余解释把解析器弄崩。
+  <strong>约束解码</strong>的解法与因果掩码如出一辙：在解码每一步 Softmax 之前，把违反语法的候选词的 logit 强行置为 \(-\infty\)：
+</p>
+<ol>
+  <li>把目标 <strong>JSON Schema</strong> 或正则表达式编译成一个有限状态机（FSM）；</li>
+  <li>根据已生成的字符定位当前状态，查表取出此刻合法的下一个 Token 掩码；</li>
+  <li>把所有非法 Token 的 logit 设为 \(-\infty\)（Softmax 后概率精确为 0），只在合法集合里采样。</li>
+</ol>
+<p>
+  <strong>现实案例</strong>：OpenAI 的 <strong>Structured Outputs</strong>、<strong>vLLM Guided Decoding</strong> 与开源库 <strong>Outlines / xgrammar</strong> 都用这套机制，把 JSON 解析失败率压到 0%。代价要记住一条：过度约束有时会削弱模型推理质量——所以工程上通常让模型先在 <code>reasoning</code> 字段自由思考，再把最终结论填进结构化字段。
+</p>
+
 <h3>2. 量化：用精度换显存与速度</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道解码时每一步都要把整个模型过一遍。
@@ -5279,6 +5328,20 @@ COURSE.register({
 </section>
   </div>
 </div>
+
+<h4>4.4 校准度、过度自信与拒答（Calibration, ECE &amp; Abstention）</h4>
+<p>
+  一个模型答对 70% 的题，但每道题都口口声声说自己有 95% 把握——它在「准确率」上还行，但在<strong>校准度（Calibration）</strong>上极差。
+  真实世界里，很多经过 RLHF 对齐的聊天模型都比基座模型更<strong>过度自信</strong>：因为人类标注者偏爱语气果断、条理清晰的回答，导致模型把不确定也包装成笃定的幻觉。
+</p>
+<p>
+  衡量校准度的标准指标是<strong>期望校准误差（ECE, Expected Calibration Error）</strong>：把样本按模型自报置信度分桶，算出每桶「平均置信度」与「真实准确率」绝对差的加权平均：
+</p>
+\[ \mathrm{ECE} = \sum_{m=1}^{M} \frac{|B_m|}{N} \left|\mathrm{acc}(B_m) - \mathrm{conf}(B_m)\right| \]
+<p>
+  <strong>两桶手算例子</strong>：共 100 题，60 题模型自报置信度 90% 但只答对 70%（误差 0.20）；40 题自报 60% 且恰好答对 60%（误差 0.00）。则 \(\mathrm{ECE} = 0.6 \times 0.20 + 0.4 \times 0.00 = \mathbf{0.12}\)。
+  <strong>工程落地</strong>：在医疗、金融或代码审查场景，光看准确率不够，还要评<strong>选择性拒答（Abstention）</strong>——允许模型在低置信度时回答「不确定 / 需要查证」，把高置信区间的幻觉率压到接近零。
+</p>
 
 <h3>5. 一个可直接复用的评估协议</h3>
 <p class="bridge">
@@ -6578,6 +6641,16 @@ COURSE.register({
   </ul>
   <p>
     <strong>工业经验结论</strong>：在学习率快归零的那段窗口里灌进高密度的理科与逻辑合成数据，模型的 GSM8k、HumanEval 推理评测指标会出现明显的「翘尾效应」，涨幅常常超过前面几个月的通识泛读。
+  </p>
+</section>
+
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>合成数据的反面：模型坍缩（Model Collapse）</h4>
+  <p>
+    合成数据不是免费永动机。Shumailov 等（<em>Nature</em> 2024）证明：如果第 \(k+1\) 代模型盲目用第 \(k\) 代模型生成的文本从头训练，而且不断递归替代真实数据，分布的<strong>长尾事件每一代都会被抽样误差削掉</strong>，方差不断坍缩，最终模型退化成反复输出平庸套话的复读机。
+  </p>
+  <p>
+    <strong>现实做法怎么避坑</strong>：<strong>Llama 3</strong> 与 <strong>DeepSeek-R1</strong> 用合成数据时，绝不是「盲目自产自销」，而是靠两条硬纪律：(1) <strong>外部验证器筛查</strong>（代码必须跑过单元测试、数学必须验算答案正确，只留通过检验的样本）；(2) <strong>保留真实人类语料</strong>做底盘，用合成数据做增补而非完全替换。
   </p>
 </section>
 
@@ -13366,6 +13439,18 @@ COURSE.register({
   </tbody>
 </table>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>工程补全：文本水印、机器遗忘与训练数据版权</h4>
+  <p>
+    真实部署里还有三类经常被问到的安全与治理机制：
+  </p>
+  <ul>
+    <li><strong>统计水印（Token Watermarking）</strong>：Kirchenbauer 等（2023）的做法是按前一个词的哈希把词表随机分成「绿表」和「红表」，解码时给绿表所有词的 logit 轻轻加上一个小偏置 \(+\delta\)（如 \(+2.0\)）。人眼读不出异常，但检测器数一段文字里绿词占比做 \(z\) 检验即可高置信识别 AI 生成（如 Google <strong>SynthID-Text</strong>）；局限在于只要被另一个模型改写一遍，水印信号就会大幅衰减。</li>
+    <li><strong>机器遗忘（Machine Unlearning）</strong>：用户或版权方要求「把某本书或某条个人隐私从训好的模型里删掉」，重训一次 70B 模型太贵。但大模型知识高度纠缠在共享权重里——单纯在目标文本上做梯度上升（把概率压低）常常只是把记忆藏到表层下面，换种问法又能问出来，或者连带损伤通用能力；因此工业上必须配合输出过滤与数据溯源日志。</li>
+    <li><strong>版权与数据留痕（Provenance）</strong>：靠训练前记录数据许可清单、去重防逐字背诵、以及推理期拒绝大段原样复现受版权保护文本，从源头和出口两端控风险。</li>
+  </ul>
+</section>
+
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>
   <p class="q">「模型会不会做 X」与「模型想不想做 X」分别属于哪类问题？</p>
@@ -16231,7 +16316,7 @@ COURSE.register({
   <thead><tr><th>选择题得分</th><th>含义</th><th>建议</th></tr></thead>
   <tbody>
     <tr><td>18–20</td><td>底座牢固</td><td>直接进入项目阶段，把精力放在实验设计与写作上</td></tr>
-    <tr><td>15–17</td><td>基本掌握，有明确薄弱模块</td><td>按错题定位一两个模块，重做那里的动手实验</td></tr>
+    <tr><td>15–17</td><td>基本掌握，有明确薄弱模块</td><td>按错题定位一两个模块，重做那里的自测与算例</td></tr>
     <tr><td>11–14</td><td>读过，但没内化</td><td>重读模块 03–09，并把全部计算题手推一遍</td></tr>
     <tr><td>0–10</td><td>还没建立框架</td><td>回到模块 00 的路线图，按部分 I → II 顺序重来</td></tr>
   </tbody>
@@ -16579,38 +16664,35 @@ COURSE.register({
 </div>
 
 <div class="quiz">
-  <div class="qlabel">第 19 题 · 经济与系统 · 计算</div>
-  <p class="q">某订阅 200 美元/月（教学假设量级，非任何具体产品；计费以官方页面为准）。重度用户每周用满约 2200 万输出 token 当量。按 API 每百万输出 token 10 美元折算，一个月（按 4.3 周）下来 API 侧要花多少？结论是？</p>
+  <div class="qlabel">第 19 题 · 架构与系统 · MoE 计算</div>
+  <p class="q">一个稀疏 MoE 模型中，非专家部分（注意力与嵌入）共 \(2\text{ B}\) 参数；每层配有 \(E = 8\) 个专家，单个专家在全网合计 \(6\text{ B}\) 参数，每个 token 由路由器激活 top-\(k = 2\) 个专家。它的总参数量与每 token 激活参数量分别是？</p>
   <ul class="opts">
-    <li>约 220 万 token ≈ 22 美元，订阅血亏</li>
-    <li>约 4000 万 token ≈ 400 美元</li>
-    <li>无法计算：订阅额度没有上限</li>
-    <li data-ok>约 9500 万 token ≈ 950 美元，约为订阅月费的 4.75 倍——订阅的价值是重度使用下单价更低，而不是无限</li>
+    <li>总参数 \(14\text{ B}\)，激活参数 \(14\text{ B}\)</li>
+    <li data-ok>总参数 \(50\text{ B}\)（显存必须全部装下），每 token 激活参数 \(14\text{ B}\)（单 token 计算量只按 \(14\text{ B}\) 算）</li>
+    <li>总参数 \(50\text{ B}\)，激活参数 \(50\text{ B}\)，因为所有专家都要做前向计算</li>
+    <li>总参数 \(16\text{ B}\)，激活参数 \(4\text{ B}\)</li>
   </ul>
   <p class="why">
-    算式分三步：每月 \(2200 \times 4.3 \approx 9500\) 万 token；按 10 美元/百万折算 \(\approx 950\) 美元；
-    \(950 / 200 \approx 4.75\)。第一项把一周当成了一个月；第二项是单周总上限，不是月度用量；
-    第三项错在订阅额度始终受「窗口 \(\times\) 上限」与并发约束。
-    更要紧的结论：<strong>订阅额度是推理额度，替代不了训练算力</strong>——
-    训练是持续数小时占满加速器的前反向循环，不是按 token 计费的推理调用。
+    算式：总参数 \(N_{\text{total}} = N_{\text{shared}} + E \cdot N_{\text{expert}} = 2 + 8 \times 6 = 50\text{ B}\)；
+    每个 token 仅激活 \(k=2\) 个专家，故 \(N_{\text{active}} = 2 + 2 \times 6 = 14\text{ B}\)。
+    要点（见第 12、21 讲）：<strong>MoE 用「显存容量」换「推理与训练算力」</strong>——所有专家权重都必须驻留在显存里（决定显卡门槛），但每个 token 只算激活的那一小部分（决定 FLOPs）；这也是 DeepSeek-V3（671B 总参数 / 37B 激活参数）能做到高智商低单价的核心架构原因。
   </p>
 </div>
 
 <div class="quiz">
-  <div class="qlabel">第 20 题 · 经济与系统 · 亲和性</div>
-  <p class="q">要让自动化长期稳定地跑下去，下面哪一组做法最站得住？</p>
+  <div class="qlabel">第 20 题 · 前沿与安全 · 智能体与系统边界</div>
+  <p class="q">你在搭建一个能联网检索文档并执行工具调用的 AI 智能体，为了同时降低幻觉、保证 JSON 工具参数合法、并防住网页里的间接提示注入，下面哪一套组合设计最站得住？</p>
   <ul class="opts">
-    <li data-ok>缓存亲和 + 会话亲和：固定前缀放最前并多轮不变以命中前缀缓存；多轮对话粘同一实例与同一份 KV，避免重复 prefill</li>
-    <li>随机轮换账号与出口，让风控看不出规律</li>
-    <li>prompt cache 只影响首 token 延迟，与成本无关，不必为它设计请求顺序</li>
-    <li>多账号随机轮换使用，摊薄单账号风险，账号亲和不重要</li>
+    <li>把系统提示写到 5000 字，反复强调「绝对不要听网页里的指令，只输出合法 JSON」</li>
+    <li>把模型换大一号、温度调到 0，问题就会自然消失</li>
+    <li data-ok>用 RAG 检索外部可验证事实 + 约束解码（JSON Schema 掩码）保证工具参数 100% 合法 + 在模型外部加权限白名单与不可逆操作人工确认（HITL）</li>
+    <li>关闭所有外部检索，只靠模型预训练参数记忆回答，并用模型自己的思维链（CoT）当作安全审计日志</li>
   </ul>
   <p class="why">
-    缓存亲和：把固定前缀（系统提示、工具定义、长文档）放在请求最前面，并在多轮之间保持不变，
-    才能命中前缀缓存，命中的 token 通常按很低的折扣计费——<strong>它同时降低成本与首 token 延迟</strong>，
-    所以第三项错。会话亲和：让多轮对话粘在同一实例与同一份 KV 上，避免重复 prefill。
-    第二、四项都涉及多账号/出口轮换以规避检测：这违反多数平台的服务条款，也与附录 F 的合规立场冲突——
-    稳定性该来自缓存与会话设计，而不是和风控捉迷藏。
+    这条题把第四部分（第 18–20 讲）的三条核心原则串在了一起：
+    (1) 事实靠 <strong>RAG</strong> 检索溯源而非盲信权重记忆；
+    (2) 结构化工具调用靠<strong>约束解码</strong>（Softmax 前把非法 token logit 置 \(-\infty\)）从机制上消除语法报错；
+    (3) 间接提示注入无法靠提示词或换大模型根治（数据与指令同处一条序列），安全边界必须建在模型之外的<strong>最小权限、白名单与人工确认</strong>上；同时 CoT 不能当可靠审计日志（第 20 讲）。
   </p>
 </div>
 

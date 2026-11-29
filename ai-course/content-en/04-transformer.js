@@ -167,6 +167,11 @@ COURSE.registerEn({
     <strong>Scaling insight</strong>: parameter count grows with the square of width \(d\) (\(d^2\)) but only linearly with depth \(L\).
     So widening costs more than deepening, but wider models have more matrix parallelism.
   </p>
+  <p>
+    <strong>Input embeddings, unembedding (<code>lm_head</code>), and weight tying</strong>:
+    At the entrance, a \(|\mathcal{V}| \times d\) embedding matrix \(W_E\) maps each token ID to a vector; at the exit, a \(d \times |\mathcal{V}|\) output projection \(W_{\text{out}}\) turns the final hidden vector back into vocabulary logits.
+    Smaller models (like <strong>GPT-2, Gemma 2, Qwen-2.5-0.5B/1.5B</strong>) use <strong>weight tying</strong> (\(W_{\text{out}} = W_E^\top\)) so those two huge tables count only once (\(|\mathcal{V}|d\), matching the formula above); larger models (like <strong>Llama-3-8B/70B</strong>) untie them for extra expressiveness, turning the embedding term into \(2|\mathcal{V}|d\).
+  </p>
 </section>
 
 <h3>3. STEP-level account of FLOPs and the four pieces of VRAM</h3>

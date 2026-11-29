@@ -228,6 +228,20 @@ stating your minimum detectable effect size up front makes your report rock-soli
   </div>
 </div>
 
+<h4>4.4 Calibration, overconfidence, and abstention (ECE)</h4>
+<p>
+  Suppose a model gets 70% of questions right, yet claims 95% confidence on every single one — its accuracy looks decent, but its <strong>calibration</strong> is poor.
+  In practice, RLHF-aligned chat models are routinely more <strong>overconfident</strong> than base models: human raters reward decisive, polished prose, teaching the model to deliver hallucinations in an authoritative tone.
+</p>
+<p>
+  The standard metric is <strong>Expected Calibration Error (ECE)</strong>: bin predictions by stated confidence and take the weighted average gap between each bin's average confidence and actual accuracy:
+</p>
+\[ \mathrm{ECE} = \sum_{m=1}^{M} \frac{|B_m|}{N} \left|\mathrm{acc}(B_m) - \mathrm{conf}(B_m)\right| \]
+<p>
+  <strong>Two-bin hand check</strong>: out of 100 questions, 60 have 90% stated confidence but only 70% accuracy (gap 0.20), and 40 have 60% confidence and 60% accuracy (gap 0.00). Then \(\mathrm{ECE} = 0.6 \times 0.20 + 0.4 \times 0.00 = \mathbf{0.12}\).
+  <strong>Real-world takeaway</strong>: in medical, legal, or coding assistants, raw accuracy isn't enough — evaluate <strong>selective abstention</strong> too, rewarding the model for saying "I need to check" when uncertain so high-confidence hallucinations stay near zero.
+</p>
+
 <h3>5. A ready-to-reuse evaluation protocol</h3>
 <p class="bridge">
   <strong>From the previous section</strong>: you now hold three tools — grouped splits, the model ladder, and permutation tests.

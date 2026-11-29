@@ -166,6 +166,11 @@ COURSE.register({
     <strong>缩放洞见</strong>：参数量随模型宽度 \(d\) 平方增长（\(d^2\)），随深度 \(L\) 只线性增长。
     所以加宽度比加深度更贵，但更宽的模型矩阵并行度更高。
   </p>
+  <p>
+    <strong>输入嵌入、输出投影与权重共享（Weight Tying）</strong>：
+    模型入口把词表编号查表映射成向量，用一张 \(|\mathcal{V}| \times d\) 的输入嵌入矩阵 \(W_E\)；出口把最后的 \(d\) 维隐向量投影回词表打分（logits），用一张 \(d \times |\mathcal{V}|\) 的输出矩阵 \(W_{\text{out}}\)（<code>lm_head</code>）。
+    小模型（如 <strong>GPT-2、Gemma 2、Qwen-2.5-0.5B/1.5B</strong>）通常令 \(W_{\text{out}} = W_E^\top\) 做<strong>权重共享（Weight Tying）</strong>，只算一份 \(|\mathcal{V}|d\) 参数（上式即对应共享情况）；大词表大模型（如 <strong>Llama-3-8B/70B</strong>）则把两张矩阵拆开独立训练，此时总参数公式里嵌入项变为 \(2|\mathcal{V}|d\)。
+  </p>
 </section>
 
 <h3>3. 算力 FLOPs 与显存四大件的 STEP 级账本</h3>

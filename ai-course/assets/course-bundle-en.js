@@ -2005,6 +2005,36 @@ COURSE.registerEn({
   </p>
 </section>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>Engineering note 1: FlashAttention (why never write the \(T \times T\) matrix to HBM?)</h4>
+  <p>
+    Naive attention writes the entire \(T \times T\) score matrix out to slow GPU main memory (HBM) and reads it back for softmax. At \(T = 32{,}768\), one matrix eats gigabytes and the GPU spends most of its time waiting on memory transfers.
+    <strong>FlashAttention</strong> (Dao et al., 2022) cuts HBM traffic from \(O(T^2)\) to \(O(T)\) while producing the <strong>exact same mathematical output</strong>:
+  </p>
+  <ul>
+    <li><strong>Tiling</strong>: load small blocks of \(Q, K, V\) into fast on-chip SRAM, compute partial attention inside SRAM, and never materialize the full \(T \times T\) matrix in HBM;</li>
+    <li><strong>Online softmax</strong>: update the running row maximum \(m\) and normalization denominator \(\ell\) block by block without needing to see the whole row first.</li>
+  </ul>
+  <p>
+    <strong>Real-world impact</strong>: from <strong>Llama 3</strong> to <strong>DeepSeek-V3</strong>, modern long-context training and serving run FlashAttention-2/3 by default, gaining a 2–4× real speedup purely by avoiding HBM round-trips.
+  </p>
+</section>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Engineering note 2: Induction Heads — why few-shot prompting works with zero weight updates</h4>
+  <p>
+    Give ChatGPT two examples (<code>apple -> pomme</code>, <code>cat -> chat</code>) and ask <code>dog -></code> — without changing a single weight, it answers <code>chien</code>. This is <strong>In-Context Learning (ICL)</strong>.
+    Mechanistic interpretability showed that a core circuit behind it is a two-layer attention relay called an <strong>Induction Head</strong>:
+  </p>
+  <ol>
+    <li><strong>Layer 1 (previous-token head)</strong> copies each token's predecessor into its residual stream, tagging every position with "what came right before me";</li>
+    <li><strong>Layer 2 (induction head)</strong> matches the current token against earlier positions whose predecessor tag matches, then copies whatever followed that earlier match.</li>
+  </ol>
+  <p>
+    Stacked attention layers can therefore execute temporary pattern-matching algorithms purely inside a forward pass — no gradient updates required.
+  </p>
+</section>
+
 <h3>8. 5 The KV cache ledger: GQA-7B at 32k is about 4.3GB; only MHA OOMs at 32k</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you have verified causal attention's conservation laws from the geometric angle.
@@ -2404,6 +2434,11 @@ COURSE.registerEn({
   <p>
     <strong>Scaling insight</strong>: parameter count grows with the square of width \(d\) (\(d^2\)) but only linearly with depth \(L\).
     So widening costs more than deepening, but wider models have more matrix parallelism.
+  </p>
+  <p>
+    <strong>Input embeddings, unembedding (<code>lm_head</code>), and weight tying</strong>:
+    At the entrance, a \(|\mathcal{V}| \times d\) embedding matrix \(W_E\) maps each token ID to a vector; at the exit, a \(d \times |\mathcal{V}|\) output projection \(W_{\text{out}}\) turns the final hidden vector back into vocabulary logits.
+    Smaller models (like <strong>GPT-2, Gemma 2, Qwen-2.5-0.5B/1.5B</strong>) use <strong>weight tying</strong> (\(W_{\text{out}} = W_E^\top\)) so those two huge tables count only once (\(|\mathcal{V}|d\), matching the formula above); larger models (like <strong>Llama-3-8B/70B</strong>) untie them for extra expressiveness, turning the embedding term into \(2|\mathcal{V}|d\).
   </p>
 </section>
 
@@ -4557,6 +4592,20 @@ On tasks that need variety (writing poetry, generating candidate solutions) gree
   if the hit rate is low, the verification compute goes to waste. That is also why the draft model must share a similar style with the target model.
 </p>
 
+<h4>1.5 Structured outputs &amp; constrained decoding (grammar logit masking)</h4>
+<p>
+  Production apps often need <strong>100% valid JSON or exact tool-call schemas</strong>; asking nicely in the prompt ("output JSON only") still fails 1%–5% of the time with stray commas or commentary that crashes downstream parsers.
+  <strong>Constrained decoding</strong> solves this with the exact same \(-\infty\) trick as causal masking:
+</p>
+<ol>
+  <li>Compile the target <strong>JSON Schema</strong> or grammar into a finite-state machine (FSM);</li>
+  <li>Track the current state after each emitted token and look up the mask of syntactically legal next tokens;</li>
+  <li>Set every illegal token's logit to \(-\infty\) before softmax (forcing its probability to exactly 0) and sample only from valid continuations.</li>
+</ol>
+<p>
+  <strong>Real-world usage</strong>: OpenAI's <strong>Structured Outputs</strong>, <strong>vLLM Guided Decoding</strong>, and <strong>Outlines / xgrammar</strong> all use grammar masking to push JSON syntax errors to 0%. One practical caveat: tight formatting constraints can hurt reasoning quality if applied too early — which is why production schemas often put a free-text <code>reasoning</code> field first and the constrained answer field last.
+</p>
+
 <h3>2. Quantization: Trading precision for VRAM and speed</h3>
 <p class="bridge">
   <strong>From the previous section</strong>: you already saw that every decode step has to stream the entire model through memory.
@@ -5287,6 +5336,20 @@ stating your minimum detectable effect size up front makes your report rock-soli
 </section>
   </div>
 </div>
+
+<h4>4.4 Calibration, overconfidence, and abstention (ECE)</h4>
+<p>
+  Suppose a model gets 70% of questions right, yet claims 95% confidence on every single one — its accuracy looks decent, but its <strong>calibration</strong> is poor.
+  In practice, RLHF-aligned chat models are routinely more <strong>overconfident</strong> than base models: human raters reward decisive, polished prose, teaching the model to deliver hallucinations in an authoritative tone.
+</p>
+<p>
+  The standard metric is <strong>Expected Calibration Error (ECE)</strong>: bin predictions by stated confidence and take the weighted average gap between each bin's average confidence and actual accuracy:
+</p>
+\[ \mathrm{ECE} = \sum_{m=1}^{M} \frac{|B_m|}{N} \left|\mathrm{acc}(B_m) - \mathrm{conf}(B_m)\right| \]
+<p>
+  <strong>Two-bin hand check</strong>: out of 100 questions, 60 have 90% stated confidence but only 70% accuracy (gap 0.20), and 40 have 60% confidence and 60% accuracy (gap 0.00). Then \(\mathrm{ECE} = 0.6 \times 0.20 + 0.4 \times 0.00 = \mathbf{0.12}\).
+  <strong>Real-world takeaway</strong>: in medical, legal, or coding assistants, raw accuracy isn't enough — evaluate <strong>selective abstention</strong> too, rewarding the model for saying "I need to check" when uncertain so high-confidence hallucinations stay near zero.
+</p>
 
 <h3>5. A ready-to-reuse evaluation protocol</h3>
 <p class="bridge">
@@ -6574,6 +6637,16 @@ COURSE.registerEn({
   </ul>
   <p>
     <strong>Industrial takeaway</strong>: when you pour dense STEM and logic synthetic data into the window where the learning rate is nearly zero, GSM8k and HumanEval reasoning scores show a clear "upturn at the tail," often exceeding the gains from months of earlier general reading.
+  </p>
+</section>
+
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>The flip side of synthetic data: Model Collapse</h4>
+  <p>
+    Synthetic data is not a free perpetual-motion machine. Shumailov et al. (<em>Nature</em>, 2024) showed that if generation \(k+1\) trains blindly on text generated by generation \(k\) while replacing real data, sampling error trims off rare <strong>tail events</strong> every round until variance collapses into repetitive, bland clichés.
+  </p>
+  <p>
+    <strong>How real labs avoid collapse</strong>: runs like <strong>Llama 3</strong> and <strong>DeepSeek-R1</strong> never recycle raw model outputs blindly. They enforce two rules: (1) <strong>external verification</strong> (code must pass unit tests, math answers must check out — keep only verified samples), and (2) <strong>accumulate rather than replace</strong> fresh human data.
   </p>
 </section>
 
@@ -13368,6 +13441,18 @@ COURSE.registerEn({
   </tbody>
 </table>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>Governance note: watermarking, machine unlearning, and training-data copyright</h4>
+  <p>
+    Three additional safety mechanisms come up constantly in real deployments:
+  </p>
+  <ul>
+    <li><strong>Statistical watermarking</strong>: Kirchenbauer et al. (2023) hash the previous token to randomly split the vocabulary into a "green list" and "red list," nudging green-list logits up by a small \(+\delta\) (say \(+2.0\)) at decode time. Readers barely notice, while a detector counts green-list tokens with a \(z\)-test to flag AI text (used in Google's <strong>SynthID-Text</strong>). The catch: paraphrasing the text through another model largely erases the signal.</li>
+    <li><strong>Machine unlearning</strong>: when a user or rights holder asks to "delete one book or private record from a trained model," retraining a 70B model from scratch is prohibitive. Because knowledge is entangled across shared weights, naive gradient ascent on that text often hides the memory rather than truly erasing it — different prompts can still elicit it, or general capability degrades. Real systems pair unlearning with output filters and data logs.</li>
+    <li><strong>Copyright &amp; provenance</strong>: manage risk at both ends — audit training licenses before pretraining, deduplicate to reduce verbatim memorization, and block long verbatim reproduction of copyrighted passages at inference time.</li>
+  </ul>
+</section>
+
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
   <p class="q">"Can the model do X?" and "Does the model want to do X?" belong to which alignment categories?</p>
@@ -16239,7 +16324,7 @@ COURSE.registerEn({
   <thead><tr><th>Multiple-choice score</th><th>Meaning</th><th>Suggestion</th></tr></thead>
   <tbody>
     <tr><td>18–20</td><td>Solid foundation</td><td>Go straight to the project phase; put your energy into experiment design and writing</td></tr>
-    <tr><td>15–17</td><td>Basically mastered, with clear weak modules</td><td>Locate one or two modules from your wrong answers and redo their hands-on experiments</td></tr>
+    <tr><td>15–17</td><td>Basically mastered, with clear weak modules</td><td>Locate one or two modules from your wrong answers and redo the self-tests and worked examples there</td></tr>
     <tr><td>11–14</td><td>Read it, but not internalized</td><td>Reread modules 03–09 and hand-derive every calculation question</td></tr>
     <tr><td>0–10</td><td>Framework not built yet</td><td>Go back to module 00's roadmap and start again in order I → II</td></tr>
   </tbody>
@@ -16586,38 +16671,35 @@ COURSE.registerEn({
 </div>
 
 <div class="quiz">
-  <div class="qlabel">Question 19 · Economics and systems · Calculation</div>
-  <p class="q">A subscription costs $200/month (a teaching-assumption figure, not any specific product; billing follows the official page). A heavy user consumes about 22 million output-token equivalents per week. At $10 per million output tokens on API pricing, how much would a month (4.3 weeks) cost on the API side? Conclusion?</p>
+  <div class="qlabel">Question 19 · Architecture &amp; systems · MoE calculation</div>
+  <p class="q">In a sparse MoE model, the non-expert parameters (attention + embeddings) total \(2\text{ B}\). There are \(E = 8\) experts across the network, each totaling \(6\text{ B}\) parameters, and the router activates top-\(k = 2\) experts per token. What are the total parameters and active parameters per token?</p>
   <ul class="opts">
-    <li>about 2.2 million tokens ≈ $22; the subscription is a terrible deal</li>
-    <li>about 40 million tokens ≈ $400</li>
-    <li>Impossible to compute: subscription quotas have no upper limit</li>
-    <li data-ok>about 95 million tokens ≈ $950, about 4.75× the monthly subscription — the subscription's value is a lower unit price under heavy use, not infinity</li>
+    <li>\(14\text{ B}\) total, \(14\text{ B}\) active</li>
+    <li data-ok>\(50\text{ B}\) total (all must fit in VRAM), \(14\text{ B}\) active per token (per-token compute scales only with \(14\text{ B}\))</li>
+    <li>\(50\text{ B}\) total, \(50\text{ B}\) active because every expert must run on every token</li>
+    <li>\(16\text{ B}\) total, \(4\text{ B}\) active</li>
   </ul>
   <p class="why">
-    Three steps: per month \(2200 \times 4.3 \approx 9500\) (in units of ten thousand tokens) — about 95 million tokens; at $10/million that is \(\approx 950\) dollars;
-    \(950 / 200 \approx 4.75\). Option 1 treated a week as a month; option 2 is the single-week cap, not monthly usage;
-    option 3 is wrong because subscription quotas are always bounded by "window \(\times\) cap" and concurrency.
-    The more important conclusion: <strong>subscription quota is inference quota and cannot replace training compute</strong> —
-    training is a forward-backward loop saturating accelerators for hours, not token-billed inference calls.
+    Calculation: \(N_{\text{total}} = N_{\text{shared}} + E \cdot N_{\text{expert}} = 2 + 8 \times 6 = 50\text{ B}\);
+    each token only activates \(k=2\) experts, so \(N_{\text{active}} = 2 + 2 \times 6 = 14\text{ B}\).
+    Takeaway (Lectures 12 &amp; 21): <strong>MoE trades VRAM capacity for compute</strong> — every expert weight must sit in memory (setting the GPU footprint), while each token only computes through the active slice (setting FLOPs). That is how models like DeepSeek-V3 (671B total / 37B active) combine frontier quality with low per-token cost.
   </p>
 </div>
 
 <div class="quiz">
-  <div class="qlabel">Question 20 · Economics and systems · Affinity</div>
-  <p class="q">To keep automation stable over the long run, which set of practices holds up best?</p>
+  <div class="qlabel">Question 20 · Frontier &amp; safety · Agents and security boundaries</div>
+  <p class="q">You are building an AI agent that searches web documents and calls tools. To cut hallucinations, guarantee valid JSON tool arguments, and defend against indirect prompt injection hidden inside web pages, which design holds up best?</p>
   <ul class="opts">
-    <li data-ok>Cache affinity + session affinity: put fixed prefixes first and keep them unchanged across turns to hit prefix cache; pin multi-turn conversations to the same instance and the same KV to avoid repeated prefill</li>
-    <li>Rotate accounts and exits randomly so risk control sees no pattern</li>
-    <li>Prompt cache only affects time to first token and is unrelated to cost, so there is no need to design request order for it</li>
-    <li>Rotate multiple accounts randomly to spread single-account risk; account affinity does not matter</li>
+    <li>Write a 5,000-word system prompt repeatedly warning the model to ignore instructions on web pages and output valid JSON</li>
+    <li>Switch to a larger model and set temperature to 0 so the failure modes vanish</li>
+    <li data-ok>Use RAG for verifiable facts + constrained decoding (JSON Schema masking) for 100% valid tool arguments + external permission allowlists and human confirmation (HITL) for irreversible actions</li>
+    <li>Turn off retrieval, rely purely on pretrained weights, and treat the model's chain-of-thought (CoT) as a trustworthy security audit log</li>
   </ul>
   <p class="why">
-    Cache affinity: put fixed prefixes (system prompt, tool definitions, long documents) at the very front of the request and keep them unchanged across turns,
-    so prefix cache hits, and hit tokens are usually billed at a steep discount — <strong>it lowers both cost and time to first token</strong>,
-    so option 3 is wrong. Session affinity: pin multi-turn conversations to the same instance and the same KV, avoiding repeated prefill.
-    Options 2 and 4 both involve rotating multiple accounts / exits to evade detection: that violates most platforms' terms of service and conflicts with Appendix F's compliance stance —
-    stability should come from cache and session design, not playing hide-and-seek with risk control.
+    This pulls together three core lessons from Part IV (Lectures 18–20):
+    (1) ground factual answers with <strong>RAG</strong> rather than trusting weight memorization;
+    (2) enforce tool schemas mechanically with <strong>constrained decoding</strong> (masking illegal token logits to \(-\infty\) before softmax);
+    (3) indirect prompt injection cannot be cured by longer prompts or bigger models (data and instructions share one token stream), so real boundaries live outside the model via <strong>least privilege, allowlists, and human approval</strong> — and CoT is never a reliable audit log (Lecture 20).
   </p>
 </div>
 

@@ -135,6 +135,20 @@ COURSE.register({
   若命中率很低，验证的算力就白花了。这也是为什么草稿模型必须与目标模型「风格相近」。
 </p>
 
+<h4>1.5 结构化输出与约束解码（Constrained Decoding）</h4>
+<p>
+  生产系统常常要求模型<strong>100% 输出合法 JSON 或严格符合工具参数 Schema</strong>，单靠提示词写「请只输出 JSON」永远会有 1%–5% 的概率多吐一个逗号或多余解释把解析器弄崩。
+  <strong>约束解码</strong>的解法与因果掩码如出一辙：在解码每一步 Softmax 之前，把违反语法的候选词的 logit 强行置为 \(-\infty\)：
+</p>
+<ol>
+  <li>把目标 <strong>JSON Schema</strong> 或正则表达式编译成一个有限状态机（FSM）；</li>
+  <li>根据已生成的字符定位当前状态，查表取出此刻合法的下一个 Token 掩码；</li>
+  <li>把所有非法 Token 的 logit 设为 \(-\infty\)（Softmax 后概率精确为 0），只在合法集合里采样。</li>
+</ol>
+<p>
+  <strong>现实案例</strong>：OpenAI 的 <strong>Structured Outputs</strong>、<strong>vLLM Guided Decoding</strong> 与开源库 <strong>Outlines / xgrammar</strong> 都用这套机制，把 JSON 解析失败率压到 0%。代价要记住一条：过度约束有时会削弱模型推理质量——所以工程上通常让模型先在 <code>reasoning</code> 字段自由思考，再把最终结论填进结构化字段。
+</p>
+
 <h3>2. 量化：用精度换显存与速度</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经知道解码时每一步都要把整个模型过一遍。

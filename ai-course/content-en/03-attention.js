@@ -377,6 +377,36 @@ COURSE.registerEn({
   </p>
 </section>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>Engineering note 1: FlashAttention (why never write the \(T \times T\) matrix to HBM?)</h4>
+  <p>
+    Naive attention writes the entire \(T \times T\) score matrix out to slow GPU main memory (HBM) and reads it back for softmax. At \(T = 32{,}768\), one matrix eats gigabytes and the GPU spends most of its time waiting on memory transfers.
+    <strong>FlashAttention</strong> (Dao et al., 2022) cuts HBM traffic from \(O(T^2)\) to \(O(T)\) while producing the <strong>exact same mathematical output</strong>:
+  </p>
+  <ul>
+    <li><strong>Tiling</strong>: load small blocks of \(Q, K, V\) into fast on-chip SRAM, compute partial attention inside SRAM, and never materialize the full \(T \times T\) matrix in HBM;</li>
+    <li><strong>Online softmax</strong>: update the running row maximum \(m\) and normalization denominator \(\ell\) block by block without needing to see the whole row first.</li>
+  </ul>
+  <p>
+    <strong>Real-world impact</strong>: from <strong>Llama 3</strong> to <strong>DeepSeek-V3</strong>, modern long-context training and serving run FlashAttention-2/3 by default, gaining a 2–4× real speedup purely by avoiding HBM round-trips.
+  </p>
+</section>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Engineering note 2: Induction Heads — why few-shot prompting works with zero weight updates</h4>
+  <p>
+    Give ChatGPT two examples (<code>apple -> pomme</code>, <code>cat -> chat</code>) and ask <code>dog -></code> — without changing a single weight, it answers <code>chien</code>. This is <strong>In-Context Learning (ICL)</strong>.
+    Mechanistic interpretability showed that a core circuit behind it is a two-layer attention relay called an <strong>Induction Head</strong>:
+  </p>
+  <ol>
+    <li><strong>Layer 1 (previous-token head)</strong> copies each token's predecessor into its residual stream, tagging every position with "what came right before me";</li>
+    <li><strong>Layer 2 (induction head)</strong> matches the current token against earlier positions whose predecessor tag matches, then copies whatever followed that earlier match.</li>
+  </ol>
+  <p>
+    Stacked attention layers can therefore execute temporary pattern-matching algorithms purely inside a forward pass — no gradient updates required.
+  </p>
+</section>
+
 <h3>8. 5 The KV cache ledger: GQA-7B at 32k is about 4.3GB; only MHA OOMs at 32k</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you have verified causal attention's conservation laws from the geometric angle.

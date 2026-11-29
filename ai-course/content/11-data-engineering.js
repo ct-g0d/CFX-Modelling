@@ -134,6 +134,16 @@ COURSE.register({
   </p>
 </section>
 
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>合成数据的反面：模型坍缩（Model Collapse）</h4>
+  <p>
+    合成数据不是免费永动机。Shumailov 等（<em>Nature</em> 2024）证明：如果第 \(k+1\) 代模型盲目用第 \(k\) 代模型生成的文本从头训练，而且不断递归替代真实数据，分布的<strong>长尾事件每一代都会被抽样误差削掉</strong>，方差不断坍缩，最终模型退化成反复输出平庸套话的复读机。
+  </p>
+  <p>
+    <strong>现实做法怎么避坑</strong>：<strong>Llama 3</strong> 与 <strong>DeepSeek-R1</strong> 用合成数据时，绝不是「盲目自产自销」，而是靠两条硬纪律：(1) <strong>外部验证器筛查</strong>（代码必须跑过单元测试、数学必须验算答案正确，只留通过检验的样本）；(2) <strong>保留真实人类语料</strong>做底盘，用合成数据做增补而非完全替换。
+  </p>
+</section>
+
 <h3>3. 集群物理通信拓扑与计算通信重叠</h3>
 <p>
   到了万卡规模，光算理论 FLOPs 保证不了训练速度，<strong>网络拓扑与通信调度</strong>才是决定 MFU 的关键。

@@ -377,6 +377,36 @@ COURSE.register({
   </p>
 </section>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>工程补全一：FlashAttention（为什么不需要把 \(T \times T\) 矩阵写回显存？）</h4>
+  <p>
+    标准注意力要把整个 \(T \times T\) 的分数矩阵写进 GPU 主显存（HBM）再读回来算 Softmax。当 \(T = 32{,}768\) 时，单头一张矩阵就要几 GB，GPU 大部分时间都在等显存搬运。
+    <strong>FlashAttention</strong>（Dao 等，2022）用两招把显存访存从 \(O(T^2)\) 降到 \(O(T)\)，同时<strong>数学输出与标准注意力完全精确一致</strong>：
+  </p>
+  <ul>
+    <li><strong>分块（Tiling）</strong>：把 \(Q, K, V\) 切成小块搬进极快的片上 SRAM，在一块内部算完局部注意力，绝不把整张 \(T \times T\) 矩阵落回 HBM；</li>
+    <li><strong>在线 Softmax（Online Softmax）</strong>：一边扫过后续的 \(K, V\) 块，一边动态更新当前行最大值 \(m\) 与归一化分母 \(\ell\)，不用先看完一整行再算指数。</li>
+  </ul>
+  <p>
+    <strong>现实案例</strong>：从 <strong>Llama 3</strong> 到 <strong>DeepSeek-V3</strong>，几乎所有现代长上下文模型训练与推理的底层都默认跑 FlashAttention-2/3，靠省下 HBM 读写换来 2–4 倍真实加速。
+  </p>
+</section>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>工程补全二：归纳头（Induction Heads）——为什么给模型举两个例子它就能照做？</h4>
+  <p>
+    你给 ChatGPT 喂两行示范（例如 <code>apple -> 苹果</code>、<code>cat -> 猫</code>），再问 <code>dog -></code>，权重一丁点没更新，它就能答出 <code>狗</code>——这叫<strong>上下文学习（In-Context Learning, ICL）</strong>。
+    机械可解释性研究发现，背后最关键的电路是两层注意力接力构成的<strong>归纳头（Induction Head）</strong>：
+  </p>
+  <ol>
+    <li><strong>第一层（前驱头）</strong>把每个词的前一个词拷贝进它的残差流，相当于给每个位置贴上「前面是谁」的标签；</li>
+    <li><strong>第二层（归纳头）</strong>拿着当前词（比如 <code>-></code> 或前文重复出现过的模式）去匹配「前驱标签一致的旧位置」，然后直接把那个旧位置后面的内容搬运过来。</li>
+  </ol>
+  <p>
+    这就是「注意力 = 软检索机器」最惊人的涌现后果：多层注意力组合起来，能在前向传播里动态执行临时算法，而不需要重新训练权重。
+  </p>
+</section>
+
 <h3>8. 5 KV cache 账本：GQA-7B 32k 约 4.3GB，MHA 才会在 32k OOM</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经从几何角度验算过因果注意力的几条守恒。

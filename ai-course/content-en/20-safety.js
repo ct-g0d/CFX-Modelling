@@ -820,6 +820,18 @@ COURSE.registerEn({
   </tbody>
 </table>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>Governance note: watermarking, machine unlearning, and training-data copyright</h4>
+  <p>
+    Three additional safety mechanisms come up constantly in real deployments:
+  </p>
+  <ul>
+    <li><strong>Statistical watermarking</strong>: Kirchenbauer et al. (2023) hash the previous token to randomly split the vocabulary into a "green list" and "red list," nudging green-list logits up by a small \(+\delta\) (say \(+2.0\)) at decode time. Readers barely notice, while a detector counts green-list tokens with a \(z\)-test to flag AI text (used in Google's <strong>SynthID-Text</strong>). The catch: paraphrasing the text through another model largely erases the signal.</li>
+    <li><strong>Machine unlearning</strong>: when a user or rights holder asks to "delete one book or private record from a trained model," retraining a 70B model from scratch is prohibitive. Because knowledge is entangled across shared weights, naive gradient ascent on that text often hides the memory rather than truly erasing it — different prompts can still elicit it, or general capability degrades. Real systems pair unlearning with output filters and data logs.</li>
+    <li><strong>Copyright &amp; provenance</strong>: manage risk at both ends — audit training licenses before pretraining, deduplicate to reduce verbatim memorization, and block long verbatim reproduction of copyrighted passages at inference time.</li>
+  </ul>
+</section>
+
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
   <p class="q">"Can the model do X?" and "Does the model want to do X?" belong to which alignment categories?</p>

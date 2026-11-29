@@ -136,6 +136,20 @@ On tasks that need variety (writing poetry, generating candidate solutions) gree
   if the hit rate is low, the verification compute goes to waste. That is also why the draft model must share a similar style with the target model.
 </p>
 
+<h4>1.5 Structured outputs &amp; constrained decoding (grammar logit masking)</h4>
+<p>
+  Production apps often need <strong>100% valid JSON or exact tool-call schemas</strong>; asking nicely in the prompt ("output JSON only") still fails 1%–5% of the time with stray commas or commentary that crashes downstream parsers.
+  <strong>Constrained decoding</strong> solves this with the exact same \(-\infty\) trick as causal masking:
+</p>
+<ol>
+  <li>Compile the target <strong>JSON Schema</strong> or grammar into a finite-state machine (FSM);</li>
+  <li>Track the current state after each emitted token and look up the mask of syntactically legal next tokens;</li>
+  <li>Set every illegal token's logit to \(-\infty\) before softmax (forcing its probability to exactly 0) and sample only from valid continuations.</li>
+</ol>
+<p>
+  <strong>Real-world usage</strong>: OpenAI's <strong>Structured Outputs</strong>, <strong>vLLM Guided Decoding</strong>, and <strong>Outlines / xgrammar</strong> all use grammar masking to push JSON syntax errors to 0%. One practical caveat: tight formatting constraints can hurt reasoning quality if applied too early — which is why production schemas often put a free-text <code>reasoning</code> field first and the constrained answer field last.
+</p>
+
 <h3>2. Quantization: Trading precision for VRAM and speed</h3>
 <p class="bridge">
   <strong>From the previous section</strong>: you already saw that every decode step has to stream the entire model through memory.

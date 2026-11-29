@@ -819,6 +819,18 @@ COURSE.register({
   </tbody>
 </table>
 
+<section class="blk blk-tip">
+  <h4><span class="ic">💡</span>工程补全：文本水印、机器遗忘与训练数据版权</h4>
+  <p>
+    真实部署里还有三类经常被问到的安全与治理机制：
+  </p>
+  <ul>
+    <li><strong>统计水印（Token Watermarking）</strong>：Kirchenbauer 等（2023）的做法是按前一个词的哈希把词表随机分成「绿表」和「红表」，解码时给绿表所有词的 logit 轻轻加上一个小偏置 \(+\delta\)（如 \(+2.0\)）。人眼读不出异常，但检测器数一段文字里绿词占比做 \(z\) 检验即可高置信识别 AI 生成（如 Google <strong>SynthID-Text</strong>）；局限在于只要被另一个模型改写一遍，水印信号就会大幅衰减。</li>
+    <li><strong>机器遗忘（Machine Unlearning）</strong>：用户或版权方要求「把某本书或某条个人隐私从训好的模型里删掉」，重训一次 70B 模型太贵。但大模型知识高度纠缠在共享权重里——单纯在目标文本上做梯度上升（把概率压低）常常只是把记忆藏到表层下面，换种问法又能问出来，或者连带损伤通用能力；因此工业上必须配合输出过滤与数据溯源日志。</li>
+    <li><strong>版权与数据留痕（Provenance）</strong>：靠训练前记录数据许可清单、去重防逐字背诵、以及推理期拒绝大段原样复现受版权保护文本，从源头和出口两端控风险。</li>
+  </ul>
+</section>
+
 <div class="quiz">
   <div class="qlabel">自测 · 1</div>
   <p class="q">「模型会不会做 X」与「模型想不想做 X」分别属于哪类问题？</p>
