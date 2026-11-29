@@ -941,6 +941,123 @@ body.cf-open .confirm{display:flex; align-items:center; justify-content:center; 
   .confirm-box{padding:22px 20px 16px}
 }
 
+/* ---------- Interactive editorial figure plates (.viz) ---------- */
+.viz{
+  margin:28px 0;
+  background:var(--page);
+  border:1px solid var(--rule-2);
+  border-top:2px solid var(--ink);
+  color:var(--ink);
+}
+.viz-head{
+  padding:14px 18px 12px;
+  border-bottom:1px solid var(--rule);
+  display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 16px;
+}
+.viz-title{font-size:14.4px; font-weight:600; letter-spacing:-.01em; margin:0; color:var(--ink)}
+.viz-note{font-size:12.6px; color:var(--ink-3); margin:0; line-height:1.5; text-align:left}
+.viz-ctrl{
+  display:flex; flex-wrap:wrap; align-items:center; gap:14px 20px;
+  padding:12px 18px;
+  background:var(--well);
+  border-bottom:1px solid var(--rule);
+}
+.viz-field{display:flex; flex-direction:column; gap:5px; min-width:136px; flex:1 1 155px}
+.viz-field label{
+  display:flex; justify-content:space-between; align-items:baseline; gap:8px;
+  font-size:12px; color:var(--ink-2);
+}
+.viz-field label output{
+  font-family:var(--mono); font-size:12px; font-weight:600;
+  font-variant-numeric:tabular-nums; color:var(--ink);
+}
+.viz-field input[type="range"]{
+  width:100%; margin:0; height:18px; cursor:pointer;
+  accent-color:var(--accent);
+}
+.viz-seg{display:inline-flex; border:1px solid var(--rule-2); background:var(--page)}
+.viz-seg button{
+  height:28px; padding:0 11px; border:0; border-right:1px solid var(--rule-2);
+  background:transparent; color:var(--ink-2); cursor:pointer;
+  font-family:var(--font); font-size:12px; white-space:nowrap;
+  transition:background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.viz-seg button:last-child{border-right:0}
+.viz-seg button:hover{color:var(--ink); background:var(--well)}
+.viz-seg button.on{background:var(--ink); color:var(--page)}
+.viz-body{padding:16px 18px 18px}
+.viz-stats{
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr));
+  gap:1px; background:var(--rule); border-top:1px solid var(--rule);
+}
+.viz-stat{background:var(--page); padding:10px 14px}
+.viz-stat span{display:block; font-size:11.4px; color:var(--ink-3); margin-bottom:2px}
+.viz-stat b{
+  font-family:var(--mono); font-size:14.4px; font-weight:600;
+  font-variant-numeric:tabular-nums; color:var(--ink);
+}
+.viz-stat b.accent{color:var(--accent)}
+.viz-stat b.ok{color:var(--ok)}
+.viz-stat b.info{color:var(--info)}
+
+/* Softmax bars */
+.viz-bars{display:flex; flex-direction:column; gap:9px}
+.viz-bar-row{
+  display:grid; grid-template-columns:76px 52px 1fr 56px;
+  align-items:center; gap:10px; font-size:12.6px;
+}
+.viz-bar-tok{font-family:var(--mono); color:var(--ink); font-weight:500}
+.viz-bar-logit{font-family:var(--mono); font-size:11.6px; color:var(--ink-3); text-align:right; font-variant-numeric:tabular-nums}
+.viz-bar-track{position:relative; height:18px; background:var(--well); overflow:hidden}
+.viz-bar-fill{height:100%; background:var(--accent); transition:width 140ms var(--ease), opacity 140ms var(--ease)}
+.viz-bar-row.cut .viz-bar-fill{background:var(--rule-2); opacity:.75}
+.viz-bar-row.cut .viz-bar-tok,.viz-bar-row.cut .viz-bar-pct{color:var(--ink-3)}
+.viz-bar-pct{font-family:var(--mono); font-size:12px; text-align:right; font-variant-numeric:tabular-nums; color:var(--ink)}
+
+/* Attention matrix */
+.viz-attn-wrap{display:grid; grid-template-columns:auto 1fr; gap:18px; align-items:start}
+.viz-mat{border-collapse:collapse; font-family:var(--mono); font-size:12px; font-variant-numeric:tabular-nums}
+.viz-mat th{font-weight:500; color:var(--ink-3); padding:5px 8px; font-size:11.6px; text-align:center}
+.viz-mat th.row-q{text-align:right; cursor:pointer; padding-right:10px}
+.viz-mat th.row-q.sel{color:var(--accent); font-weight:600}
+.viz-mat td{
+  width:52px; height:36px; text-align:center; border:1px solid var(--rule);
+  cursor:pointer; transition:border-color 120ms var(--ease);
+}
+.viz-mat tr.sel td{border-color:var(--ink-3)}
+.viz-mat td.masked{
+  color:var(--ink-3);
+  background:repeating-linear-gradient(-45deg,transparent,transparent 4px,var(--well) 4px,var(--well) 8px);
+}
+.viz-attn-side{font-size:13px; line-height:1.65; color:var(--ink-2)}
+.viz-attn-side p{margin:0 0 10px; text-align:left}
+
+/* Stacked VRAM bar */
+.viz-stack{display:flex; height:28px; width:100%; background:var(--well); border:1px solid var(--rule); overflow:hidden}
+.viz-stack-seg{height:100%; transition:width 180ms var(--ease)}
+.viz-legend{display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:12px; font-size:12.2px; color:var(--ink-2)}
+.viz-leg-item{display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums}
+.viz-swatch{width:10px; height:10px; display:inline-block; flex:none}
+.viz-gpus{display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px}
+.viz-gpu{
+  border:1px solid var(--rule); padding:8px 10px; font-size:12px;
+  display:flex; justify-content:space-between; align-items:center; gap:6px;
+}
+.viz-gpu.fit{border-color:var(--ok); background:var(--ok-soft); color:var(--ok)}
+.viz-gpu.oom{border-color:var(--rule); color:var(--ink-3)}
+.viz-gpu b{font-family:var(--mono); font-size:11.6px; font-weight:600}
+
+/* SVG figures (Roofline & SSM) */
+.viz-svg{display:block; width:100%; height:auto}
+.viz-dual{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+.viz-panel-lbl{font-size:12px; font-weight:600; color:var(--ink-2); margin:0 0 6px; text-align:left}
+
+@media (max-width:640px){
+  .viz-attn-wrap,.viz-dual{grid-template-columns:1fr}
+  .viz-gpus{grid-template-columns:1fr}
+  .viz-bar-row{grid-template-columns:62px 44px 1fr 48px; gap:6px}
+}
+
 </style>
 </head>
 <body>
@@ -1367,6 +1484,7 @@ function renderNav() {
       wireAccordions(sec);
       wireQuizzes(sec);
       wireCalcs(sec);
+      wireViz(sec);
       secCache[m.id] = sec;
     }
     return secCache[m.id];
@@ -1661,6 +1779,427 @@ function buildMiniToc(root) {
     $$('.calc[data-calc]', root || document).forEach(el => {
       if (el.dataset.calcWired) return; el.dataset.calcWired = '1';
       const fn = CALCS[el.dataset.calc]; if (fn) fn(el);
+    });
+  }
+
+  /* ---------- Interactive visualizations (.viz[data-viz]) ---------- */
+  const VIZ = {
+    softmax: function (root) {
+      const en = currentLang === 'en';
+      const tokens = [
+        { tok: '"cat"', z: 3.2 },
+        { tok: '"dog"', z: 2.5 },
+        { tok: '"fox"', z: 1.4 },
+        { tok: '"robot"', z: 0.5 },
+        { tok: '"moon"', z: -0.2 },
+        { tok: '"chair"', z: -1.1 }
+      ];
+      root.innerHTML =
+        '<div class="viz-head">' +
+          '<div class="viz-title">' + (en ? 'Softmax Temperature & Top-p Nucleus Sampling' : 'Softmax 温度与 Top-p 核采样实验台') + '</div>' +
+          '<p class="viz-note">' + (en ? 'Prompt: "The curious ___ jumped over the wall."' : '提示词："The curious ___ jumped over the wall."') + '</p>' +
+        '</div>' +
+        '<div class="viz-ctrl">' +
+          '<div class="viz-field"><label><span>' + (en ? 'Temperature T' : '温度 T') + '</span><output id="vT">1.00</output></label>' +
+          '<input id="sT" type="range" min="0.1" max="2.5" step="0.05" value="1.0" /></div>' +
+          '<div class="viz-field"><label><span>' + (en ? 'Top-p threshold' : 'Top-p 阈值') + '</span><output id="vP">0.90</output></label>' +
+          '<input id="sP" type="range" min="0.2" max="1.0" step="0.02" value="0.90" /></div>' +
+        '</div>' +
+        '<div class="viz-body"><div class="viz-bars" id="bars"></div></div>' +
+        '<div class="viz-stats">' +
+          '<div class="viz-stat"><span>' + (en ? 'Entropy H (bits)' : '分布熵 H (bits)') + '</span><b id="stH">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Effective choices (2^H)' : '等效候选数 (2^H)') + '</span><b id="stPpl" class="info">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Kept by Top-p' : 'Top-p 保留候选') + '</span><b id="stKept" class="ok">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Top-1 probability' : '最高项概率') + '</span><b id="stTop" class="accent">–</b></div>' +
+        '</div>';
+      const sT = $('#sT', root), sP = $('#sP', root), vT = $('#vT', root), vP = $('#vP', root);
+      const bars = $('#bars', root), stH = $('#stH', root), stPpl = $('#stPpl', root), stKept = $('#stKept', root), stTop = $('#stTop', root);
+      function paint() {
+        const T = parseFloat(sT.value), P = parseFloat(sP.value);
+        vT.textContent = T.toFixed(2); vP.textContent = P.toFixed(2);
+        const scaled = tokens.map(t => t.z / T);
+        const mx = Math.max.apply(null, scaled);
+        const exps = scaled.map(v => Math.exp(v - mx));
+        const sum = exps.reduce((a, b) => a + b, 0);
+        const probs = exps.map(e => e / sum);
+        let cum = 0, kept = 0;
+        const inNucleus = probs.map((p, idx) => {
+          const keep = idx === 0 || cum < P - 1e-9;
+          if (keep) kept++;
+          cum += p;
+          return keep;
+        });
+        let H = 0;
+        probs.forEach(p => { if (p > 1e-12) H -= p * Math.log2(p); });
+        bars.innerHTML = tokens.map((t, i) => {
+          const pct = probs[i] * 100;
+          return '<div class="viz-bar-row' + (inNucleus[i] ? '' : ' cut') + '">' +
+            '<span class="viz-bar-tok">' + esc(t.tok) + '</span>' +
+            '<span class="viz-bar-logit">z=' + t.z.toFixed(1) + '</span>' +
+            '<div class="viz-bar-track"><div class="viz-bar-fill" style="width:' + Math.max(pct, 0.5).toFixed(1) + '%"></div></div>' +
+            '<span class="viz-bar-pct">' + pct.toFixed(1) + '%</span></div>';
+        }).join('');
+        stH.textContent = H.toFixed(2);
+        stPpl.textContent = Math.pow(2, H).toFixed(2);
+        stKept.textContent = kept + ' / ' + tokens.length;
+        stTop.textContent = (probs[0] * 100).toFixed(1) + '%';
+      }
+      sT.addEventListener('input', paint); sP.addEventListener('input', paint);
+      paint();
+    },
+
+    attention: function (root) {
+      const en = currentLang === 'en';
+      const toks = ['The', 'cat', 'sat', 'on', 'it'];
+      // Base unit-variance dot products (raw scale ~ sqrt(d_k) when unscaled)
+      const base = [
+        [ 1.1,  0.2, -0.3,  0.1,  0.0],
+        [ 0.5,  1.2,  0.4, -0.2,  0.6],
+        [ 0.2,  1.3,  0.9,  0.3,  0.1],
+        [ 0.1,  0.4,  1.1,  0.8,  0.2],
+        [ 0.3,  1.6,  0.5,  0.2,  0.7]
+      ];
+      let causal = true, scaled = true, selRow = 4, dk = 64;
+      root.innerHTML =
+        '<div class="viz-head">' +
+          '<div class="viz-title">' + (en ? 'Scaled Dot-Product Attention & Causal Mask' : '缩放点积注意力与因果掩码矩阵') + '</div>' +
+          '<p class="viz-note">' + (en ? 'Click any row to inspect how that token attends; toggle 1/√d_k scaling to see softmax saturation.' : '点击任意行查看该词的注意力分配；开关 1/√d_k 缩放观察 softmax 饱和。') + '</p>' +
+        '</div>' +
+        '<div class="viz-ctrl">' +
+          '<div class="viz-seg" id="gMask"><button type="button" data-v="1" class="on">' + (en ? 'Causal mask on' : '因果掩码开') + '</button>' +
+          '<button type="button" data-v="0">' + (en ? 'Full (bidirectional)' : '双向无掩码') + '</button></div>' +
+          '<div class="viz-seg" id="gScale"><button type="button" data-v="1" class="on">' + (en ? 'Divide by √d_k' : '除以 √d_k') + '</button>' +
+          '<button type="button" data-v="0">' + (en ? 'Unscaled' : '不缩放') + '</button></div>' +
+          '<div class="viz-field"><label><span>' + (en ? 'Head dim d_k' : '头维度 d_k') + '</span><output id="vDk">64</output></label>' +
+          '<input id="sDk" type="range" min="2" max="8" step="1" value="6" /></div>' +
+        '</div>' +
+        '<div class="viz-body"><div class="viz-attn-wrap">' +
+          '<div id="matBox"></div>' +
+          '<div class="viz-attn-side" id="sideBox"></div>' +
+        '</div></div>';
+      const matBox = $('#matBox', root), sideBox = $('#sideBox', root), sDk = $('#sDk', root), vDk = $('#vDk', root);
+      function rowWeights(i) {
+        const mult = scaled ? 1 : Math.sqrt(dk) / 2;
+        const scores = base[i].map((v, j) => (causal && j > i) ? -Infinity : v * mult);
+        const mx = Math.max.apply(null, scores);
+        const exps = scores.map(s => s === -Infinity ? 0 : Math.exp(s - mx));
+        const sum = exps.reduce((a, b) => a + b, 0);
+        return exps.map((e, j) => (causal && j > i) ? null : e / sum);
+      }
+      function paint() {
+        dk = Math.pow(2, parseInt(sDk.value, 10));
+        vDk.textContent = String(dk);
+        let h = '<table class="viz-mat"><thead><tr><th>Q \\ K</th>' + toks.map(t => '<th>' + t + '</th>').join('') + '</tr></thead><tbody>';
+        const allW = [];
+        for (let i = 0; i < toks.length; i++) {
+          const w = rowWeights(i); allW.push(w);
+          h += '<tr class="' + (i === selRow ? 'sel' : '') + '" data-r="' + i + '"><th class="row-q' + (i === selRow ? ' sel' : '') + '">' + toks[i] + '</th>';
+          for (let j = 0; j < toks.length; j++) {
+            if (w[j] === null) {
+              h += '<td class="masked" title="-∞">–</td>';
+            } else {
+              const alpha = (0.06 + w[j] * 0.44).toFixed(2);
+              h += '<td style="background:color-mix(in srgb,var(--accent) ' + Math.round(w[j] * 55) + '%,transparent)">' + w[j].toFixed(2) + '</td>';
+            }
+          }
+          h += '</tr>';
+        }
+        h += '</tbody></table>';
+        matBox.innerHTML = h;
+        const rw = allW[selRow];
+        const valid = rw.map((v, j) => ({ tok: toks[j], v })).filter(x => x.v !== null);
+        const top = valid.slice().sort((a, b) => b.v - a.v)[0];
+        const H = valid.reduce((acc, x) => acc + (x.v > 1e-12 ? -x.v * Math.log2(x.v) : 0), 0);
+        sideBox.innerHTML =
+          '<p><strong>' + (en ? 'Selected query: "' + toks[selRow] + '"' : '当前查询词："' + toks[selRow] + '"') + '</strong></p>' +
+          '<p>' + (en
+            ? 'Attends most strongly to <strong>"' + top.tok + '"</strong> (' + (top.v * 100).toFixed(1) + '%). Row entropy: <code>' + H.toFixed(2) + ' bits</code>.'
+            : '最高权重落在 <strong>"' + top.tok + '"</strong>（' + (top.v * 100).toFixed(1) + '%），该行熵为 <code>' + H.toFixed(2) + ' bits</code>。') + '</p>' +
+          '<p>' + (!scaled
+            ? (en ? 'Without dividing by √' + dk + ' = ' + Math.sqrt(dk).toFixed(0) + ', dot products grow with √d_k and softmax collapses toward a hard 1.00 / 0.00 spike — killing gradients.'
+                  : '不除以 √' + dk + ' = ' + Math.sqrt(dk).toFixed(0) + ' 时，点积随 √d_k 放大，softmax 迅速坍缩成 1.00 / 0.00 尖峰，梯度几乎归零。')
+            : (en ? 'Dividing by √' + dk + ' keeps score variance O(1), so multiple past tokens keep informative gradients.'
+                  : '除以 √' + dk + ' 把分数方差稳在 O(1)，历史词能保持平滑有效的梯度。')) + '</p>';
+      }
+      matBox.addEventListener('click', e => {
+        const tr = e.target.closest('tr[data-r]'); if (!tr) return;
+        selRow = parseInt(tr.dataset.r, 10); paint();
+      });
+      $('#gMask', root).addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        causal = b.dataset.v === '1';
+        $$('#gMask button', root).forEach(x => x.classList.toggle('on', x === b));
+        paint();
+      });
+      $('#gScale', root).addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        scaled = b.dataset.v === '1';
+        $$('#gScale button', root).forEach(x => x.classList.toggle('on', x === b));
+        paint();
+      });
+      sDk.addEventListener('input', paint);
+      paint();
+    },
+
+    vram: function (root) {
+      const en = currentLang === 'en';
+      let mode = 'train', ckpt = true;
+      root.innerHTML =
+        '<div class="viz-head">' +
+          '<div class="viz-title">' + (en ? 'Transformer Memory (VRAM) Breakdown' : 'Transformer 显存组成与显卡适配') + '</div>' +
+          '<p class="viz-note">' + (en ? 'Compare full bf16 AdamW training vs. inference with KV cache across model sizes.' : '直观对比全参数 bf16 + AdamW 训练与推理（含 KV 缓存）的显存占比。') + '</p>' +
+        '</div>' +
+        '<div class="viz-ctrl">' +
+          '<div class="viz-seg" id="gMode"><button type="button" data-v="train" class="on">' + (en ? 'Training (AdamW)' : '训练（AdamW）') + '</button>' +
+          '<button type="button" data-v="inf">' + (en ? 'Inference (bf16)' : '推理（bf16）') + '</button>' +
+          '<button type="button" data-v="int4">' + (en ? 'Inference (int4)' : '推理（int4）') + '</button></div>' +
+          '<div class="viz-field"><label><span>' + (en ? 'Parameters (B)' : '参数量 (B)') + '</span><output id="vB">7 B</output></label>' +
+          '<input id="sB" type="range" min="1" max="70" step="1" value="7" /></div>' +
+          '<div class="viz-field"><label><span>' + (en ? 'Context tokens' : '上下文长度') + '</span><output id="vCtx">8K</output></label>' +
+          '<input id="sCtx" type="range" min="1" max="64" step="1" value="8" /></div>' +
+        '</div>' +
+        '<div class="viz-body">' +
+          '<div class="viz-stack" id="stack"></div>' +
+          '<div class="viz-legend" id="leg"></div>' +
+          '<div class="viz-gpus" id="gpus"></div>' +
+        '</div>';
+      const sB = $('#sB', root), sCtx = $('#sCtx', root), vB = $('#vB', root), vCtx = $('#vCtx', root);
+      const stack = $('#stack', root), leg = $('#leg', root), gpus = $('#gpus', root);
+      function paint() {
+        const P = parseFloat(sB.value);
+        const ctxK = parseFloat(sCtx.value);
+        vB.textContent = P + ' B'; vCtx.textContent = ctxK + 'K';
+        // Rough architectural scaling for L, d, GQA kv ratio
+        const L = Math.round(24 + 14 * Math.log2(P + 1));
+        const d = Math.round(Math.sqrt(P * 1e9 / (12 * L)) / 128) * 128 || 2048;
+        let parts = [];
+        if (mode === 'train') {
+          const w = P * 2;
+          const gr = P * 2;
+          const opt = P * 12; // fp32 master + m + v
+          const act = (L * (ctxK * 1024) * d * 2 * 2) / 1e9 * (ckpt ? 0.35 : 1.0);
+          parts = [
+            { name: en ? 'Weights (bf16)' : '权重 (bf16)', gb: w, col: 'var(--ink)' },
+            { name: en ? 'Gradients (bf16)' : '梯度 (bf16)', gb: gr, col: 'var(--info)' },
+            { name: en ? 'AdamW states (fp32)' : 'AdamW 优化器状态', gb: opt, col: 'var(--accent)' },
+            { name: en ? 'Activations' : '激活值', gb: act, col: 'var(--warn)' }
+          ];
+        } else {
+          const bpw = mode === 'int4' ? 0.55 : 2.0;
+          const w = P * bpw;
+          // GQA 4:1 KV cache (bf16): 2 * L * (d/4) * ctx * 2 bytes
+          const kv = (2 * L * (d / 4) * (ctxK * 1024) * 2) / 1e9;
+          const ov = Math.max(0.8, w * 0.08);
+          parts = [
+            { name: mode === 'int4' ? (en ? 'Weights (int4)' : '权重 (int4)') : (en ? 'Weights (bf16)' : '权重 (bf16)'), gb: w, col: 'var(--ink)' },
+            { name: en ? 'KV cache (bf16, GQA)' : 'KV 缓存 (bf16, GQA)', gb: kv, col: 'var(--accent)' },
+            { name: en ? 'Runtime buffer' : '运行时开销', gb: ov, col: 'var(--info)' }
+          ];
+        }
+        const tot = parts.reduce((a, b) => a + b.gb, 0);
+        stack.innerHTML = parts.map(p =>
+          '<div class="viz-stack-seg" style="width:' + (p.gb / tot * 100).toFixed(2) + '%;background:' + p.col + '" title="' + esc(p.name) + ': ' + p.gb.toFixed(1) + ' GB"></div>'
+        ).join('');
+        leg.innerHTML = parts.map(p =>
+          '<span class="viz-leg-item"><i class="viz-swatch" style="background:' + p.col + '"></i>' + esc(p.name) + ': <strong>' + p.gb.toFixed(1) + ' GB</strong></span>'
+        ).join('') + '<span class="viz-leg-item" style="margin-left:auto"><strong>' + (en ? 'Total: ' : '合计：') + tot.toFixed(1) + ' GB</strong></span>';
+        const cards = [
+          { name: 'RTX 4090 (24 GB)', cap: 24 },
+          { name: 'A6000 / L40 (48 GB)', cap: 48 },
+          { name: 'A100 / H100 (80 GB)', cap: 80 }
+        ];
+        gpus.innerHTML = cards.map(c => {
+          const ok = tot <= c.cap * 0.94;
+          return '<div class="viz-gpu ' + (ok ? 'fit' : 'oom') + '"><span>' + c.name + '</span><b>' +
+            (ok ? (en ? 'Fits' : '装得下') : (en ? 'OOM' : '爆显存')) + '</b></div>';
+        }).join('');
+      }
+      $('#gMode', root).addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        mode = b.dataset.v;
+        $$('#gMode button', root).forEach(x => x.classList.toggle('on', x === b));
+        paint();
+      });
+      sB.addEventListener('input', paint); sCtx.addEventListener('input', paint);
+      paint();
+    },
+
+    roofline: function (root) {
+      const en = currentLang === 'en';
+      const gpus = {
+        rtx4090: { name: 'RTX 4090', peak: 330, bw: 1.0 },   // bf16 TFLOPS, TB/s
+        h100: { name: 'H100 SXM', peak: 989, bw: 3.35 }
+      };
+      let gpuKey = 'h100';
+      root.innerHTML =
+        '<div class="viz-head">' +
+          '<div class="viz-title">' + (en ? 'Roofline Model: Memory Bandwidth vs. Peak Compute' : 'Roofline 模型：显存带宽墙与算力天花板') + '</div>' +
+          '<p class="viz-note">' + (en ? 'Drag tokens-per-step (batch × seq) to see decode move from bandwidth-bound up to the compute ridge.' : '拖动单步并行处理的 token 数（批大小 × 长度），看推理如何从访存受限爬过拐点。') + '</p>' +
+        '</div>' +
+        '<div class="viz-ctrl">' +
+          '<div class="viz-seg" id="gGpu"><button type="button" data-v="h100" class="on">H100 SXM</button>' +
+          '<button type="button" data-v="rtx4090">RTX 4090</button></div>' +
+          '<div class="viz-field"><label><span>' + (en ? 'Tokens per weight load (B)' : '单次读权重摊给的 token 数 (B)') + '</span><output id="vTok">1</output></label>' +
+          '<input id="sTok" type="range" min="0" max="10" step="0.1" value="0" /></div>' +
+        '</div>' +
+        '<div class="viz-body"><svg class="viz-svg" id="svg" viewBox="0 0 640 240" aria-label="Roofline chart"></svg></div>' +
+        '<div class="viz-stats">' +
+          '<div class="viz-stat"><span>' + (en ? 'Arithmetic intensity' : '算术强度 (FLOP/B)') + '</span><b id="rAI">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Ridge point I*' : '硬件拐点 I*') + '</span><b id="rRidge">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Attainable TFLOP/s' : '可达算力 (TFLOP/s)') + '</span><b id="rPerf" class="accent">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Regime' : '当前瓶颈') + '</span><b id="rReg">–</b></div>' +
+        '</div>';
+      const sTok = $('#sTok', root), vTok = $('#vTok', root), svg = $('#svg', root);
+      const rAI = $('#rAI', root), rRidge = $('#rRidge', root), rPerf = $('#rPerf', root), rReg = $('#rReg', root);
+      function paint() {
+        const g = gpus[gpuKey];
+        const B = Math.round(Math.pow(2, parseFloat(sTok.value)));
+        vTok.textContent = String(B);
+        // bf16 linear layer: 2*N*B FLOPs, 2*N bytes weights -> AI ≈ B FLOP/Byte
+        const ai = B;
+        const ridge = g.peak / g.bw;
+        const perf = Math.min(g.peak, ai * g.bw);
+        const util = (perf / g.peak) * 100;
+        const bound = ai < ridge ? 'mem' : 'comp';
+        rAI.textContent = ai.toFixed(0);
+        rRidge.textContent = ridge.toFixed(0) + ' FLOP/B';
+        rPerf.textContent = perf.toFixed(1) + ' (' + util.toFixed(0) + '%)';
+        rReg.textContent = bound === 'mem' ? (en ? 'Memory-bound' : '显存带宽受限') : (en ? 'Compute-bound' : '算力受限');
+        rReg.className = bound === 'mem' ? 'accent' : 'ok';
+
+        // Log-log plot coords: X in [1, 2048], Y in [1, 2000]
+        const x0 = 58, x1 = 612, y0 = 198, y1 = 22;
+        const lx = v => x0 + (Math.log10(Math.max(0.8, v)) - Math.log10(0.8)) / (Math.log10(2048) - Math.log10(0.8)) * (x1 - x0);
+        const ly = v => y0 - (Math.log10(Math.max(1, v)) - Math.log10(1)) / (Math.log10(2000) - Math.log10(1)) * (y0 - y1);
+        const rx = lx(ridge), ry = ly(g.peak);
+        const px = lx(ai), py = ly(perf);
+        const xTicks = [1, 4, 16, 64, 256, 1024];
+        const yTicks = [1, 10, 100, 1000];
+        let s = '';
+        // Grid lines
+        xTicks.forEach(t => {
+          const x = lx(t).toFixed(1);
+          s += '<line x1="' + x + '" y1="' + y1 + '" x2="' + x + '" y2="' + y0 + '" stroke="var(--rule)" stroke-width="1"/>';
+          s += '<text x="' + x + '" y="' + (y0 + 16) + '" text-anchor="middle" fill="var(--ink-3)" font-family="var(--mono)" font-size="11">' + t + '</text>';
+        });
+        yTicks.forEach(t => {
+          const y = ly(t).toFixed(1);
+          s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + x1 + '" y2="' + y + '" stroke="var(--rule)" stroke-width="1"/>';
+          s += '<text x="' + (x0 - 8) + '" y="' + (parseFloat(y) + 4) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="11">' + t + '</text>';
+        });
+        // Axes
+        s += '<line x1="' + x0 + '" y1="' + y0 + '" x2="' + x1 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1.2"/>';
+        s += '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + x0 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1.2"/>';
+        // Ridge dashed drop
+        s += '<line x1="' + rx.toFixed(1) + '" y1="' + ry.toFixed(1) + '" x2="' + rx.toFixed(1) + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-dasharray="3 3" stroke-width="1"/>';
+        s += '<text x="' + (rx + 5).toFixed(1) + '" y="' + (y0 - 6) + '" fill="var(--ink-3)" font-family="var(--mono)" font-size="10.5">I*=' + ridge.toFixed(0) + '</text>';
+        // Roofline path
+        const startY = ly(Math.max(1, 0.8 * g.bw));
+        s += '<polyline points="' + x0 + ',' + startY.toFixed(1) + ' ' + rx.toFixed(1) + ',' + ry.toFixed(1) + ' ' + x1 + ',' + ry.toFixed(1) + '" fill="none" stroke="var(--ink)" stroke-width="2.2"/>';
+        // Labels on roof
+        s += '<text x="' + (x1 - 4) + '" y="' + (ry - 7).toFixed(1) + '" text-anchor="end" fill="var(--ink-2)" font-family="var(--font)" font-size="11">' + g.name + ' peak ' + g.peak + ' TFLOP/s</text>';
+        // Active operating point
+        s += '<line x1="' + px.toFixed(1) + '" y1="' + py.toFixed(1) + '" x2="' + px.toFixed(1) + '" y2="' + y0 + '" stroke="var(--accent)" stroke-width="1.2" stroke-dasharray="2 2"/>';
+        s += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="5.5" fill="' + (bound === 'mem' ? 'var(--accent)' : 'var(--ok)') + '" stroke="var(--page)" stroke-width="2"/>';
+        // Axis titles
+        s += '<text x="' + ((x0 + x1) / 2) + '" y="232" text-anchor="middle" fill="var(--ink-3)" font-family="var(--font)" font-size="11.5">' + (en ? 'Arithmetic Intensity (FLOPs / Byte, log scale)' : '算术强度 (FLOPs / Byte，对数坐标)') + '</text>';
+        svg.innerHTML = s;
+      }
+      $('#gGpu', root).addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        gpuKey = b.dataset.v;
+        $$('#gGpu button', root).forEach(x => x.classList.toggle('on', x === b));
+        paint();
+      });
+      sTok.addEventListener('input', paint);
+      paint();
+    },
+
+    ssm: function (root) {
+      const en = currentLang === 'en';
+      root.innerHTML =
+        '<div class="viz-head">' +
+          '<div class="viz-title">' + (en ? 'SSM Zero-Order Hold Integration & Memory Decay' : 'SSM 零阶保持积分与记忆衰减图解') + '</div>' +
+          '<p class="viz-note">' + (en ? 'Shaded area = discrete input weight b̄ = ∫₀^Δ e^(aτ) dτ. Larger Δ overwrites memory faster; smaller Δ holds onto the past.' : '阴影面积即离散输入权重 b̄ = ∫₀^Δ e^(aτ) dτ。Δ 越大越倾向写入新词，Δ 越小越倾向保留旧记忆。') + '</p>' +
+        '</div>' +
+        '<div class="viz-ctrl">' +
+          '<div class="viz-field"><label><span>' + (en ? 'Decay rate a' : '连续衰减率 a') + '</span><output id="vA">-1.00</output></label>' +
+          '<input id="sA" type="range" min="-3.5" max="-0.2" step="0.1" value="-1.0" /></div>' +
+          '<div class="viz-field"><label><span>' + (en ? 'Step size Δ' : '离散步长 Δ') + '</span><output id="vD">0.50</output></label>' +
+          '<input id="sD" type="range" min="0.05" max="2.0" step="0.05" value="0.50" /></div>' +
+        '</div>' +
+        '<div class="viz-body"><div class="viz-dual">' +
+          '<div><p class="viz-panel-lbl">' + (en ? 'Continuous kernel e^(aτ) & integral [0, Δ]' : '连续核函数 e^(aτ) 与 [0, Δ] 定积分面积') + '</p><svg class="viz-svg" id="svgInt" viewBox="0 0 300 175"></svg></div>' +
+          '<div><p class="viz-panel-lbl">' + (en ? 'Discrete impulse response ā^k · b̄ (10 steps)' : '离散记忆冲激响应 ā^k · b̄（10 步）') + '</p><svg class="viz-svg" id="svgMem" viewBox="0 0 300 175"></svg></div>' +
+        '</div></div>' +
+        '<div class="viz-stats">' +
+          '<div class="viz-stat"><span>' + (en ? 'Retention ā = e^(aΔ)' : '记忆保留率 ā = e^(aΔ)') + '</span><b id="stAbar" class="ok">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Integral b̄ = (e^(aΔ)−1)/a' : '积分面积 b̄ = (e^(aΔ)−1)/a') + '</span><b id="stBbar" class="accent">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Half-life (tokens)' : '记忆半衰期 (tokens)') + '</span><b id="stHalf" class="info">–</b></div>' +
+        '</div>';
+      const sA = $('#sA', root), sD = $('#sD', root), vA = $('#vA', root), vD = $('#vD', root);
+      const svgInt = $('#svgInt', root), svgMem = $('#svgMem', root);
+      const stAbar = $('#stAbar', root), stBbar = $('#stBbar', root), stHalf = $('#stHalf', root);
+      function paint() {
+        const a = parseFloat(sA.value), D = parseFloat(sD.value);
+        vA.textContent = a.toFixed(2); vD.textContent = D.toFixed(2);
+        const abar = Math.exp(a * D);
+        const bbar = (abar - 1) / a; // for b=1
+        const half = Math.log(2) / (-a * D);
+        stAbar.textContent = (abar * 100).toFixed(1) + '% (' + abar.toFixed(3) + ')';
+        stBbar.textContent = bbar.toFixed(3);
+        stHalf.textContent = half > 99 ? '>99' : half.toFixed(1);
+
+        // Left SVG: e^(a*tau) for tau in [0, 2.2]
+        const x0 = 32, x1 = 286, y0 = 148, y1 = 16, tmax = 2.2;
+        const sx = t => x0 + (t / tmax) * (x1 - x0);
+        const sy = y => y0 - y * (y0 - y1);
+        let curve = [], shade = [sx(0).toFixed(1) + ',' + y0];
+        for (let i = 0; i <= 55; i++) {
+          const t = (i / 55) * tmax;
+          const y = Math.exp(a * t);
+          curve.push(sx(t).toFixed(1) + ',' + sy(y).toFixed(1));
+        }
+        for (let i = 0; i <= 36; i++) {
+          const t = (i / 36) * D;
+          shade.push(sx(t).toFixed(1) + ',' + sy(Math.exp(a * t)).toFixed(1));
+        }
+        shade.push(sx(D).toFixed(1) + ',' + y0);
+        let s1 =
+          '<line x1="' + x0 + '" y1="' + y0 + '" x2="' + x1 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
+          '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + x0 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
+          '<polygon points="' + shade.join(' ') + '" fill="var(--accent)" fill-opacity="0.22"/>' +
+          '<polyline points="' + curve.join(' ') + '" fill="none" stroke="var(--ink)" stroke-width="1.8"/>' +
+          '<line x1="' + sx(D).toFixed(1) + '" y1="' + sy(abar).toFixed(1) + '" x2="' + sx(D).toFixed(1) + '" y2="' + y0 + '" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="3 2"/>' +
+          '<circle cx="' + sx(D).toFixed(1) + '" cy="' + sy(abar).toFixed(1) + '" r="3.5" fill="var(--accent)"/>' +
+          '<text x="' + (x0 - 6) + '" y="' + (y1 + 4) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="10">1</text>' +
+          '<text x="' + (x0 - 6) + '" y="' + (y0 + 3) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="10">0</text>' +
+          '<text x="' + sx(D).toFixed(1) + '" y="' + (y0 + 14) + '" text-anchor="middle" fill="var(--accent)" font-family="var(--mono)" font-size="10.5">Δ=' + D.toFixed(2) + '</text>';
+        svgInt.innerHTML = s1;
+
+        // Right SVG: 10 discrete steps of abar^k * bbar
+        const N = 10, bw = (x1 - x0 - 12) / N;
+        const vals = Array.from({ length: N }, (_, k) => Math.pow(abar, k) * bbar);
+        const ymax = Math.max(0.5, vals[0] * 1.15);
+        let s2 =
+          '<line x1="' + x0 + '" y1="' + y0 + '" x2="' + x1 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
+          '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + x0 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>';
+        vals.forEach((v, k) => {
+          const h = (v / ymax) * (y0 - y1);
+          const x = x0 + 6 + k * bw;
+          s2 += '<rect x="' + x.toFixed(1) + '" y="' + (y0 - h).toFixed(1) + '" width="' + Math.max(6, bw - 5).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + (k === 0 ? 'var(--accent)' : 'var(--ok)') + '" fill-opacity="' + (k === 0 ? '0.88' : '0.72') + '"/>';
+          s2 += '<text x="' + (x + (bw - 5) / 2).toFixed(1) + '" y="' + (y0 + 14) + '" text-anchor="middle" fill="var(--ink-3)" font-family="var(--mono)" font-size="10">' + k + '</text>';
+        });
+        svgMem.innerHTML = s2;
+      }
+      sA.addEventListener('input', paint); sD.addEventListener('input', paint);
+      paint();
+    }
+  };
+  function wireViz(root) {
+    $$('.viz[data-viz]', root || document).forEach(el => {
+      if (el.dataset.vizWired) return; el.dataset.vizWired = '1';
+      const fn = VIZ[el.dataset.viz]; if (fn) fn(el);
     });
   }
 

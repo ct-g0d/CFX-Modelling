@@ -401,6 +401,8 @@ COURSE.registerEn({
   </div>
 </div>
 
+<div class="viz" data-viz="ssm"></div>
+
 <h3>5. Linear attention, sliding windows, and hybrid architectures</h3>
 <p class="bridge">
   <strong>From the previous section</strong>: You've seen how an SSM squeezes the history into a fixed-size state.
@@ -925,8 +927,8 @@ COURSE.registerEn({
 <p>
   <strong>This result matters more than the first one</strong>. At 128K and 4 concurrent sequences, KV traffic (69 GB)
   is <strong>18 times</strong> int4 weight traffic (3.9 GB).
-  <em>Quantizing just the weights barely helps when serving long contexts.</em> It's the same cost we calculated in section 7.3 of chapter 23.
-  That's where the two modules connect.
+  <em>Quantizing just the weights barely helps when serving long contexts.</em> It's the same serving-bandwidth math from Lectures 08 and 14 —
+  everything connects right here.
 </p>
 <h4>8.1 What to choose under the same budget</h4>
 <dl class="kv">
@@ -941,7 +943,7 @@ COURSE.registerEn({
 \[ N_{\text{total}} = N_{\text{attn+emb}} + E\,N_{ffn} \]
 \[ N_{\text{active}} = N_{\text{attn+emb}} + k\,N_{ffn} \]
 <p>
-  Plug in the reference setup from chapter 23 (\(N_{\text{attn+emb}} = 1.60\) B, \(N_{ffn} = 5.64\) B) and use \(E = 8\) and \(k = 2\):
+  Plug in a standard 7B reference setup (\(N_{\text{attn+emb}} = 1.60\) B, \(N_{ffn} = 5.64\) B) and use \(E = 8\) and \(k = 2\):
 </p>
 \[ N_{\text{total}} = 1.60 + 8 \times 5.64 \approx 46.7 \ \text{B} \]
 \[ N_{\text{active}} = 1.60 + 2 \times 5.64 \approx 12.9 \ \text{B} \]

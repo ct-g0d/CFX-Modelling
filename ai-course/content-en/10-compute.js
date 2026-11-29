@@ -139,7 +139,7 @@ COURSE.registerEn({
 
 </section>
 
-
+<div class="viz" data-viz="roofline"></div>
 
 <h3>3. The classic 6N derivation: rigorous proof from one Transformer layer to 6N FLOPs/token for the whole network</h3>
 <p class="bridge">

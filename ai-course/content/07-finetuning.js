@@ -66,7 +66,7 @@ COURSE.register({
 <p class="bridge">
   <strong>接上一节</strong>：SFT 能改行为，但全量更新一次要动几十亿参数。
   <strong>本节只加一件事</strong>：原件不动，只在旁边挂两个小矩阵——LoRA。
-  <strong>怎么读</strong>：把 \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) 里"秩"的含义看懂就够；\(\alpha/r\) 这些超参等第 28 章真动手时再回来查。
+  <strong>怎么读</strong>：把 \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) 里"秩"的含义看懂就够；\(\alpha/r\) 这些超参等实际微调时再回来查。
 </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>LoRA 的数学</h4>

@@ -259,6 +259,8 @@ COURSE.register({
   能改变开源社区玩法的根本原因——可训练参数量压缩了上千倍，那座优化器显存的大山就没了。
 </p>
 
+<div class="viz" data-viz="vram"></div>
+
 <h3>5. 逐行读一遍 nanoGPT 的架构</h3>
 <p>
   现代大模型的一个 Transformer Block 里，主导运算的是两个算子：<strong>RMSNorm 预归一化</strong> 与 <strong>SwiGLU 门控前馈网络</strong>。下面用最少的代码把它们的运算本质写出来：

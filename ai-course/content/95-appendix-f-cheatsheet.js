@@ -19,7 +19,7 @@ COURSE.register({
   <ol>
     <li><strong>按关键词搜</strong>：顶部搜索框（快捷键 <code>/</code>）会搜标题、正文与公式，比翻页快。</li>
     <li><strong>按主题查</strong>：下面的表按「公式 / 数字 / 工具 / 决策」分区，先定位分区再看行。</li>
-    <li><strong>按术语查</strong>：<a href="#appA">附录 A 术语表</a>有 366 行（358 条术语 + 8 组辨析），分 16 节；每一讲顶部还有「本讲速查」可展开。</li>
+    <li><strong>按术语查</strong>：<a href="#appA">附录 A 术语表</a>有 362 行（含 8 组辨析），分 16 节；按 <code>⌘K</code> 可随时切到任意一讲。</li>
   </ol>
 </section>
 

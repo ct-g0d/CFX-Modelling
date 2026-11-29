@@ -250,6 +250,8 @@ COURSE.registerEn({
   so after softmax \(e^{-\infty} = 0\), the future position's weight is exactly cut to 0, and the backprop gradient is likewise exactly 0.
 </p>
 
+<div class="viz" data-viz="attention"></div>
+
 <h3>4. Multi-head self-attention (MHA): the full math picture and 4D tensor flow</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you can compute single-head attention and know how the mask blocks the future.

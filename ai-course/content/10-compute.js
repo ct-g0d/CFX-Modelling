@@ -147,7 +147,7 @@ COURSE.register({
 
 </section>
 
-
+<div class="viz" data-viz="roofline"></div>
 
 <h3>3. 经典 6N 推导：单层 Transformer 到整网的 6N FLOPs/token 严格证明</h3>
 <p class="bridge">

@@ -400,6 +400,8 @@ COURSE.register({
   </div>
 </div>
 
+<div class="viz" data-viz="ssm"></div>
+
 <h3>5. 线性注意力、滑窗与混合架构</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经看过 SSM 那条"把历史压进固定状态"的路线。
@@ -924,8 +926,8 @@ COURSE.register({
 <p>
   <strong>这一步的结论比第一步更重要</strong>：在 128K、4 并发下，KV 流量（69 GB）
   是 int4 权重流量（3.9 GB）的 <strong>18 倍</strong>。
-  <em>长上下文服务里只量化权重几乎无用</em>——这条和第 23 章第 7.3 节是同一笔账，
-  两个模块在这里合上了。
+  <em>长上下文服务里只量化权重几乎无用</em>——这条和第 8、14 讲里的推理带宽账是同一回事，
+  几个模块在这里合上了。
 </p>
 <h4>8.1 同预算下的选型结论</h4>
 <dl class="kv">
@@ -940,7 +942,7 @@ COURSE.register({
 \[ N_{\text{total}} = N_{\text{attn+emb}} + E\,N_{ffn} \]
 \[ N_{\text{active}} = N_{\text{attn+emb}} + k\,N_{ffn} \]
 <p>
-  把第 23 章的参考配置代进来（\(N_{\text{attn+emb}} = 1.60\) B、\(N_{ffn} = 5.64\) B），取 \(E = 8\)、\(k = 2\)：
+  代进一个标准 7B 参考配置（\(N_{\text{attn+emb}} = 1.60\) B、\(N_{ffn} = 5.64\) B），取 \(E = 8\)、\(k = 2\)：
 </p>
 \[ N_{\text{total}} = 1.60 + 8 \times 5.64 \approx 46.7 \ \text{B} \]
 \[ N_{\text{active}} = 1.60 + 2 \times 5.64 \approx 12.9 \ \text{B} \]

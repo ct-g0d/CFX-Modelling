@@ -260,6 +260,8 @@ COURSE.registerEn({
   changed the open-source game — trainable parameters shrink by a thousand times, and the optimizer VRAM mountain disappears.
 </p>
 
+<div class="viz" data-viz="vram"></div>
+
 <h3>5. Reading nanoGPT's architecture line by line</h3>
 <p>
   In one Transformer block of a modern large model, two operators dominate: <strong>RMSNorm pre-normalization</strong> and the <strong>SwiGLU gated feed-forward network</strong>. Below is the minimum code capturing what they really compute:

@@ -17,7 +17,7 @@ COURSE.registerEn({
   <span class="t" data-tterm="Prefill" data-d="The stage that runs one parallel forward pass over the whole prompt to populate the KV cache; compute-bound.">prefill</span> vs. decode,
   <span class="t" data-tterm="LoRA rank" data-d="The rank r of the low-rank update; sets the trainable parameter count and is a separate knob from learning rate.">LoRA rank</span> vs. learning rate, and
   <span class="t" data-tterm="Banked reset" data-d="Saving unused quota to spend later, as opposed to an immediate reset that wipes the balance to zero.">immediate reset</span> vs. banked reset.
-  Section 16 lists three of these side by side (for prefill vs. decode, see Module 03 on attention and Module 08 on inference). Terms are organized into 16 sections, <strong>365 rows</strong> in total (357 terms + 8 commonly confused pairs, including 72 entries added for Chapters 14, 16-22, and Appendix G), ready to use when writing papers, reading docs, and aligning terminology with teammates.
+  Section 16 lists three of these side by side (for prefill vs. decode, see Module 03 on attention and Module 08 on inference). Terms are organized into 16 sections, <strong>362 rows</strong> in total (including 8 commonly confused pairs across core and frontier chapters), ready to use when writing papers, reading docs, and aligning terminology with teammates.
 </p>
 
 <h3>1. Probability and objectives</h3>
@@ -347,7 +347,7 @@ COURSE.registerEn({
   <h4><span class="ic">!</span>Use these figures as a reference, not an operating manual</h4>
   <p>
     All of Section 10 draws on rough figures from interviews to give you a feel for scale and cost. Offering subscription capacity to third parties as an API, or sharing multiple accounts,
-    usually violates the terms of service outright and can get accounts suspended, costing you data and quota. See Section 14 and Appendix D for the risks and compliance boundaries.
+    usually violates the terms of service outright and can get accounts suspended, costing you data and quota. See Section 14 for the risks and compliance boundaries.
   </p>
 </section>
 
@@ -497,7 +497,7 @@ COURSE.registerEn({
     <tr><td>对比学习 / InfoNCE</td><td>Contrastive learning / InfoNCE</td><td>Pulling positives closer and pushing negatives away (CLIP-style objective), the basic loss for multimodal alignment.</td></tr>
   </tbody>
 
-  <!-- New terms from advanced chapters (16–22, plus 23–29) and Appendix G -->
+  <!-- New terms from advanced chapters (16-22) and extended topics -->
   <tbody>
     <tr><td>暗知识</td><td>Dark knowledge</td><td>Between-class structure in the teacher's distribution like "class 2 is closer to class 3"; completely lost in hard labels \([1,0,0]\), preserved only in soft targets, more visible at \(T>1\).</td></tr>
     <tr><td>特征蒸馏</td><td>Feature distillation</td><td>Have the student imitate the teacher's hidden states or attention matrices, not just outputs; requires the same architecture plus projection layers, basically unusable across families.</td></tr>
@@ -592,9 +592,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>How this appendix divides work with the others</h4>
   <p>
-    This table answers "what does this term mean"; experiment steps and runnable code are in Appendix B, paper/course/tool lists in Appendix C,
-    terms, licenses, and academic-integrity boundaries in Appendix D, and practice questions with answers in Appendix E. If an explanation mentions a term this table does not cover,
-    first locate its category (probability, architecture, systems, alignment, inference, evaluation, compute, economics, networking, workflow, hardware, compliance), then look it up in the corresponding main module.
+    This table answers "what does this term mean"; comprehensive practice questions with answers are in <a href="#appE">Appendix E</a>, and high-frequency formulas, numbers, and troubleshooting are in <a href="#appF">Appendix F</a>. If an explanation mentions a term this table does not cover,
+    first locate its category (probability, architecture, systems, alignment, inference, evaluation, compute, frontier), then look it up in the corresponding main module.
   </p>
 </section>
 `

@@ -891,6 +891,8 @@ COURSE.register({
 
 <p>top-p 比 top-k 更常用，原因是它把「候选数」交给分布自己决定：模型很确定时只剩两三个候选，模型犹豫时会保留几十个。代价是多了一次排序与累加，在高并发场景里这点开销也要算进去。</p>
 
+<div class="viz" data-viz="softmax"></div>
+
 <h3>7. 从 bigram 到 n-gram：平滑是在补哪块短板</h3>
 
 <p>上一节说过，纯计数模型遇到没见过的上下文就给出零概率。加一平滑把每个计数都加一个常数：\(p(w\mid c)=\frac{\mathrm{count}(c,w)+1}{\mathrm{count}(c)+V}\)。它保证概率不为零，但把大量概率质量分给了从未出现的搭配。</p>
@@ -1869,6 +1871,8 @@ COURSE.register({
   经过 Softmax 算子后 \(e^{-\infty} = 0\)，未来位置的权重被精确斩断为 0，且反向传播梯度同样精确为 0。
 </p>
 
+<div class="viz" data-viz="attention"></div>
+
 <h3>4. 多头自注意力 (MHA) 的数学全景与四维张量流向</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经会算单头注意力，也知道掩码是怎么挡住未来的。
@@ -2484,6 +2488,8 @@ COURSE.register({
   与 <span class="t" data-tterm="QLoRA" data-d="将基座权重 4-bit 量化，使得消费级显卡可微调 7B 级别大模型。">QLoRA</span>
   能改变开源社区玩法的根本原因——可训练参数量压缩了上千倍，那座优化器显存的大山就没了。
 </p>
+
+<div class="viz" data-viz="vram"></div>
 
 <h3>5. 逐行读一遍 nanoGPT 的架构</h3>
 <p>
@@ -3789,7 +3795,7 @@ COURSE.register({
 <p class="bridge">
   <strong>接上一节</strong>：SFT 能改行为，但全量更新一次要动几十亿参数。
   <strong>本节只加一件事</strong>：原件不动，只在旁边挂两个小矩阵——LoRA。
-  <strong>怎么读</strong>：把 \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) 里"秩"的含义看懂就够；\(\alpha/r\) 这些超参等第 28 章真动手时再回来查。
+  <strong>怎么读</strong>：把 \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) 里"秩"的含义看懂就够；\(\alpha/r\) 这些超参等实际微调时再回来查。
 </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>LoRA 的数学</h4>
@@ -5950,7 +5956,7 @@ COURSE.register({
 
 </section>
 
-
+<div class="viz" data-viz="roofline"></div>
 
 <h3>3. 经典 6N 推导：单层 Transformer 到整网的 6N FLOPs/token 严格证明</h3>
 <p class="bridge">
@@ -13920,6 +13926,8 @@ COURSE.register({
   </div>
 </div>
 
+<div class="viz" data-viz="ssm"></div>
+
 <h3>5. 线性注意力、滑窗与混合架构</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经看过 SSM 那条"把历史压进固定状态"的路线。
@@ -14444,8 +14452,8 @@ COURSE.register({
 <p>
   <strong>这一步的结论比第一步更重要</strong>：在 128K、4 并发下，KV 流量（69 GB）
   是 int4 权重流量（3.9 GB）的 <strong>18 倍</strong>。
-  <em>长上下文服务里只量化权重几乎无用</em>——这条和第 23 章第 7.3 节是同一笔账，
-  两个模块在这里合上了。
+  <em>长上下文服务里只量化权重几乎无用</em>——这条和第 8、14 讲里的推理带宽账是同一回事，
+  几个模块在这里合上了。
 </p>
 <h4>8.1 同预算下的选型结论</h4>
 <dl class="kv">
@@ -14460,7 +14468,7 @@ COURSE.register({
 \[ N_{\text{total}} = N_{\text{attn+emb}} + E\,N_{ffn} \]
 \[ N_{\text{active}} = N_{\text{attn+emb}} + k\,N_{ffn} \]
 <p>
-  把第 23 章的参考配置代进来（\(N_{\text{attn+emb}} = 1.60\) B、\(N_{ffn} = 5.64\) B），取 \(E = 8\)、\(k = 2\)：
+  代进一个标准 7B 参考配置（\(N_{\text{attn+emb}} = 1.60\) B、\(N_{ffn} = 5.64\) B），取 \(E = 8\)、\(k = 2\)：
 </p>
 \[ N_{\text{total}} = 1.60 + 8 \times 5.64 \approx 46.7 \ \text{B} \]
 \[ N_{\text{active}} = 1.60 + 2 \times 5.64 \approx 12.9 \ \text{B} \]
@@ -15570,7 +15578,7 @@ COURSE.register({
   <span class="t" data-tterm="Prefill" data-d="把整段提示一次性并行前向、填充 KV cache 的阶段，算力受限。">预填充</span> 与解码、
   <span class="t" data-tterm="LoRA rank" data-d="低秩更新的秩 r，决定可训练参数量，与学习率是两个独立旋钮。">LoRA 的 rank</span> 与学习率、
   <span class="t" data-tterm="Banked reset" data-d="把未用满的额度存起来、之后继续用；与「到点清零」相对。">即时重置</span> 与银行重置。
-  第 16 节把其中三组逐对列出（预填充与解码的区别见第 3 章注意力与第 8 章推理）。术语按 16 节组织，共 <strong>365 行</strong>（357 条术语 + 8 组易混辨析，其中 72 条是为 14、16–22 章与附录 G 补的），可以直接拿去写论文、读文档、和同事对齐口径。
+  第 16 节把其中三组逐对列出（预填充与解码的区别见第 3 章注意力与第 8 章推理）。术语按 16 节组织，共 <strong>362 行</strong>（含 8 组易混辨析，覆盖基础与前沿全部章节），可以直接拿去写论文、读文档、和同事对齐口径。
 </p>
 
 <h3>1. 概率与目标函数（Probability and objectives）</h3>
@@ -15900,7 +15908,7 @@ COURSE.register({
   <h4><span class="ic">!</span>把这些量级当参考，不当操作手册</h4>
   <p>
     第 10 节全部条目来自访谈中的经验数字，用途是建立数量级直觉与成本意识。把订阅能力转成 API 提供给第三方、或多账号共享，
-    通常直接违反服务条款，可能触发封禁并造成数据与额度损失；相关风险与合规边界见第 14 节与附录 D。
+    通常直接违反服务条款，可能触发封禁并造成数据与额度损失；相关风险与合规边界见第 14 节。
   </p>
 </section>
 
@@ -16050,7 +16058,7 @@ COURSE.register({
     <tr><td>对比学习 / InfoNCE</td><td>Contrastive learning / InfoNCE</td><td>拉近正样本、推远负样本（CLIP 式训练目标），是多模态对齐的基础损失。</td></tr>
   </tbody>
 
-  <!-- 高级章（16–22，另有 23–29）与附录 G 新增术语 -->
+  <!-- 高级章（16–22）与拓展术语 -->
   <tbody>
     <tr><td>暗知识</td><td>Dark knowledge</td><td>教师分布里「第 2 类比第 3 类更接近」这类类间结构；硬标签 \([1,0,0]\) 完全丢失，只在软标签中保留，温度 \(T>1\) 时更明显。</td></tr>
     <tr><td>特征蒸馏</td><td>Feature distillation</td><td>让学生模仿教师的隐藏状态或注意力矩阵，而不只是输出；要求同架构并配投影层，跨家族时基本不可用。</td></tr>
@@ -16145,9 +16153,8 @@ COURSE.register({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>与其它附录的分工</h4>
   <p>
-    本表负责「这个词是什么意思」；实验步骤与可运行代码在附录 B，论文、课程与工具的清单在附录 C，
-    条款、许可与学术规范的边界在附录 D，模拟试题与答案在附录 E。某条解释里如果出现了本表没收录的术语，
-    先按它属于哪一类（概率、架构、系统、对齐、推理、评估、算力、经济、网络、工作流、硬件、合规）定位，再回对应正文模块查。
+    本表负责「这个词是什么意思」；综合自测与答案在<a href="#appE">附录 E</a>，高频公式、数字与排错在<a href="#appF">附录 F</a>。某条解释里如果出现了本表没收录的术语，
+    先按它属于哪一类（概率、架构、系统、对齐、推理、评估、算力、前沿方向）定位，再回对应正文模块查。
   </p>
 </section>
 
@@ -16731,7 +16738,7 @@ COURSE.register({
   <ol>
     <li><strong>按关键词搜</strong>：顶部搜索框（快捷键 <code>/</code>）会搜标题、正文与公式，比翻页快。</li>
     <li><strong>按主题查</strong>：下面的表按「公式 / 数字 / 工具 / 决策」分区，先定位分区再看行。</li>
-    <li><strong>按术语查</strong>：<a href="#appA">附录 A 术语表</a>有 366 行（358 条术语 + 8 组辨析），分 16 节；每一讲顶部还有「本讲速查」可展开。</li>
+    <li><strong>按术语查</strong>：<a href="#appA">附录 A 术语表</a>有 362 行（含 8 组辨析），分 16 节；按 <code>⌘K</code> 可随时切到任意一讲。</li>
   </ol>
 </section>
 

@@ -20,7 +20,7 @@ COURSE.registerEn({
   <ol>
     <li><strong>Search by keyword</strong>: the search box at the top (shortcut <code>/</code>) searches titles, body text, and formulas — faster than paging through.</li>
     <li><strong>Browse by topic</strong>: the tables below are grouped into "formulas / numbers / tools / decisions"; find the group, then find the row.</li>
-    <li><strong>Look up a term</strong>: <a href="#appA">Appendix A glossary</a> has 366 rows (358 terms + 8 groups of comparisons) in 16 sections; every lecture also has an expandable "Quick reference for this lecture" at the top.</li>
+    <li><strong>Look up a term</strong>: <a href="#appA">Appendix A glossary</a> has 362 rows (including 8 groups of comparisons) in 16 sections; press <code>⌘K</code> anytime to jump to any lecture.</li>
   </ol>
 </section>
 

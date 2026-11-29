@@ -298,6 +298,8 @@ COURSE.registerEn({
 
 <p>top-p is more common than top-k because it delegates the candidate count to the distribution: a confident model keeps two or three, a hesitant one keeps dozens. The price is one extra sort and accumulation, which matters under high concurrency.</p>
 
+<div class="viz" data-viz="softmax"></div>
+
 <h3>7. From bigram to n-gram: what smoothing patches</h3>
 
 <p>A pure counting model gives zero probability to unseen contexts. Add-one smoothing adds a constant to every count: \(p(w\mid c)=\frac{\mathrm{count}(c,w)+1}{\mathrm{count}(c)+V}\). It keeps probabilities non-zero but hands a lot of mass to combinations that never appeared.</p>

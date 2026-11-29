@@ -67,7 +67,7 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
 <p class="bridge">
   <strong>Connecting back:</strong> SFT can change behavior, but one full update moves billions of parameters.
   <strong>What this section adds:</strong> leave the original untouched and hang two small matrices beside it — LoRA.
-  <strong>How to read it:</strong> understanding the meaning of "rank" in \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) is enough; hyperparameters like \(\alpha/r\) can wait until you actually run it in Chapter 28.
+  <strong>How to read it:</strong> understanding the meaning of "rank" in \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) is enough; hyperparameters like \(\alpha/r\) can wait until you actually fine-tune a model.
 </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>The math of LoRA</h4>

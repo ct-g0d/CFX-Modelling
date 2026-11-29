@@ -884,6 +884,8 @@ COURSE.registerEn({
 
 <p>top-p is more common than top-k because it delegates the candidate count to the distribution: a confident model keeps two or three, a hesitant one keeps dozens. The price is one extra sort and accumulation, which matters under high concurrency.</p>
 
+<div class="viz" data-viz="softmax"></div>
+
 <h3>7. From bigram to n-gram: what smoothing patches</h3>
 
 <p>A pure counting model gives zero probability to unseen contexts. Add-one smoothing adds a constant to every count: \(p(w\mid c)=\frac{\mathrm{count}(c,w)+1}{\mathrm{count}(c)+V}\). It keeps probabilities non-zero but hands a lot of mass to combinations that never appeared.</p>
@@ -1866,6 +1868,8 @@ COURSE.registerEn({
   so after softmax \(e^{-\infty} = 0\), the future position's weight is exactly cut to 0, and the backprop gradient is likewise exactly 0.
 </p>
 
+<div class="viz" data-viz="attention"></div>
+
 <h3>4. Multi-head self-attention (MHA): the full math picture and 4D tensor flow</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you can compute single-head attention and know how the mask blocks the future.
@@ -2483,6 +2487,8 @@ COURSE.registerEn({
   and <span class="t" data-tterm="QLoRA" data-d="Quantize base weights to 4-bit so consumer GPUs can fine-tune 7B-scale models.">QLoRA</span>
   changed the open-source game — trainable parameters shrink by a thousand times, and the optimizer VRAM mountain disappears.
 </p>
+
+<div class="viz" data-viz="vram"></div>
 
 <h3>5. Reading nanoGPT's architecture line by line</h3>
 <p>
@@ -3795,7 +3801,7 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
 <p class="bridge">
   <strong>Connecting back:</strong> SFT can change behavior, but one full update moves billions of parameters.
   <strong>What this section adds:</strong> leave the original untouched and hang two small matrices beside it — LoRA.
-  <strong>How to read it:</strong> understanding the meaning of "rank" in \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) is enough; hyperparameters like \(\alpha/r\) can wait until you actually run it in Chapter 28.
+  <strong>How to read it:</strong> understanding the meaning of "rank" in \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) is enough; hyperparameters like \(\alpha/r\) can wait until you actually fine-tune a model.
 </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>The math of LoRA</h4>
@@ -5949,7 +5955,7 @@ COURSE.registerEn({
 
 </section>
 
-
+<div class="viz" data-viz="roofline"></div>
 
 <h3>3. The classic 6N derivation: rigorous proof from one Transformer layer to 6N FLOPs/token for the whole network</h3>
 <p class="bridge">
@@ -13924,6 +13930,8 @@ COURSE.registerEn({
   </div>
 </div>
 
+<div class="viz" data-viz="ssm"></div>
+
 <h3>5. Linear attention, sliding windows, and hybrid architectures</h3>
 <p class="bridge">
   <strong>From the previous section</strong>: You've seen how an SSM squeezes the history into a fixed-size state.
@@ -14448,8 +14456,8 @@ COURSE.registerEn({
 <p>
   <strong>This result matters more than the first one</strong>. At 128K and 4 concurrent sequences, KV traffic (69 GB)
   is <strong>18 times</strong> int4 weight traffic (3.9 GB).
-  <em>Quantizing just the weights barely helps when serving long contexts.</em> It's the same cost we calculated in section 7.3 of chapter 23.
-  That's where the two modules connect.
+  <em>Quantizing just the weights barely helps when serving long contexts.</em> It's the same serving-bandwidth math from Lectures 08 and 14 —
+  everything connects right here.
 </p>
 <h4>8.1 What to choose under the same budget</h4>
 <dl class="kv">
@@ -14464,7 +14472,7 @@ COURSE.registerEn({
 \[ N_{\text{total}} = N_{\text{attn+emb}} + E\,N_{ffn} \]
 \[ N_{\text{active}} = N_{\text{attn+emb}} + k\,N_{ffn} \]
 <p>
-  Plug in the reference setup from chapter 23 (\(N_{\text{attn+emb}} = 1.60\) B, \(N_{ffn} = 5.64\) B) and use \(E = 8\) and \(k = 2\):
+  Plug in a standard 7B reference setup (\(N_{\text{attn+emb}} = 1.60\) B, \(N_{ffn} = 5.64\) B) and use \(E = 8\) and \(k = 2\):
 </p>
 \[ N_{\text{total}} = 1.60 + 8 \times 5.64 \approx 46.7 \ \text{B} \]
 \[ N_{\text{active}} = 1.60 + 2 \times 5.64 \approx 12.9 \ \text{B} \]
@@ -15577,7 +15585,7 @@ COURSE.registerEn({
   <span class="t" data-tterm="Prefill" data-d="The stage that runs one parallel forward pass over the whole prompt to populate the KV cache; compute-bound.">prefill</span> vs. decode,
   <span class="t" data-tterm="LoRA rank" data-d="The rank r of the low-rank update; sets the trainable parameter count and is a separate knob from learning rate.">LoRA rank</span> vs. learning rate, and
   <span class="t" data-tterm="Banked reset" data-d="Saving unused quota to spend later, as opposed to an immediate reset that wipes the balance to zero.">immediate reset</span> vs. banked reset.
-  Section 16 lists three of these side by side (for prefill vs. decode, see Module 03 on attention and Module 08 on inference). Terms are organized into 16 sections, <strong>365 rows</strong> in total (357 terms + 8 commonly confused pairs, including 72 entries added for Chapters 14, 16-22, and Appendix G), ready to use when writing papers, reading docs, and aligning terminology with teammates.
+  Section 16 lists three of these side by side (for prefill vs. decode, see Module 03 on attention and Module 08 on inference). Terms are organized into 16 sections, <strong>362 rows</strong> in total (including 8 commonly confused pairs across core and frontier chapters), ready to use when writing papers, reading docs, and aligning terminology with teammates.
 </p>
 
 <h3>1. Probability and objectives</h3>
@@ -15907,7 +15915,7 @@ COURSE.registerEn({
   <h4><span class="ic">!</span>Use these figures as a reference, not an operating manual</h4>
   <p>
     All of Section 10 draws on rough figures from interviews to give you a feel for scale and cost. Offering subscription capacity to third parties as an API, or sharing multiple accounts,
-    usually violates the terms of service outright and can get accounts suspended, costing you data and quota. See Section 14 and Appendix D for the risks and compliance boundaries.
+    usually violates the terms of service outright and can get accounts suspended, costing you data and quota. See Section 14 for the risks and compliance boundaries.
   </p>
 </section>
 
@@ -16057,7 +16065,7 @@ COURSE.registerEn({
     <tr><td>对比学习 / InfoNCE</td><td>Contrastive learning / InfoNCE</td><td>Pulling positives closer and pushing negatives away (CLIP-style objective), the basic loss for multimodal alignment.</td></tr>
   </tbody>
 
-  <!-- New terms from advanced chapters (16–22, plus 23–29) and Appendix G -->
+  <!-- New terms from advanced chapters (16-22) and extended topics -->
   <tbody>
     <tr><td>暗知识</td><td>Dark knowledge</td><td>Between-class structure in the teacher's distribution like "class 2 is closer to class 3"; completely lost in hard labels \([1,0,0]\), preserved only in soft targets, more visible at \(T>1\).</td></tr>
     <tr><td>特征蒸馏</td><td>Feature distillation</td><td>Have the student imitate the teacher's hidden states or attention matrices, not just outputs; requires the same architecture plus projection layers, basically unusable across families.</td></tr>
@@ -16152,9 +16160,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>How this appendix divides work with the others</h4>
   <p>
-    This table answers "what does this term mean"; experiment steps and runnable code are in Appendix B, paper/course/tool lists in Appendix C,
-    terms, licenses, and academic-integrity boundaries in Appendix D, and practice questions with answers in Appendix E. If an explanation mentions a term this table does not cover,
-    first locate its category (probability, architecture, systems, alignment, inference, evaluation, compute, economics, networking, workflow, hardware, compliance), then look it up in the corresponding main module.
+    This table answers "what does this term mean"; comprehensive practice questions with answers are in <a href="#appE">Appendix E</a>, and high-frequency formulas, numbers, and troubleshooting are in <a href="#appF">Appendix F</a>. If an explanation mentions a term this table does not cover,
+    first locate its category (probability, architecture, systems, alignment, inference, evaluation, compute, frontier), then look it up in the corresponding main module.
   </p>
 </section>
 `
@@ -16740,7 +16747,7 @@ COURSE.registerEn({
   <ol>
     <li><strong>Search by keyword</strong>: the search box at the top (shortcut <code>/</code>) searches titles, body text, and formulas — faster than paging through.</li>
     <li><strong>Browse by topic</strong>: the tables below are grouped into "formulas / numbers / tools / decisions"; find the group, then find the row.</li>
-    <li><strong>Look up a term</strong>: <a href="#appA">Appendix A glossary</a> has 366 rows (358 terms + 8 groups of comparisons) in 16 sections; every lecture also has an expandable "Quick reference for this lecture" at the top.</li>
+    <li><strong>Look up a term</strong>: <a href="#appA">Appendix A glossary</a> has 362 rows (including 8 groups of comparisons) in 16 sections; press <code>⌘K</code> anytime to jump to any lecture.</li>
   </ol>
 </section>
 

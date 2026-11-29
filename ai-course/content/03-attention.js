@@ -250,6 +250,8 @@ COURSE.register({
   经过 Softmax 算子后 \(e^{-\infty} = 0\)，未来位置的权重被精确斩断为 0，且反向传播梯度同样精确为 0。
 </p>
 
+<div class="viz" data-viz="attention"></div>
+
 <h3>4. 多头自注意力 (MHA) 的数学全景与四维张量流向</h3>
 <p class="bridge">
   <strong>接上一节</strong>：你已经会算单头注意力，也知道掩码是怎么挡住未来的。
