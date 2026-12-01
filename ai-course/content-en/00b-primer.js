@@ -16,7 +16,7 @@ COURSE.registerEn({
 
 <h3>1. First, watch one full LLM request: what problem does each step solve?</h3>
 <p>
-  View the course as a single end-to-end dataflow pipeline. When you send a prompt to a language model, it processes text through five sequential stages: tokenization, embedding lookup, forward pass through Transformer layers, probability sampling, and autoregressive decoding. Every subsequent module examines one stage of this pipeline in detail.
+  View the course as a single end-to-end dataflow pipeline. Because neural networks only operate on numbers, text is first converted into integer <strong>token IDs</strong> (vocabulary indices) and then into <strong>embedding vectors</strong> (learned lists of numbers encoding each token's features). Those vectors pass through Transformer layers (using a <strong>KV Cache</strong> in GPU memory, or <strong>VRAM</strong>, to store past keys/values so they are not recomputed), project to unnormalized scores (<strong>logits</strong>), normalize into probabilities, and sample one new token at a time (<strong>autoregressive decoding</strong>). Every subsequent module examines one stage of this pipeline in detail.
 </p>
 <table class="tbl small">
   <thead><tr><th>What the user sees</th><th>What happens inside the model</th><th>Where this course covers it</th><th>Engineering issue to remember first</th></tr></thead>
@@ -124,7 +124,7 @@ COURSE.registerEn({
   The forward pass and backward pass have opposite data dependencies. The forward pass evaluates nodes sequentially from inputs through linear layers, nonlinearities, and normalizations to produce the scalar loss \(\mathcal{L}\). The backward pass starts at \(\mathcal{L}\) (with \(\frac{\partial \mathcal{L}}{\partial \mathcal{L}} = 1\)) and applies the chain rule in reverse.
 </p>
 <p>
-  If an intermediate activation \(h\) feeds two downstream nodes \(y_1, y_2\), its gradient is \(\frac{\partial \mathcal{L}}{\partial h} = \frac{\partial \mathcal{L}}{\partial y_1}\frac{\partial y_1}{\partial h} + \frac{\partial \mathcal{L}}{\partial y_2}\frac{\partial y_2}{\partial h}\). Only after both \(y_1\) and \(y_2\) finish returning their terms can \(h\) propagate the complete gradient to earlier layers.
+  If an intermediate <strong>activation</strong> \(h\) (the output values produced by a layer during the forward pass) feeds two downstream nodes \(y_1, y_2\), its gradient is \(\frac{\partial \mathcal{L}}{\partial h} = \frac{\partial \mathcal{L}}{\partial y_1}\frac{\partial y_1}{\partial h} + \frac{\partial \mathcal{L}}{\partial y_2}\frac{\partial y_2}{\partial h}\). Only after both \(y_1\) and \(y_2\) finish returning their terms can \(h\) propagate the complete gradient to earlier layers.
   Failure mode: triggering a node's backward rule before all downstream consumers have reported produces truncated gradients, causing parameter updates to move in the wrong direction and stalling convergence.
 </p>
 
@@ -133,7 +133,7 @@ COURSE.registerEn({
   In a minimal educational autograd engine (such as Karpathy's micrograd), each node in the computation graph stores a scalar value <code>data</code>, its gradient <code>grad</code>, and a local <code>_backward</code> closure. Addition distributes the incoming gradient unchanged (local derivative \(1\)); multiplication scales the incoming gradient by the other operand's value. Calling backward topologically sorts the DAG and invokes each node's <code>_backward</code> in reverse order.
 </p>
 <p>
-  Industrial frameworks (PyTorch, JAX) implement the exact same mathematical algorithm. The difference is purely systems engineering: they pack millions of scalars into multi-dimensional tensors and execute batched matrix multiplications (GEMM) on parallel GPU/TPU hardware.
+  Industrial frameworks (PyTorch, JAX) implement the exact same mathematical algorithm. The difference is purely systems engineering: instead of tracking one scalar at a time, they pack millions of numbers into multi-dimensional arrays called <strong>tensors</strong> (generalizing 1D vectors and 2D matrices) and execute batched matrix multiplications (<strong>GEMM</strong>, General Matrix Multiply) across thousands of parallel GPU/TPU cores.
   The full implementation and numerical gradient-checking walkthrough are in Appendix F.
 </p>
 
@@ -165,13 +165,13 @@ COURSE.registerEn({
   </tbody>
 </table>
 <p>
-  Neural network loss landscapes are highly anisotropic: curvature (Hessian eigenvalues) varies by orders of magnitude across parameter directions. A learning rate that is safe along flat directions can cause divergence along steep directions. This is why modern LLM training uses <strong>learning rate warmup</strong> (starting with a very small \(\eta\) during early high-curvature steps) followed by cosine decay.
+  Neural network loss landscapes are highly anisotropic: <strong>curvature</strong> (how sharply the loss bends along a parameter direction, measured mathematically by the eigenvalues of the second-derivative Hessian matrix) varies by orders of magnitude across directions. A learning rate that is safe along flat directions can cause divergence along steep directions. This is why modern LLM training uses <strong>learning rate warmup</strong> (starting with a very small \(\eta\) during early high-curvature steps) followed by cosine decay.
 </p>
 
 <h3>8. Putting it together: the full training loop</h3>
 <p>
   Combining these components yields the standard six-step training iteration:
-  (1) fetch a mini-batch of input token IDs and target token IDs;
+  (1) fetch a <strong>mini-batch</strong> (a small slice of training sequences processed in parallel) of input token IDs and target token IDs;
   (2) run the forward pass to compute logits;
   (3) apply Softmax and compute cross-entropy loss \(\mathcal{L}\);
   (4) call <code>optimizer.zero_grad()</code> to clear accumulated gradients from the previous step;

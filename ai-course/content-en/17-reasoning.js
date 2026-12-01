@@ -37,7 +37,7 @@ COURSE.registerEn({
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
     <strong>Core mechanism</strong>: standard autoregressive decoding (System 1) produces an answer in a single forward trajectory, whereas test-time compute models allocate extra inference compute to generate intermediate reasoning chains (CoT), sample multiple candidate paths (Best-of-N / majority voting), or run tree search (MCTS) guided by a verifier.<br />
-    <strong>Theoretical boundary</strong>: test-time compute cannot create knowledge outside the base policy's support; it amplifies performance by searching within the model's existing distribution, bounded by the single-sample success rate \(p\) and verifier accuracy.<br />
+    <strong>Theoretical boundary</strong>: test-time compute cannot invent knowledge the base model assigns zero probability to (outside the policy's <strong>support</strong>); it amplifies accuracy by searching within the model's existing distribution, bounded by the single-sample success rate \(p\) and verifier accuracy.<br />
     <strong>By the end, you can answer</strong>: when should you sample more times vs. switch to a bigger model? What is the difference between PRM and ORM?
     Why does the VRAM cost of long chain of thought often become the bottleneck before its token bill does?
   </p>

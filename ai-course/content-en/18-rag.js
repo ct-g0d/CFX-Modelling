@@ -19,7 +19,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core trade-off</strong>: parametric fine-tuning encodes knowledge into model weights (high update cost, prone to hallucination, no source attribution), whereas Retrieval-Augmented Generation (RAG) stores knowledge in an external non-parametric index and injects retrieved passages into context at inference time for low-cost updates and verifiable citations.<br />
+    <strong>Core trade-off</strong>: <strong>parametric</strong> fine-tuning stores knowledge inside the model's weights (expensive to update, prone to hallucination, no source citations), whereas <strong>Retrieval-Augmented Generation (RAG)</strong> keeps knowledge in an external searchable database (a <strong>non-parametric</strong> index) and injects relevant passages into the prompt at inference time for cheap updates and verifiable citations.<br />
     <strong>Decoupled evaluation</strong>: RAG quality depends on two <em>orthogonal</em> stages — retrieval (Recall@k / MRR) and generation (faithfulness / groundedness). Measuring them separately prevents misdiagnosing retrieval failures as generation failures.<br />
     <strong>What you can answer afterwards</strong>: how big should chunks be? Why is BM25 still around?
     When "retrieval metrics look great but answers are bad," what do you check first? How to estimate per-question token cost?

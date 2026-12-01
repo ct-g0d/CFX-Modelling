@@ -31,7 +31,7 @@ COURSE.registerEn({
   <p>
     <strong>Core bottleneck</strong>: autoregressive inference splits into compute-bound <strong>Prefill</strong> (processing the prompt in parallel) and memory-bandwidth-bound <strong>Decode</strong> (generating one token per step).
     Serving throughput and latency depend on continuous batching, KV Cache memory management, and weight/activation quantization.<br />
-    <strong>Key takeaway</strong>: during Decode, arithmetic intensity is very low; almost all latency is spent <em>streaming model weights and the KV Cache from HBM into compute units</em>.<br />
+    <strong>Key takeaway</strong>: during Decode, <strong>arithmetic intensity</strong> (compute operations performed per byte read from memory) is very low; almost all latency is spent <em>streaming model weights and the KV Cache from GPU High-Bandwidth Memory (HBM) into the compute cores</em>.<br />
     <strong>By the end, you can answer</strong>: why do temperature and top-p change output style? Why isn't serving 32 concurrent requests much slower than serving 1? Why does switching accounts invalidate the cache?
   </p>
 </section>

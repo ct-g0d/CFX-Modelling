@@ -17,8 +17,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>Core objective</strong>: model evaluation separates <em>genuine out-of-distribution generalization</em> from <em>illusory gains caused by data leakage or overfitting</em>.<br />
-    <strong>Core methodology</strong>: every reported metric improvement must pass three checks — leak-free grouped splitting (e.g., grouping by entity/artist), uncertainty quantification (confidence intervals / bootstrap), and statistical significance testing (permutation tests).<br />
+    <strong>Core objective</strong>: model evaluation separates <em>genuine generalization</em> on unseen data (<strong>out-of-distribution</strong> or held-out samples) from <em>illusory gains</em> caused by train/test data leakage or overfitting.<br />
+    <strong>Core methodology</strong>: every reported metric improvement must pass three checks — leak-free grouped splitting (keeping all samples from the same entity/artist in one split), uncertainty quantification (confidence intervals via <strong>bootstrap</strong> resampling), and statistical significance testing (<strong>permutation tests</strong>, which shuffle labels to verify gains exceed random chance).<br />
     <strong>By the end, you can answer</strong>: why must you group by artist? What is a permutation test, and why does it catch fake signals?
   </p>
 </section>

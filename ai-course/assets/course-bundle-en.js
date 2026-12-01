@@ -247,7 +247,7 @@ COURSE.registerEn({
 
 <h3>1. First, watch one full LLM request: what problem does each step solve?</h3>
 <p>
-  View the course as a single end-to-end dataflow pipeline. When you send a prompt to a language model, it processes text through five sequential stages: tokenization, embedding lookup, forward pass through Transformer layers, probability sampling, and autoregressive decoding. Every subsequent module examines one stage of this pipeline in detail.
+  View the course as a single end-to-end dataflow pipeline. Because neural networks only operate on numbers, text is first converted into integer <strong>token IDs</strong> (vocabulary indices) and then into <strong>embedding vectors</strong> (learned lists of numbers encoding each token's features). Those vectors pass through Transformer layers (using a <strong>KV Cache</strong> in GPU memory, or <strong>VRAM</strong>, to store past keys/values so they are not recomputed), project to unnormalized scores (<strong>logits</strong>), normalize into probabilities, and sample one new token at a time (<strong>autoregressive decoding</strong>). Every subsequent module examines one stage of this pipeline in detail.
 </p>
 <table class="tbl small">
   <thead><tr><th>What the user sees</th><th>What happens inside the model</th><th>Where this course covers it</th><th>Engineering issue to remember first</th></tr></thead>
@@ -355,7 +355,7 @@ COURSE.registerEn({
   The forward pass and backward pass have opposite data dependencies. The forward pass evaluates nodes sequentially from inputs through linear layers, nonlinearities, and normalizations to produce the scalar loss \(\mathcal{L}\). The backward pass starts at \(\mathcal{L}\) (with \(\frac{\partial \mathcal{L}}{\partial \mathcal{L}} = 1\)) and applies the chain rule in reverse.
 </p>
 <p>
-  If an intermediate activation \(h\) feeds two downstream nodes \(y_1, y_2\), its gradient is \(\frac{\partial \mathcal{L}}{\partial h} = \frac{\partial \mathcal{L}}{\partial y_1}\frac{\partial y_1}{\partial h} + \frac{\partial \mathcal{L}}{\partial y_2}\frac{\partial y_2}{\partial h}\). Only after both \(y_1\) and \(y_2\) finish returning their terms can \(h\) propagate the complete gradient to earlier layers.
+  If an intermediate <strong>activation</strong> \(h\) (the output values produced by a layer during the forward pass) feeds two downstream nodes \(y_1, y_2\), its gradient is \(\frac{\partial \mathcal{L}}{\partial h} = \frac{\partial \mathcal{L}}{\partial y_1}\frac{\partial y_1}{\partial h} + \frac{\partial \mathcal{L}}{\partial y_2}\frac{\partial y_2}{\partial h}\). Only after both \(y_1\) and \(y_2\) finish returning their terms can \(h\) propagate the complete gradient to earlier layers.
   Failure mode: triggering a node's backward rule before all downstream consumers have reported produces truncated gradients, causing parameter updates to move in the wrong direction and stalling convergence.
 </p>
 
@@ -364,7 +364,7 @@ COURSE.registerEn({
   In a minimal educational autograd engine (such as Karpathy's micrograd), each node in the computation graph stores a scalar value <code>data</code>, its gradient <code>grad</code>, and a local <code>_backward</code> closure. Addition distributes the incoming gradient unchanged (local derivative \(1\)); multiplication scales the incoming gradient by the other operand's value. Calling backward topologically sorts the DAG and invokes each node's <code>_backward</code> in reverse order.
 </p>
 <p>
-  Industrial frameworks (PyTorch, JAX) implement the exact same mathematical algorithm. The difference is purely systems engineering: they pack millions of scalars into multi-dimensional tensors and execute batched matrix multiplications (GEMM) on parallel GPU/TPU hardware.
+  Industrial frameworks (PyTorch, JAX) implement the exact same mathematical algorithm. The difference is purely systems engineering: instead of tracking one scalar at a time, they pack millions of numbers into multi-dimensional arrays called <strong>tensors</strong> (generalizing 1D vectors and 2D matrices) and execute batched matrix multiplications (<strong>GEMM</strong>, General Matrix Multiply) across thousands of parallel GPU/TPU cores.
   The full implementation and numerical gradient-checking walkthrough are in Appendix F.
 </p>
 
@@ -396,13 +396,13 @@ COURSE.registerEn({
   </tbody>
 </table>
 <p>
-  Neural network loss landscapes are highly anisotropic: curvature (Hessian eigenvalues) varies by orders of magnitude across parameter directions. A learning rate that is safe along flat directions can cause divergence along steep directions. This is why modern LLM training uses <strong>learning rate warmup</strong> (starting with a very small \(\eta\) during early high-curvature steps) followed by cosine decay.
+  Neural network loss landscapes are highly anisotropic: <strong>curvature</strong> (how sharply the loss bends along a parameter direction, measured mathematically by the eigenvalues of the second-derivative Hessian matrix) varies by orders of magnitude across directions. A learning rate that is safe along flat directions can cause divergence along steep directions. This is why modern LLM training uses <strong>learning rate warmup</strong> (starting with a very small \(\eta\) during early high-curvature steps) followed by cosine decay.
 </p>
 
 <h3>8. Putting it together: the full training loop</h3>
 <p>
   Combining these components yields the standard six-step training iteration:
-  (1) fetch a mini-batch of input token IDs and target token IDs;
+  (1) fetch a <strong>mini-batch</strong> (a small slice of training sequences processed in parallel) of input token IDs and target token IDs;
   (2) run the forward pass to compute logits;
   (3) apply Softmax and compute cross-entropy loss \(\mathcal{L}\);
   (4) call <code>optimizer.zero_grad()</code> to clear accumulated gradients from the previous step;
@@ -677,7 +677,11 @@ COURSE.registerEn({
   <strong>How to read it:</strong> anchor on two values (\(p=0.5 \Rightarrow 0.693\), \(p=0.01 \Rightarrow 4.605\)), then note why cross-entropy has an irreducible lower bound.
 </p>
 <p>
-  Cross-entropy loss rests on information theory: an event with probability \(p\) has <strong>self-information (surprisal)</strong> \(-\ln p\); the expected self-information under the true distribution \(P\) is <strong>entropy</strong> \(H(P) = -\sum P(x)\ln P(x)\), measuring the irreducible randomness of the data; encoding samples from \(P\) using a model distribution \(Q\) gives <strong>cross-entropy</strong> \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)\), where <strong>KL divergence</strong> \(D_{\mathrm{KL}}(P \| Q)\) is the excess divergence that training can minimize.
+  Cross-entropy loss builds up in four steps from probability:
+  (1) <strong>Self-information (surprisal)</strong> \(-\ln p\) measures how informative an outcome is—rare events (small \(p\)) carry high information, while certain events (\(p=1\)) carry \(0\);
+  (2) <strong>Entropy</strong> \(H(P) = -\sum P(x)\ln P(x)\) is the average self-information under the true data distribution \(P\), measuring the data's irreducible randomness;
+  (3) <strong>KL divergence</strong> \(D_{\mathrm{KL}}(P \| Q)\) measures the extra information lost when a model's predicted distribution \(Q\) diverges from \(P\);
+  (4) <strong>Cross-entropy</strong> \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)\) is their sum—since \(H(P)\) is fixed by the dataset, minimizing cross-entropy minimizes \(D_{\mathrm{KL}}(P \| Q)\).
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Reference anchors: entropy of three distributions</h4>
@@ -702,7 +706,7 @@ COURSE.registerEn({
 <div class="acc" data-t="Optional · Second pass: the cross-entropy lower bound and log units (nats vs bits)" data-badge="Optional">
   <div class="acc-body">
     <p>
-      By Gibbs' inequality, \(D_{\mathrm{KL}}(P \| Q) \ge 0\) with equality iff \(Q = P\). Thus the theoretical lower bound of training loss is the data's true entropy \(H(P)\). Natural logarithms (\(\ln\)) measure information in nats, whereas \(\log_2\) measures in bits (\(1\text{ nat} \approx 1.443\text{ bits}\)); always verify the base and tokenizer before comparing numbers across papers.
+      By <strong>Gibbs' inequality</strong> (a fundamental theorem in information theory), KL divergence is always non-negative: \(D_{\mathrm{KL}}(P \| Q) \ge 0\), reaching zero if and only if \(Q = P\). Thus the theoretical lower bound of training loss is the data's true entropy \(H(P)\). Natural logarithms (\(\ln\)) measure information in nats, whereas \(\log_2\) measures in bits (\(1\text{ nat} \approx 1.443\text{ bits}\)); always verify the base and tokenizer before comparing numbers across papers.
     </p>
   </div>
 </div>
@@ -935,7 +939,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core mechanism</strong>: a tokenizer maps raw Unicode text into a sequence of discrete integer token IDs. The vocabulary and merge rules determine the token compression ratio (fertility) for any given text.<br />
+    <strong>Core mechanism</strong>: a tokenizer maps raw <strong>Unicode</strong> text (the standard encoding of characters, punctuation, and emoji) into a sequence of discrete integer <strong>token IDs</strong>. Its vocabulary and merge rules determine <strong>fertility</strong>—the average number of tokens needed per word or character.<br />
     <strong>The intuition to build</strong>: the model cannot see text, only a string of integers. The cut determines cost, context length, and even why the model makes certain dumb mistakes.<br />
     <strong>What you can answer afterwards</strong>: why the same Chinese text is pricier on some models? Why the model cannot count letters in a word? Why the template must match exactly between fine-tuning and inference? Why discretizing audio and tokenizing text are the same kind of thing?
   </p>
@@ -1626,7 +1630,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Core mechanism: Q, K, V linear projections and soft retrieval</h4>
   <p>
-    Self-attention projects the same input representation \(X \in \mathbb{R}^{T \times d}\) through three learned weight matrices \(W_Q, W_K, W_V\) into three distinct roles:
+    Self-attention applies three learned <strong>linear projections</strong> (multiplying the input matrix \(X \in \mathbb{R}^{T \times d}\) by learned weight matrices \(W_Q, W_K, W_V\)) to create three specialized representations for every token:
   </p>
   <ul>
     <li><strong>Query (vector \(q\))</strong>: the retrieval feature vector emitted by the current position to query all visible context positions;</li>
@@ -1644,7 +1648,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Geometric property: attention output is a convex combination of Values</h4>
   <p>
-    <strong>Core property</strong>: because Softmax weights satisfy \(\alpha_i \ge 0\) and \(\sum_i \alpha_i = 1\), the attention output always lies inside the <strong>convex hull</strong> spanned by the Value vectors.
+    <strong>Core property</strong>: because Softmax weights are non-negative (\(\alpha_i \ge 0\)) and sum to \(1\) (\(\sum_i \alpha_i = 1\)), the attention output is a weighted average that always lies inside the <strong>convex hull</strong> (the geometric region formed by all possible blends) of the Value vectors.
     With two scalar values \(v_1 = 8\), \(v_2 = 4\) and weights \([0.75, 0.25]\),
     the output is \(0.75 \times 8 + 0.25 \times 4 = 6 + 1 = 7\) — strictly inside \([4, 8]\).
   </p>
@@ -3297,7 +3301,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core dimensions</strong>: distributed training partitions work across three axes — Data Parallelism (DP, splitting mini-batches across replicas with All-Reduce gradient sync), Tensor Parallelism (TP, splitting weight matrices within each layer with per-layer All-Reduce), and Pipeline Parallelism (PP, partitioning layers across stages).<br />
+    <strong>Core dimensions</strong>: distributed training partitions work across three axes — <strong>Data Parallelism (DP)</strong> splits mini-batches across GPUs and synchronizes gradients via <strong>All-Reduce</strong> (a collective operation that sums tensors across all GPUs and shares the result); <strong>Tensor Parallelism (TP)</strong> splits individual weight matrices across GPUs and requires All-Reduce within every layer; <strong>Pipeline Parallelism (PP)</strong> assigns different layers to different GPUs.<br />
     <strong>Core systems principle</strong>: scaling efficiency depends on placing high-frequency, latency-sensitive collectives (such as TP) on fast intra-node interconnects (NVLink / ICI) while reserving slower inter-node links for communication that overlaps with compute (DP/FSDP).<br />
     <strong>What you can answer afterwards</strong>: why tensor parallelism usually has to stay inside one machine? What do JAX's three lines of Mesh code declare?
   </p>
@@ -4457,7 +4461,7 @@ COURSE.registerEn({
   <p>
     <strong>Core bottleneck</strong>: autoregressive inference splits into compute-bound <strong>Prefill</strong> (processing the prompt in parallel) and memory-bandwidth-bound <strong>Decode</strong> (generating one token per step).
     Serving throughput and latency depend on continuous batching, KV Cache memory management, and weight/activation quantization.<br />
-    <strong>Key takeaway</strong>: during Decode, arithmetic intensity is very low; almost all latency is spent <em>streaming model weights and the KV Cache from HBM into compute units</em>.<br />
+    <strong>Key takeaway</strong>: during Decode, <strong>arithmetic intensity</strong> (compute operations performed per byte read from memory) is very low; almost all latency is spent <em>streaming model weights and the KV Cache from GPU High-Bandwidth Memory (HBM) into the compute cores</em>.<br />
     <strong>By the end, you can answer</strong>: why do temperature and top-p change output style? Why isn't serving 32 concurrent requests much slower than serving 1? Why does switching accounts invalidate the cache?
   </p>
 </section>
@@ -5096,8 +5100,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>Core objective</strong>: model evaluation separates <em>genuine out-of-distribution generalization</em> from <em>illusory gains caused by data leakage or overfitting</em>.<br />
-    <strong>Core methodology</strong>: every reported metric improvement must pass three checks — leak-free grouped splitting (e.g., grouping by entity/artist), uncertainty quantification (confidence intervals / bootstrap), and statistical significance testing (permutation tests).<br />
+    <strong>Core objective</strong>: model evaluation separates <em>genuine generalization</em> on unseen data (<strong>out-of-distribution</strong> or held-out samples) from <em>illusory gains</em> caused by train/test data leakage or overfitting.<br />
+    <strong>Core methodology</strong>: every reported metric improvement must pass three checks — leak-free grouped splitting (keeping all samples from the same entity/artist in one split), uncertainty quantification (confidence intervals via <strong>bootstrap</strong> resampling), and statistical significance testing (<strong>permutation tests</strong>, which shuffle labels to verify gains exceed random chance).<br />
     <strong>By the end, you can answer</strong>: why must you group by artist? What is a permutation test, and why does it catch fake signals?
   </p>
 </section>
@@ -7542,7 +7546,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>Core taxonomy</strong>: model compression and merging span four orthogonal techniques — Pruning (zeroing or removing redundant weights/structures), Quantization (reducing numerical bit-width, e.g., FP16 → INT4), Low-Rank Factorization (approximating a dense matrix with two smaller factors), and Model Merging (combining fine-tuned checkpoints in weight space).<br />
+    <strong>Core taxonomy</strong>: model compression and merging span four independent (<strong>orthogonal</strong>, meaning they can be combined) techniques — <strong>Pruning</strong> (zeroing or removing redundant weights), <strong>Quantization</strong> (reducing numerical bit-width, e.g., 16-bit FP16 → 4-bit INT4), <strong>Low-Rank Factorization</strong> (approximating a large matrix as the product of two smaller matrices), and <strong>Model Merging</strong> (combining fine-tuned checkpoints in weight space).<br />
     <strong>Core systems principle</strong>: <em>unstructured sparsity is a parameter-count metric, not a wall-clock speedup metric</em> — unless hardware kernels natively skip zero entries (such as 2:4 structured sparsity on Tensor Cores), zeroed weights still consume memory bandwidth and compute cycles.<br />
     <strong>By the end, you can answer</strong>: why isn't a 90%-sparse model necessarily faster than a dense model on an A100?
     When do you have to run QAT instead of plain PTQ? Why does averaging the weights of two models from different base checkpoints produce pure gibberish?
@@ -9770,7 +9774,7 @@ COURSE.registerEn({
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
     <strong>Core mechanism</strong>: standard autoregressive decoding (System 1) produces an answer in a single forward trajectory, whereas test-time compute models allocate extra inference compute to generate intermediate reasoning chains (CoT), sample multiple candidate paths (Best-of-N / majority voting), or run tree search (MCTS) guided by a verifier.<br />
-    <strong>Theoretical boundary</strong>: test-time compute cannot create knowledge outside the base policy's support; it amplifies performance by searching within the model's existing distribution, bounded by the single-sample success rate \(p\) and verifier accuracy.<br />
+    <strong>Theoretical boundary</strong>: test-time compute cannot invent knowledge the base model assigns zero probability to (outside the policy's <strong>support</strong>); it amplifies accuracy by searching within the model's existing distribution, bounded by the single-sample success rate \(p\) and verifier accuracy.<br />
     <strong>By the end, you can answer</strong>: when should you sample more times vs. switch to a bigger model? What is the difference between PRM and ORM?
     Why does the VRAM cost of long chain of thought often become the bottleneck before its token bill does?
   </p>
@@ -10668,7 +10672,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core trade-off</strong>: parametric fine-tuning encodes knowledge into model weights (high update cost, prone to hallucination, no source attribution), whereas Retrieval-Augmented Generation (RAG) stores knowledge in an external non-parametric index and injects retrieved passages into context at inference time for low-cost updates and verifiable citations.<br />
+    <strong>Core trade-off</strong>: <strong>parametric</strong> fine-tuning stores knowledge inside the model's weights (expensive to update, prone to hallucination, no source citations), whereas <strong>Retrieval-Augmented Generation (RAG)</strong> keeps knowledge in an external searchable database (a <strong>non-parametric</strong> index) and injects relevant passages into the prompt at inference time for cheap updates and verifiable citations.<br />
     <strong>Decoupled evaluation</strong>: RAG quality depends on two <em>orthogonal</em> stages — retrieval (Recall@k / MRR) and generation (faithfulness / groundedness). Measuring them separately prevents misdiagnosing retrieval failures as generation failures.<br />
     <strong>What you can answer afterwards</strong>: how big should chunks be? Why is BM25 still around?
     When "retrieval metrics look great but answers are bad," what do you check first? How to estimate per-question token cost?

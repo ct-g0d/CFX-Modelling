@@ -34,7 +34,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>Core taxonomy</strong>: model compression and merging span four orthogonal techniques — Pruning (zeroing or removing redundant weights/structures), Quantization (reducing numerical bit-width, e.g., FP16 → INT4), Low-Rank Factorization (approximating a dense matrix with two smaller factors), and Model Merging (combining fine-tuned checkpoints in weight space).<br />
+    <strong>Core taxonomy</strong>: model compression and merging span four independent (<strong>orthogonal</strong>, meaning they can be combined) techniques — <strong>Pruning</strong> (zeroing or removing redundant weights), <strong>Quantization</strong> (reducing numerical bit-width, e.g., 16-bit FP16 → 4-bit INT4), <strong>Low-Rank Factorization</strong> (approximating a large matrix as the product of two smaller matrices), and <strong>Model Merging</strong> (combining fine-tuned checkpoints in weight space).<br />
     <strong>Core systems principle</strong>: <em>unstructured sparsity is a parameter-count metric, not a wall-clock speedup metric</em> — unless hardware kernels natively skip zero entries (such as 2:4 structured sparsity on Tensor Cores), zeroed weights still consume memory bandwidth and compute cycles.<br />
     <strong>By the end, you can answer</strong>: why isn't a 90%-sparse model necessarily faster than a dense model on an A100?
     When do you have to run QAT instead of plain PTQ? Why does averaging the weights of two models from different base checkpoints produce pure gibberish?

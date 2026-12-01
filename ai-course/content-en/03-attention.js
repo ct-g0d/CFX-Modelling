@@ -20,7 +20,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Core mechanism: Q, K, V linear projections and soft retrieval</h4>
   <p>
-    Self-attention projects the same input representation \(X \in \mathbb{R}^{T \times d}\) through three learned weight matrices \(W_Q, W_K, W_V\) into three distinct roles:
+    Self-attention applies three learned <strong>linear projections</strong> (multiplying the input matrix \(X \in \mathbb{R}^{T \times d}\) by learned weight matrices \(W_Q, W_K, W_V\)) to create three specialized representations for every token:
   </p>
   <ul>
     <li><strong>Query (vector \(q\))</strong>: the retrieval feature vector emitted by the current position to query all visible context positions;</li>
@@ -38,7 +38,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Geometric property: attention output is a convex combination of Values</h4>
   <p>
-    <strong>Core property</strong>: because Softmax weights satisfy \(\alpha_i \ge 0\) and \(\sum_i \alpha_i = 1\), the attention output always lies inside the <strong>convex hull</strong> spanned by the Value vectors.
+    <strong>Core property</strong>: because Softmax weights are non-negative (\(\alpha_i \ge 0\)) and sum to \(1\) (\(\sum_i \alpha_i = 1\)), the attention output is a weighted average that always lies inside the <strong>convex hull</strong> (the geometric region formed by all possible blends) of the Value vectors.
     With two scalar values \(v_1 = 8\), \(v_2 = 4\) and weights \([0.75, 0.25]\),
     the output is \(0.75 \times 8 + 0.25 \times 4 = 6 + 1 = 7\) — strictly inside \([4, 8]\).
   </p>

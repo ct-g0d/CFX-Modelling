@@ -18,7 +18,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core dimensions</strong>: distributed training partitions work across three axes — Data Parallelism (DP, splitting mini-batches across replicas with All-Reduce gradient sync), Tensor Parallelism (TP, splitting weight matrices within each layer with per-layer All-Reduce), and Pipeline Parallelism (PP, partitioning layers across stages).<br />
+    <strong>Core dimensions</strong>: distributed training partitions work across three axes — <strong>Data Parallelism (DP)</strong> splits mini-batches across GPUs and synchronizes gradients via <strong>All-Reduce</strong> (a collective operation that sums tensors across all GPUs and shares the result); <strong>Tensor Parallelism (TP)</strong> splits individual weight matrices across GPUs and requires All-Reduce within every layer; <strong>Pipeline Parallelism (PP)</strong> assigns different layers to different GPUs.<br />
     <strong>Core systems principle</strong>: scaling efficiency depends on placing high-frequency, latency-sensitive collectives (such as TP) on fast intra-node interconnects (NVLink / ICI) while reserving slower inter-node links for communication that overlaps with compute (DP/FSDP).<br />
     <strong>What you can answer afterwards</strong>: why tensor parallelism usually has to stay inside one machine? What do JAX's three lines of Mesh code declare?
   </p>

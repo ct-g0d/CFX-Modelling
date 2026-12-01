@@ -18,7 +18,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core mechanism</strong>: a tokenizer maps raw Unicode text into a sequence of discrete integer token IDs. The vocabulary and merge rules determine the token compression ratio (fertility) for any given text.<br />
+    <strong>Core mechanism</strong>: a tokenizer maps raw <strong>Unicode</strong> text (the standard encoding of characters, punctuation, and emoji) into a sequence of discrete integer <strong>token IDs</strong>. Its vocabulary and merge rules determine <strong>fertility</strong>—the average number of tokens needed per word or character.<br />
     <strong>The intuition to build</strong>: the model cannot see text, only a string of integers. The cut determines cost, context length, and even why the model makes certain dumb mistakes.<br />
     <strong>What you can answer afterwards</strong>: why the same Chinese text is pricier on some models? Why the model cannot count letters in a word? Why the template must match exactly between fine-tuning and inference? Why discretizing audio and tokenizing text are the same kind of thing?
   </p>

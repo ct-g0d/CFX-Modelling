@@ -92,7 +92,11 @@ COURSE.registerEn({
   <strong>How to read it:</strong> anchor on two values (\(p=0.5 \Rightarrow 0.693\), \(p=0.01 \Rightarrow 4.605\)), then note why cross-entropy has an irreducible lower bound.
 </p>
 <p>
-  Cross-entropy loss rests on information theory: an event with probability \(p\) has <strong>self-information (surprisal)</strong> \(-\ln p\); the expected self-information under the true distribution \(P\) is <strong>entropy</strong> \(H(P) = -\sum P(x)\ln P(x)\), measuring the irreducible randomness of the data; encoding samples from \(P\) using a model distribution \(Q\) gives <strong>cross-entropy</strong> \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)\), where <strong>KL divergence</strong> \(D_{\mathrm{KL}}(P \| Q)\) is the excess divergence that training can minimize.
+  Cross-entropy loss builds up in four steps from probability:
+  (1) <strong>Self-information (surprisal)</strong> \(-\ln p\) measures how informative an outcome is—rare events (small \(p\)) carry high information, while certain events (\(p=1\)) carry \(0\);
+  (2) <strong>Entropy</strong> \(H(P) = -\sum P(x)\ln P(x)\) is the average self-information under the true data distribution \(P\), measuring the data's irreducible randomness;
+  (3) <strong>KL divergence</strong> \(D_{\mathrm{KL}}(P \| Q)\) measures the extra information lost when a model's predicted distribution \(Q\) diverges from \(P\);
+  (4) <strong>Cross-entropy</strong> \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)\) is their sum—since \(H(P)\) is fixed by the dataset, minimizing cross-entropy minimizes \(D_{\mathrm{KL}}(P \| Q)\).
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Reference anchors: entropy of three distributions</h4>
@@ -117,7 +121,7 @@ COURSE.registerEn({
 <div class="acc" data-t="Optional · Second pass: the cross-entropy lower bound and log units (nats vs bits)" data-badge="Optional">
   <div class="acc-body">
     <p>
-      By Gibbs' inequality, \(D_{\mathrm{KL}}(P \| Q) \ge 0\) with equality iff \(Q = P\). Thus the theoretical lower bound of training loss is the data's true entropy \(H(P)\). Natural logarithms (\(\ln\)) measure information in nats, whereas \(\log_2\) measures in bits (\(1\text{ nat} \approx 1.443\text{ bits}\)); always verify the base and tokenizer before comparing numbers across papers.
+      By <strong>Gibbs' inequality</strong> (a fundamental theorem in information theory), KL divergence is always non-negative: \(D_{\mathrm{KL}}(P \| Q) \ge 0\), reaching zero if and only if \(Q = P\). Thus the theoretical lower bound of training loss is the data's true entropy \(H(P)\). Natural logarithms (\(\ln\)) measure information in nats, whereas \(\log_2\) measures in bits (\(1\text{ nat} \approx 1.443\text{ bits}\)); always verify the base and tokenizer before comparing numbers across papers.
     </p>
   </div>
 </div>
