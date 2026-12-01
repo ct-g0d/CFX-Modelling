@@ -44,7 +44,7 @@ COURSE.registerEn({
 <table class="tbl small">
   <thead><tr><th>Part</th><th>Lectures</th><th>What you get</th></tr></thead>
   <tbody>
-    <tr><td><strong>0 Orientation and primer</strong></td><td>00, P</td><td>What the course is and how to use it; absolute beginners start with <strong>P, the primer</strong>, which strings "score to probability to penalty to backpropagation" into one line</td></tr>
+    <tr><td><strong>0 Orientation and primer</strong></td><td>00, P</td><td>What the course is and how to use it; absolute beginners start with <strong>P, the primer</strong>, which connects logits, Softmax probabilities, cross-entropy loss, backpropagation, and gradient descent into one complete pipeline</td></tr>
     <tr><td><strong>I Foundations</strong></td><td>01-05</td><td>The probabilistic nature of language models (conditional probability, cross-entropy, perplexity), tokenizers and data, attention, Transformer anatomy with parameter and VRAM arithmetic, and the pretraining pipeline</td></tr>
     <tr><td><strong>II Training and inference theory</strong></td><td>06-09</td><td>Data parallelism / FSDP / tensor parallelism, the SFT to DPO to GRPO spectrum, sampling parameters and serving cost, and the research method of evaluation</td></tr>
     <tr><td><strong>III Architecture and systems</strong></td><td>10-15</td><td>The Roofline model and the 6N FLOPs law, data engineering, MoE gating, long-context RoPE extrapolation, compression and quantisation, and inference serving engines</td></tr>
@@ -237,258 +237,238 @@ COURSE.registerEn({
 
   title: "Primer",
 
-  tags: ["Beginner", "Must read", "Intuition first", "Karpathy style"],
+  tags: ["Beginner", "Must read", "Core concepts", "Karpathy style"],
 
   body: String.raw`
 <p class="lead">
-  This lecture covers just three things: how a model turns text into scores, how scores become probabilities, and how mistakes turn into progress.
-  No code, no formula derivations, no hand calculations — just everyday language and real-life analogies.
-  All the runnable code and step-by-step arithmetic live in Appendix F, the quick-reference appendix. Here we only build the intuition.
+  This lecture covers the core training and inference pipeline: how a model maps text to token IDs and unnormalized logits, converts logits into a probability distribution via Softmax, and updates its parameters via cross-entropy loss and backpropagation.
+  Runnable code and numerical walkthroughs live in Appendix F; here we establish the exact concepts, inputs, outputs, and failure modes.
 </p>
 
 <h3>1. First, watch one full LLM request: what problem does each step solve?</h3>
 <p>
-  Think of the whole course as one observable pipeline. You send the model a prompt. It does not "understand" the text directly.
-  Instead it goes through splitting, looking things up, computing, picking a word, and appending it to write again. Every later section just explains one gear in this pipeline.
+  View the course as a single end-to-end dataflow pipeline. When you send a prompt to a language model, it processes text through five sequential stages: tokenization, embedding lookup, forward pass through Transformer layers, probability sampling, and autoregressive decoding. Every subsequent module examines one stage of this pipeline in detail.
 </p>
 <table class="tbl small">
   <thead><tr><th>What the user sees</th><th>What happens inside the model</th><th>Where this course covers it</th><th>Engineering issue to remember first</th></tr></thead>
   <tbody>
-    <tr><td>You type a sentence</td><td>Text is cut into IDs</td><td>02 · Tokenization</td><td>Context length and cost depend on the number of IDs</td></tr>
-    <tr><td>The model reads the context</td><td>IDs become vectors, then pass through layer after layer</td><td>03–04 · Attention / Transformer</td><td>Which pieces can read each other, and where VRAM goes</td></tr>
-    <tr><td>The model offers candidates</td><td>Scores turn into how likely each next word is</td><td>01 / 08 · Probability / Inference</td><td>Why temperature and sampling change the style of the answer</td></tr>
-    <tr><td>The model keeps writing</td><td>New words are appended to the context, looping until it stops</td><td>08 / 19 · Serving / Agents</td><td>Latency, caching, tool calls, and retries on failure</td></tr>
-    <tr><td>You judge whether it really improved</td><td>Fixed task sets and metrics compare outputs</td><td>09 / 20 · Evaluation / Safety</td><td>You cannot take the model's word that it is done</td></tr>
+    <tr><td>You type a sentence</td><td>Text is split into discrete token IDs</td><td>02 · Tokenization</td><td>Context window capacity and token billing scale with token count</td></tr>
+    <tr><td>The model reads the context</td><td>Token IDs map to dense embedding vectors and pass through Attention + FFN layers</td><td>03–04 · Attention / Transformer</td><td>KV Cache and activation memory scale with sequence length</td></tr>
+    <tr><td>The model offers candidates</td><td>Output logits are normalized via Softmax into a next-token probability distribution</td><td>01 / 08 · Probability / Inference</td><td>Temperature and sampling filters (top-k / top-p) reshape distribution entropy</td></tr>
+    <tr><td>The model keeps writing</td><td>Each sampled token is appended to the context for the next autoregressive step until EOS</td><td>08 / 19 · Serving / Agents</td><td>Time-to-first-token (TTFT), KV Cache reuse, tool calls, and retry logic</td></tr>
+    <tr><td>You judge whether it improved</td><td>Outputs are measured on fixed benchmarks and objective metrics</td><td>09 / 20 · Evaluation / Safety</td><td>Never rely on model self-evaluation; use reproducible, leak-free metrics</td></tr>
   </tbody>
 </table>
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Real-world trace: typing one sentence into ChatGPT or Claude</h4>
+  <h4><span class="ic">✓</span>Real-world trace: typing one sentence into an LLM</h4>
   <p>
-    Suppose you type <code>"The capital of France is"</code>. Five steps happen immediately under the hood:
-    <strong>1. Split</strong> into 5 numeric IDs (tokens);
-    <strong>2. Look up and run through layers</strong> to turn that context into a vector;
-    <strong>3. Score (logits)</strong> every word in a ~100,000-word vocabulary (say <code>"Paris"</code> gets 9.2, <code>"Lyon"</code> gets 4.1, <code>"the"</code> gets 2.0);
-    <strong>4. Turn scores into probabilities</strong> so <code>"Paris"</code> takes roughly 99.2%;
-    <strong>5. During training, score the mistake</strong> — if an untrained model only gave <code>"Paris"</code> 10%, it receives a heavy penalty and works backward to nudge weights so <code>"Paris"</code> scores higher next time.
-    The entire rest of this course simply zooms into each of those five steps.
+    Suppose you input <code>"The capital of France is"</code>. Five operations execute under the hood:
+    <strong>1. Tokenization</strong> splits the prompt into 5 integer token IDs;
+    <strong>2. Embedding lookup &amp; forward pass</strong> maps those IDs to vectors and transforms them through \(L\) Transformer blocks into a hidden state;
+    <strong>3. Output projection (logits)</strong> assigns an unnormalized real-valued score (logit) to every token in the ~100,000-token vocabulary (e.g., <code>"Paris"</code> = 9.2, <code>"Lyon"</code> = 4.1, <code>"the"</code> = 2.0);
+    <strong>4. Softmax normalization</strong> converts logits into probabilities summing to 1, giving <code>"Paris"</code> roughly 99.2%;
+    <strong>5. Cross-entropy loss &amp; backpropagation (during training)</strong> — if an untrained model assigns <code>"Paris"</code> only 10% probability, cross-entropy loss imposes a high negative log-likelihood loss (\(-\ln 0.1 \approx 2.30\)), and backpropagation computes parameter gradients to increase <code>"Paris"</code>'s logit on future steps.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>A math-free check to do first</h4>
+  <h4><span class="ic">✓</span>A math-free baseline check to run first</h4>
   <p>
-    Pick any model you use often. Record four runs of the same prompt: <strong>short context, long context, low temperature, high temperature</strong>. Note the input ID count, output ID count, elapsed time, and whether a retry was needed.
-    These four numbers connect later to splitting, caching, sampling, and evaluation. Keep the ledger first, then look at the details — that way you are not floating in the air.
+    Pick any model you use regularly and record four runs of the same prompt: <strong>short context, long context, low temperature, high temperature</strong>. Log four numbers: input token count, output token count, end-to-end latency, and whether a retry was required.
+    These four measurements map directly to tokenization efficiency, KV Cache memory, sampling variance, and evaluation reliability.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>How to read it the first time</h4>
+  <h4><span class="ic">✓</span>How to read this module</h4>
   <p>
-    On the first pass, read only the main text and skip every collapsible block marked optional. Take one sentence away from each section: what this gear does, why it must exist, what goes in, what comes out, and what it looks like when it breaks.
-    Hands-on work and arithmetic are not in this lecture — go to Appendix F on the second pass.
+    On a first pass, read the main sections and skip collapsible blocks marked Optional. For each stage, verify you can state five things: its mathematical role, why it is necessary, its input tensor/data, its output, and its primary failure mode.
   </p>
   <p>
-    When you finish, you should be able to explain five things in your own words:
-    <strong>(1)</strong> why you have to count backwards, downstream before upstream;
-    <strong>(2)</strong> why a number split onto two paths contributes by adding, not overwriting;
-    <strong>(3)</strong> why the model outputs likelihoods rather than one definite word;
-    <strong>(4)</strong> why more wrong answers mean a bigger penalty, and wild guesses get punished harder;
-    <strong>(5)</strong> why step size decides whether training stays steady, bounces sideways, or flies off.
+    By the end of this lecture, you should be able to explain five core principles:
+    <strong>(1)</strong> why backpropagation must traverse the computation graph in reverse topological order (downstream before upstream);
+    <strong>(2)</strong> why a node with multiple downstream branches must accumulate (sum) incoming gradients rather than overwrite them;
+    <strong>(3)</strong> why language models output a probability distribution over the vocabulary rather than a single deterministic word;
+    <strong>(4)</strong> why cross-entropy loss penalizes confident wrong predictions logarithmically;
+    <strong>(5)</strong> why the learning rate determines whether gradient descent converges, oscillates, or diverges into <code>NaN</code>.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Conclusion first: three sentences for the first pass</h4>
+  <h4><span class="ic">✓</span>Key takeaways: three rules first</h4>
   <p>
-    First: the penalty is a single total, and more wrong answers make it higher.
-    Second: when one number flows into two branches at once, its total effect is the sum of the two contributions.
-    Third: counting must run backwards — finish downstream before you touch upstream.
-    Collapsible blocks marked optional are for the second pass; skipping them still leaves the later sections connected.
+    First, the loss function outputs a single scalar measuring prediction error; lower loss means higher probability assigned to the ground-truth token.
+    Second, when one variable feeds multiple downstream branches in a computation graph, its total gradient is the sum of the gradients returned by all branches.
+    Third, backpropagation must execute in reverse topological order: a node can propagate gradients upstream only after all of its downstream dependencies have finished.
   </p>
 </section>
 
-<h3>2. The big picture: from a piece of text to one fine-tuning run</h3>
+<h3>2. The big picture: from input text to parameter update</h3>
 <div class="flow">
   <div class="nd">Natural language</div><div class="ar">→</div>
-  <div class="nd">Sequence of IDs</div><div class="ar">→</div>
-  <div class="nd">Vector lookup</div><div class="ar">→</div>
-  <div class="nd hi">Network compute</div><div class="ar">→</div>
-  <div class="nd">Raw scores</div><div class="ar">→</div>
-  <div class="nd">Turned into probabilities</div><div class="ar">→</div>
-  <div class="nd">Penalty computed</div><div class="ar">→</div>
-  <div class="nd hi">Count backwards</div><div class="ar">→</div>
-  <div class="nd">Small adjustment</div>
+  <div class="nd">Token ID sequence</div><div class="ar">→</div>
+  <div class="nd">Embedding lookup</div><div class="ar">→</div>
+  <div class="nd hi">Forward pass</div><div class="ar">→</div>
+  <div class="nd">Logits</div><div class="ar">→</div>
+  <div class="nd">Softmax probabilities</div><div class="ar">→</div>
+  <div class="nd">Cross-entropy loss</div><div class="ar">→</div>
+  <div class="nd hi">Backpropagation (gradients)</div><div class="ar">→</div>
+  <div class="nd">Optimizer step</div>
 </div>
 <p>
-  This whole course takes that chain apart. Every new term you meet later is just a specific way of doing one box on this pipeline.
-  The order matters more than the names: split first, then compute, then score, then turn into probabilities, then penalize, then adjust backwards.
+  This entire course unpacks that nine-step pipeline. Every architecture variant or optimization technique in later modules modifies or accelerates one box in this chain.
+  Keep the dataflow order clear: tokenize, embed, compute forward pass, project to logits, normalize via Softmax, evaluate cross-entropy loss, backpropagate gradients, and update parameters with an optimizer.
 </p>
 
-<h3>3. The core intuition: the bill, the split, and counting backwards</h3>
+<h3>3. The computation graph and three rules of backpropagation</h3>
 <p>
-  Imagine training as a teacher marking homework. The model hands in an answer, and the teacher gives one total penalty.
-  A smaller penalty means a more accurate answer; a bigger one means more mistakes. That total is the number every later section tries to push down.
+  Training minimizes a scalar objective called the <strong>loss function</strong> (\(\mathcal{L}\)). Given input tokens and ground-truth targets, the forward pass computes \(\mathcal{L}\): smaller \(\mathcal{L}\) means the predicted distribution is closer to the target. To reduce \(\mathcal{L}\), we compute the partial derivative (<strong>gradient</strong>) of \(\mathcal{L}\) with respect to every trainable parameter \(\theta\). <strong>Backpropagation</strong> computes all parameter gradients in one backward sweep over the <strong>computation graph</strong>, governed by three strict rules:
 </p>
 <ul>
-  <li><strong>Splits add up.</strong> Picture a water pipe that forks into two smaller pipes in the middle.
-    The effect of a change upstream on downstream equals the sum of the changes in the two small pipes.
-    If you record only one, you miss the other pipe's contribution. It is the same when one number is shared by two paths in training: you must add the two backwards-pass contributions, not overwrite one with the other.</li>
-  <li><strong>You must count backwards.</strong> Picture working out a class grade: first collect each group's score, then compute the whole class's score.
-    Training works the same way — learn the downstream bill first, then go back and decide how much blame upstream carries. Reverse the order and upstream gets an incomplete bill.</li>
-  <li><strong>The graph cannot have loops.</strong> If the computation contains a loop, values wait on each other forever and never finish.
-    What looks like a loop is actually implemented by unrolling each step into its own copy, and the unrolled version is still a one-way chain.</li>
+  <li><strong>Branch gradients sum (multivariable chain rule).</strong> When a node \(x\) feeds two or more downstream paths (such as a residual/skip connection or a weight shared across positions), perturbing \(x\) affects \(\mathcal{L}\) through every path simultaneously. By the multivariable chain rule, \(\frac{\partial \mathcal{L}}{\partial x}\) equals the sum of the partial derivatives returned by each downstream branch. In code, gradients must be accumulated (<code>+=</code>), never overwritten (<code>=</code>).</li>
+  <li><strong>Traverse in reverse topological order.</strong> Each node's local derivative must be multiplied by the upstream gradient \(\frac{\partial \mathcal{L}}{\partial y}\) arriving from its outputs. A node cannot propagate gradients to its inputs until every downstream node that depends on it has finished computing and returning its gradient contribution.</li>
+  <li><strong>The computation graph must be a Directed Acyclic Graph (DAG).</strong> If the graph contained a cycle, node evaluation and differentiation would form a circular dependency that never terminates. Iterative structures (such as RNNs or autoregressive decoding) are represented in the computation graph by <strong>unrolling</strong> each time step into its own distinct node copy, preserving a strictly one-way acyclic graph.</li>
 </ul>
 <p>
-  Input: every adjustable knob in the model plus the input text. Output: how much each knob affects the total penalty.
-  Broken version: if a split records only one path, the adjustment is skewed; if the order is reversed, upstream gets an incomplete bill.
+  Input: all trainable parameters \(\theta\) and the current batch of token IDs and targets. Output: the gradient \(\nabla_\theta \mathcal{L}\) for every parameter.
+  Failure mode: overwriting instead of accumulating at a branch drops part of the gradient and skews parameter updates; violating reverse topological order passes incomplete gradients upstream.
 </p>
 
-<div class="acc" data-t="Optional · Second pass: the strict version of branch-summing and backward order" data-badge="Optional">
+<div class="acc" data-t="Optional · Second pass: engineering implementation of gradient accumulation and reverse order" data-badge="Optional">
   <div class="acc-body">
     <p>
-      Read this part on the second pass. Branch-summing means: when one quantity affects several downstream paths, its effect on the total penalty is the sum of each path's contribution.
-      Going backwards means: a position can be processed only after all of its downstream positions are done.
-      In real frameworks, the first corresponds to accumulating instead of overwriting, and the second to visiting in reverse order. On the first pass, the pipe and grade-collecting analogies are enough.
+      In modern autograd frameworks (such as PyTorch), these two rules map directly to two mechanisms:
+      (1) <strong>Gradient accumulation</strong> — tensor <code>.grad</code> buffers use additive semantics (<code>+=</code>) during <code>loss.backward()</code>, which naturally handles multi-branch summing and is why you must call <code>optimizer.zero_grad()</code> before each new step;
+      (2) <strong>Reverse topological traversal</strong> — the forward pass records operation dependencies in a DAG, and <code>backward()</code> executes vector-Jacobian products (VJPs) strictly in reverse topological order.
     </p>
   </div>
 </div>
 
-<h3>4. Why the order cannot be reversed</h3>
+<h3>4. Why the topological order cannot be reversed</h3>
 <p>
-  The forward pass is like cooking in order: prep, chop, into the pan, plate up — one step after another.
-  The backward pass is counting backwards: first you learn the dish is too salty, then you ask whether it was the salt or the soy sauce.
-  Only after downstream blame is split correctly can upstream get its right share.
-  So the implementation always fixes the order first and then walks backwards. How you fix the order does not matter; what matters is not jumping the gun.
+  The forward pass and backward pass have opposite data dependencies. The forward pass evaluates nodes sequentially from inputs through linear layers, nonlinearities, and normalizations to produce the scalar loss \(\mathcal{L}\). The backward pass starts at \(\mathcal{L}\) (with \(\frac{\partial \mathcal{L}}{\partial \mathcal{L}} = 1\)) and applies the chain rule in reverse.
 </p>
 <p>
-  Failure mode: if you rush the update upstream before downstream is fully collected, the upstream adjustment is wrong and training circles the same spot for a long time.
+  If an intermediate activation \(h\) feeds two downstream nodes \(y_1, y_2\), its gradient is \(\frac{\partial \mathcal{L}}{\partial h} = \frac{\partial \mathcal{L}}{\partial y_1}\frac{\partial y_1}{\partial h} + \frac{\partial \mathcal{L}}{\partial y_2}\frac{\partial y_2}{\partial h}\). Only after both \(y_1\) and \(y_2\) finish returning their terms can \(h\) propagate the complete gradient to earlier layers.
+  Failure mode: triggering a node's backward rule before all downstream consumers have reported produces truncated gradients, causing parameter updates to move in the wrong direction and stalling convergence.
 </p>
 
-<h3>5. A handwritten toy engine and an industrial framework are the same thing</h3>
+<h3>5. A minimal scalar autograd engine and industrial frameworks share the same core</h3>
 <p>
-  In teaching, you write a minimal computation graph in a few dozen lines: each node remembers its own value,
-  addition passes the incoming gradient straight back, multiplication passes it back scaled by the value on the other side, and the backward pass calls each rule in reverse.
-  Mainstream frameworks do the same thing — they just pack thousands of numbers into one block and use hardware parallelism to make it fast.
-  Understand pipe-splitting and backward grade-collecting, and you understand the shared core of both.
+  In a minimal educational autograd engine (such as Karpathy's micrograd), each node in the computation graph stores a scalar value <code>data</code>, its gradient <code>grad</code>, and a local <code>_backward</code> closure. Addition distributes the incoming gradient unchanged (local derivative \(1\)); multiplication scales the incoming gradient by the other operand's value. Calling backward topologically sorts the DAG and invokes each node's <code>_backward</code> in reverse order.
 </p>
 <p>
-  Exactly how to write that toy engine, what every line does, and how to check it computes correctly are all in the Appendix F quick-reference appendix.
-  This lecture does not ask you to open the code — knowing the inputs, outputs, and correspondence is enough.
+  Industrial frameworks (PyTorch, JAX) implement the exact same mathematical algorithm. The difference is purely systems engineering: they pack millions of scalars into multi-dimensional tensors and execute batched matrix multiplications (GEMM) on parallel GPU/TPU hardware.
+  The full implementation and numerical gradient-checking walkthrough are in Appendix F.
 </p>
 
-<h3>6. From scores to probabilities to penalty</h3>
+<h3>6. From logits to Softmax probabilities to cross-entropy loss</h3>
 <p>
-  The last layer gives each candidate word a raw score, which can be high or low and is not a probability.
-  Then scores become probabilities: a bigger gap in scores means a bigger gap in probabilities; adding or subtracting the same amount from all scores changes nothing.
-  Finally, look at how much probability the correct answer got: more means a smaller penalty, less means a bigger one.
+  The final linear projection (LM Head) outputs a real-valued score called a <strong>logit</strong> \(z_i \in (-\infty, +\infty)\) for each token in the vocabulary. Because logits can be negative and do not sum to 1, they cannot be interpreted directly as probabilities.
 </p>
 <p>
-  Two small numbers give you the feel: if the correct answer gets half the probability, the penalty for that step is about 0.69;
-  if it gets only one percent, the penalty is about 4.61. The wilder the miss, the harder the punishment.
-  When the correct answer's probability approaches zero, the penalty gets huge, which forces training to push that word's score up.
+  <strong>Softmax</strong> converts the logit vector into a valid probability distribution: \(p_i = \frac{e^{z_i}}{\sum_j e^{z_j}}\). It has two key properties: (1) it is monotonic and sensitive to logit differences — larger gaps between logits produce exponentially larger probability ratios; (2) it is shift-invariant — adding or subtracting a constant \(c\) from every logit leaves all probabilities unchanged (implementations subtract \(\max_j z_j\) before exponentiating to prevent floating-point overflow).
 </p>
 <p>
-  Input: a whole row of scores plus the position of the correct answer. Output: one penalty number and which way each score should move.
-  Broken version: the ones that should be pulled up are not, the ones that should be pushed down are not, and the model repeats the same mistake next time.
+  Finally, <strong>cross-entropy loss</strong> (negative log-likelihood) measures how well the predicted distribution matches the ground-truth next token: \(\mathcal{L} = -\ln P(y_{\text{true}})\). Two reference anchors build intuition: if the ground-truth token receives \(P = 0.5\), the loss is \(-\ln(0.5) \approx 0.693\); if it receives only \(P = 0.01\), the loss jumps to \(-\ln(0.01) \approx 4.605\). As \(P \to 0\), the loss grows without bound, driving the gradient to push the target token's logit up and competing logits down.
 </p>
 <p>
-  The exact conversion from scores to probabilities and a full three-candidate example are in Appendix F. Here just remember the relationship between scores, probabilities, and penalty.
+  Input: a vocabulary-length vector of logits and the ground-truth token index. Output: the scalar cross-entropy loss and the gradient with respect to logits (\(\mathbf{p} - \mathbf{y}\)).
+  A complete three-candidate numerical walkthrough is in Appendix F.
 </p>
 
-<h3>7. Step size decides whether you walk steadily, bounce, or fly off</h3>
+<h3>7. Learning rate decides whether optimization converges, oscillates, or diverges</h3>
 <p>
-  Adjusting parameters is like walking down a mountain in fog to find the lowest point: glance at the slope under your feet, take a step, glance again, take another.
-  The slope tells you the direction; step size decides your fate.
+  Once gradients \(\nabla_\theta \mathcal{L}\) are computed, standard <strong>gradient descent</strong> updates parameters in the negative gradient direction: \(\theta_{\text{new}} = \theta_{\text{old}} - \eta \nabla_\theta \mathcal{L}\). The gradient gives the direction of steepest descent; the <strong>learning rate</strong> (\(\eta\)) sets the step size.
 </p>
 <table class="tbl small">
-  <thead><tr><th>Step</th><th>What you see</th><th>What it is like</th></tr></thead>
+  <thead><tr><th>Learning rate regime</th><th>Observed training behavior</th><th>Mathematical cause</th></tr></thead>
   <tbody>
-    <tr><td>Small step</td><td>Slowly approach the lowest point — steady but slow</td><td>Tiny steps down the hill</td></tr>
-    <tr><td>Edge-of-a-cliff step</td><td>Bounce back and forth across the lowest point, never settling</td><td>A stride that exactly clears the valley</td></tr>
-    <tr><td>Big step</td><td>Each step goes further and you fly off; the score becomes an outlier</td><td>Missing a step and falling</td></tr>
+    <tr><td>Too small</td><td>Loss decreases monotonically but converges very slowly</td><td>Update magnitude is tiny relative to distance to the minimum</td></tr>
+    <tr><td>Critical / borderline</td><td>Loss oscillates back and forth across the minimum without settling</td><td>Single update overshoots the local curvature trough to the opposite side</td></tr>
+    <tr><td>Too large</td><td>Loss diverges rapidly and overflows to <code>NaN</code> / <code>Inf</code></td><td>Step size exceeds the local quadratic stability bound, causing gradient explosion</td></tr>
   </tbody>
 </table>
 <p>
-  Real training terrain is much steeper in some directions than others: a step that is fine here is already too big in another direction.
-  That is the standard explanation for starting with small steps, warming up slowly, and for logs that look normal and then suddenly spike: you stepped into a very steep direction.
-  The full trajectories of different step sizes in the same valley are in Appendix F for comparison.
+  Neural network loss landscapes are highly anisotropic: curvature (Hessian eigenvalues) varies by orders of magnitude across parameter directions. A learning rate that is safe along flat directions can cause divergence along steep directions. This is why modern LLM training uses <strong>learning rate warmup</strong> (starting with a very small \(\eta\) during early high-curvature steps) followed by cosine decay.
 </p>
 
-<h3>8. Put it together into the full training loop</h3>
+<h3>8. Putting it together: the full training loop</h3>
 <p>
-  All the gears above together make the minimal training loop. In everyday language it is six sentences:
-  grab a batch of data, compute scores, turn them into probabilities and hand out the penalty, clear last time's old bill, work out each knob's blame backwards, then move a small step downhill.
-  Repeat those six sentences and the penalty slowly drops.
+  Combining these components yields the standard six-step training iteration:
+  (1) fetch a mini-batch of input token IDs and target token IDs;
+  (2) run the forward pass to compute logits;
+  (3) apply Softmax and compute cross-entropy loss \(\mathcal{L}\);
+  (4) call <code>optimizer.zero_grad()</code> to clear accumulated gradients from the previous step;
+  (5) call <code>loss.backward()</code> to compute parameter gradients via reverse-mode autodiff;
+  (6) call <code>optimizer.step()</code> to update parameters using the learning rate and gradients.
 </p>
 <p>
-  Input: a batch of input text with the matching correct answers. Output: all knobs, updated.
-  Broken version: an uncleared old bill causes repeated accumulation, or too big a step makes the score fly off.
-  The complete runnable loop is in Appendix F; here just remember the order of the six sentences.
+  Input: a mini-batch of input sequences and ground-truth next-token targets. Output: updated model parameters.
+  Failure modes: forgetting <code>zero_grad()</code> accumulates stale gradients across steps and corrupts the update direction; setting the learning rate too high causes divergence and <code>NaN</code> loss.
 </p>
 
 <section class="blk blk-eco">
   <h4><span class="ic">◈</span>How this connects to industrial-scale training</h4>
   <p>
-    The core of a handwritten toy engine and an industrial framework is the same: compute forward, split blame backward, then adjust in small steps.
-    The only difference is engineering: pack huge numbers of values into blocks, compute them all at once on parallel hardware, and optimize memory and communication so the large model fits.
-    So the analogies in this lecture do not go stale — every speedup and optimization you learn later just saves time or memory on the same chain.
+    A minimal autograd script and a multi-node GPU cluster execute the exact same mathematical loop: forward pass to scalar loss, reverse topological backpropagation to parameter gradients, and optimizer update.
+    Industrial-scale training adds systems engineering around this core — tensor/pipeline/data parallelism, mixed precision (BF16/FP8), FlashAttention, and activation checkpointing — to fit larger models into finite VRAM and maximize hardware utilization.
   </p>
 </section>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Which of these is NOT something that must happen inside every small step of the training loop?</p>
+  <p class="q">Which operation is NOT executed inside every iteration of the standard training loop?</p>
   <ul class="opts">
-    <li>Compute scores in the forward pass</li>
-    <li>Compute the penalty</li>
-    <li data-ok>Manually set an initial value for every parameter and check them one by one</li>
-    <li>Compute blame backwards and update parameters</li>
+    <li>Running the forward pass to compute logits</li>
+    <li>Computing cross-entropy loss</li>
+    <li data-ok>Re-initializing all model parameters to random values</li>
+    <li>Clearing prior gradients, backpropagating, and calling optimizer.step()</li>
   </ul>
   <p class="why">
-    Initial values are set once, before training starts. Inside the loop there is only: get data, compute scores, score the penalty, clear the old bill, count backwards, move a small step.
+    Parameter initialization happens once before training starts. Each training step only runs: batch fetch, forward pass, loss computation, zero_grad(), backward(), and optimizer.step().
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">One number is sent down two downstream paths and they merge into a total penalty. How should that number's position be handled when counting backwards?</p>
+  <p class="q">A variable in the computation graph feeds two downstream branches that both contribute to the final scalar loss. How must backpropagation handle the gradients returning from those two branches?</p>
   <ul class="opts">
-    <li>Record only the path that arrives last</li>
-    <li>Take the larger of the two paths</li>
-    <li data-ok>Add the contributions of the two paths</li>
-    <li>Only compute the left branch and ignore the right one</li>
+    <li>Keep only the gradient from whichever branch finishes last</li>
+    <li>Take the element-wise maximum of the two gradients</li>
+    <li data-ok>Sum (accumulate) the gradients returned by both branches</li>
+    <li>Compute only the primary branch and ignore the secondary branch</li>
   </ul>
   <p class="why">
-    Split effects add up. If the later one overwrites the earlier one, a path is lost and the computed blame is incomplete.
+    By the multivariable chain rule, a node's total derivative with respect to the loss is the sum of the partial contributions from all downstream paths. Overwriting instead of accumulating drops gradient terms and biases updates.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">Why must you wait until all downstream positions are done before computing the current one, when going backwards?</p>
+  <p class="q">Why must backpropagation wait until all downstream consumers of a node have finished before propagating gradients upstream from that node?</p>
   <ul class="opts">
-    <li>To save memory</li>
-    <li data-ok>Otherwise the bill received is incomplete and the blame passed upstream is missing pieces</li>
-    <li>So the hardware can be fully parallel</li>
-    <li>To prevent loops in the graph</li>
+    <li>To reduce peak activation memory during the forward pass</li>
+    <li data-ok>Because the node must accumulate all downstream gradient contributions before passing the complete chain-rule factor upstream</li>
+    <li>So matrix multiplications across different layers can run in parallel</li>
+    <li>To dynamically remove cycles from the computation graph at runtime</li>
   </ul>
   <p class="why">
-    Backward dependencies are the reverse of forward ones. Trigger your own backward pass too early and upstream receives an incomplete bill.
+    Backward dependencies run in reverse topological order. Propagating from a node before all downstream branches report sends an incomplete gradient upstream.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">You forget to clear the old bill between two consecutive training steps, or you set the step size too large. What are you most likely to see?</p>
+  <p class="q">If you forget to call <code>zero_grad()</code> between consecutive steps, or if you set the learning rate too high, what are the most likely symptoms?</p>
   <ul class="opts">
-    <li>Training slows down but the update direction is always more accurate</li>
-    <li>Parameters stop updating and the penalty stays flat</li>
-    <li data-ok>The uncleared bill accumulates again and skews the update; a step too big makes the penalty suddenly spike as an outlier</li>
-    <li>The penalty instantly becomes zero and training is done</li>
+    <li>Training slows down, but the update direction becomes more accurate</li>
+    <li>Parameters stop updating and the loss remains constant</li>
+    <li data-ok>Uncleared gradients accumulate across steps and skew updates; an excessive learning rate causes oscillation or divergence to NaN</li>
+    <li>The loss immediately drops to zero</li>
   </ul>
   <p class="why">
-    Not clearing the old bill adds last time's blame a second time, which pulls the update off course. Too big a step is like missing a step in the fog — you clear the valley and fly off, so a penalty that looked normal in the logs suddenly becomes an outlier. This is exactly the broken version described in section 7.
+    Omitting <code>zero_grad()</code> adds previous steps' gradients into the current step (unless intentionally performing gradient accumulation for a larger effective batch), distorting the update direction. Too large a learning rate overshoots local curvature bounds, causing gradient explosion and <code>NaN</code>/<code>Inf</code> overflow.
   </p>
 </div>
 <h3>9. Three formulas you should be able to derive</h3>
@@ -611,20 +591,19 @@ COURSE.registerEn({
 <p class="lead">
   At every step, a large model does exactly one thing: <strong>look at the preceding text and give every candidate word a likelihood.</strong>
   Reasoning, chatting, and writing code are all just that step repeated and chained together.
-  This lecture stays in everyday language with analogies — no code, no formula derivations. The hands-on work and arithmetic are in the Appendix F quick-reference appendix, exercise E1.
+  This lecture covers conditional probability, cross-entropy loss, perplexity, and Softmax normalization. Runnable code and numerical derivations live in Appendix F, exercise E1.
 </p>
 
 
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>First, translate the penalty into the user's language</h4>
+  <h4><span class="ic">✓</span>Cross-entropy loss and perplexity: numerical intuition</h4>
   <p>
-    During training, the model answers one question each time: <strong>given the context it has seen, how much likelihood did the real next word get?</strong>
-    If the true answer got half the likelihood, the penalty for that step is about 0.69; if it got only one percent, the penalty is about 4.61. A smaller penalty means the model put more likelihood on the correct answer.
+    During training, the model evaluates one objective at every position: <strong>given the preceding context, what probability \(p\) did the ground-truth next token receive?</strong>
+    Cross-entropy loss is negative log-likelihood \(\mathcal{L} = -\ln p\): if the target token receives \(p = 0.5\), the loss is \(-\ln(0.5) \approx 0.693\); if it receives \(p = 0.01\), the loss jumps to \(-\ln(0.01) \approx 4.605\). Lower loss means more probability mass is concentrated on the target token.
   </p>
   <p>
-    Perplexity just converts the average penalty back into something intuitive: on average, how many choices did you feel like you were picking between? A perplexity of 10 roughly means that, on average, it felt like guessing among ten similar options.
-    It does not mean the model only knows ten words — it is the average level of uncertainty.
+    <strong>Perplexity (PPL)</strong> is \(\mathrm{PPL} = e^{\bar{\mathcal{L}}}\), the effective uniform branching factor. \(\mathrm{PPL} = 10\) means the model's average per-token uncertainty is equivalent to choosing uniformly among 10 equiprobable candidates.
   </p>
 </section>
 
@@ -632,7 +611,7 @@ COURSE.registerEn({
   <h4><span class="ic">✓</span>Learning goals: four things you can explain afterwards</h4>
   <p>
     <strong>(1)</strong> what next-word prediction is computing;
-    <strong>(2)</strong> what the penalty measures, and why wild guesses get punished harder;
+    <strong>(2)</strong> what cross-entropy loss measures, and why confident wrong predictions incur logarithmic penalties;
     <strong>(3)</strong> how to read perplexity, and when you cannot compare it across datasets;
     <strong>(4)</strong> what the sampling temperature adjusts, and why the same prompt can produce different styles.
     Collapsible blocks are for the second pass; skipping them on the first pass does not break the flow.
@@ -644,7 +623,7 @@ COURSE.registerEn({
   <p>
     Give the model "The capital of France is" and it continues with "Paris." The model never spits out a word directly.
     It first scores every candidate word, then turns the scores into likelihoods — Paris is simply the one with the highest likelihood.
-    How can a single penalty number slowly tune so many knobs correctly?
+    How can a single scalar cross-entropy loss drive billions of model parameters to converge?
     That is the one thing this lecture answers.
   </p>
 </section>
@@ -685,45 +664,39 @@ COURSE.registerEn({
   </div>
 </div>
 
-<h3>3. Four everyday words: surprise, average surprise, and the cost of a bad guess</h3>
+<h3>3. Information theory: self-information, entropy, and cross-entropy</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the "counting" model in the last section only looks up frequencies; it cannot say "how bad was this particular guess."
-  <strong>What this section adds:</strong> turn "how accurate was the guess" into a number that accumulates — the surprise, \(-\ln p\).
-  <strong>How to read it:</strong> two feel numbers are enough (0.69 and 4.61); the formulas later are where those numbers come from, and you do not need to memorize them.
+  <strong>From the last section:</strong> n-gram counting estimates conditional frequencies, but training needs a smooth, differentiable scalar loss.
+  <strong>What this section adds:</strong> three information-theoretic quantities — self-information \(-\ln p\), entropy \(H(P)\), and cross-entropy \(H(P, Q)\).
+  <strong>How to read it:</strong> anchor on two values (\(p=0.5 \Rightarrow 0.693\), \(p=0.01 \Rightarrow 4.605\)), then note why cross-entropy has an irreducible lower bound.
 </p>
 <p>
-  The penalty scheme comes from a very intuitive idea, and four everyday words are enough to explain it.
-  The rarer an event, the more surprising it is. Average surprise is uncertainty itself — the floor no guess can get under.
-  When you encode real samples with a skewed guess, the extra cost you pay is the part training can actually push down.
+  Cross-entropy loss rests on information theory: an event with probability \(p\) has <strong>self-information (surprisal)</strong> \(-\ln p\); the expected self-information under the true distribution \(P\) is <strong>entropy</strong> \(H(P) = -\sum P(x)\ln P(x)\), measuring the irreducible randomness of the data; encoding samples from \(P\) using a model distribution \(Q\) gives <strong>cross-entropy</strong> \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)\), where <strong>KL divergence</strong> \(D_{\mathrm{KL}}(P \| Q)\) is the excess divergence that training can minimize.
 </p>
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Intuition first: one coin and a toy corpus</h4>
+  <h4><span class="ic">✓</span>Reference anchors: entropy of three distributions</h4>
   <p>
-    A fair coin is fifty-fifty, every time, with average surprise about 0.69.
-    A biased coin at ninety-ten is mostly guessable, with average surprise only about 0.33 — smaller.
-    The completely deterministic alternation in the last section has average surprise of zero, because there is nothing to guess.
+    A uniform Bernoulli distribution (\(p = 0.5\)) has maximum entropy \(H = \ln 2 \approx 0.693\text{ nats}\).
+    A biased Bernoulli distribution (\(p = 0.9, 0.1\)) has lower entropy \(H \approx 0.325\text{ nats}\).
+    A deterministic alternating sequence has conditional entropy \(H = 0\text{ nats}\).
   </p>
   <table class="tbl small">
-    <thead><tr><th>Toy distribution</th><th>Likelihood</th><th>Average surprise</th><th>Intuition</th></tr></thead>
+    <thead><tr><th>Distribution</th><th>Probabilities</th><th>Entropy \(H(P)\)</th><th>Uncertainty</th></tr></thead>
     <tbody>
-      <tr><td>Fair coin</td><td>Half and half</td><td>about 0.69</td><td>Most torn</td></tr>
-      <tr><td>Biased coin</td><td>Ninety to ten</td><td>about 0.33</td><td>Mostly guessable</td></tr>
-      <tr><td>Deterministic alternation</td><td>See A, always B</td><td>0</td><td>Nothing to guess</td></tr>
+      <tr><td>Uniform Bernoulli</td><td>\([0.5, 0.5]\)</td><td>\(\approx 0.693\text{ nats}\)</td><td>Maximum uncertainty</td></tr>
+      <tr><td>Biased Bernoulli</td><td>\([0.9, 0.1]\)</td><td>\(\approx 0.325\text{ nats}\)</td><td>Mostly predictable</td></tr>
+      <tr><td>Deterministic transition</td><td>\([1.0, 0.0]\)</td><td>\(0\text{ nats}\)</td><td>Zero randomness</td></tr>
     </tbody>
   </table>
   <p>
-    Training's penalty can never shed the uncertainty inherent in the data, so absolute scores across different datasets and different tokenizations are not directly comparable.
-    If a score sits on a plateau for a long time, first ask whether it is already near this corpus's floor, then ask whether the model is too small.
+    Because \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q) \ge H(P)\), training can push \(D_{\mathrm{KL}}\) toward zero but can never reduce loss below the corpus entropy \(H(P)\). Therefore, absolute cross-entropy values cannot be compared across different datasets or tokenizers.
   </p>
 </section>
 
-<div class="acc" data-t="Optional · Second pass: the penalty floor is the data's own uncertainty" data-badge="Optional">
+<div class="acc" data-t="Optional · Second pass: the cross-entropy lower bound and log units (nats vs bits)" data-badge="Optional">
   <div class="acc-body">
     <p>
-      Read this on the second pass. The penalty equals the data's own uncertainty plus the extra paid for a skewed guess.
-      The second part is never negative and is zero only when the guess is exactly right.
-      So no matter how big the model, the penalty cannot go below the data's own uncertainty.
-      Log units have two common names; the conversion differs only by a constant, so align units before comparing papers.
+      By Gibbs' inequality, \(D_{\mathrm{KL}}(P \| Q) \ge 0\) with equality iff \(Q = P\). Thus the theoretical lower bound of training loss is the data's true entropy \(H(P)\). Natural logarithms (\(\ln\)) measure information in nats, whereas \(\log_2\) measures in bits (\(1\text{ nat} \approx 1.443\text{ bits}\)); always verify the base and tokenizer before comparing numbers across papers.
     </p>
   </div>
 </div>
@@ -731,11 +704,11 @@ COURSE.registerEn({
 <h3>4. Scores become probabilities: only the gap matters</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you can now use \(-\ln p\) to compute the cost, but you have not asked where \(p\) comes from.
-  <strong>What this section adds:</strong> the model's last layer emits raw scores; Softmax turns them into probabilities.
+  <strong>What this section adds:</strong> the model's final linear projection emits unnormalized logits; Softmax normalizes them into a probability distribution.
   <strong>How to read it:</strong> the key conclusion is one sentence — "only the gap matters"; the trick of subtracting the maximum at the end is an engineering detail you can skip on the first pass.
 </p>
 <p>
-  The model first gives each candidate a raw score, high or low. Turning it into a probability cares only about the gap: how many points one beats another by,
+  The model first assigns each vocabulary candidate an unnormalized logit \(z_i \in (-\infty, +\infty)\). Turning it into a probability cares only about the gap: how many points one beats another by,
   and the probability differs by the matching factor. Adding or subtracting the same amount from all scores changes nothing.
   Engineering exploits exactly this: subtract the maximum before converting, which avoids large-number overflow at the root.
 </p>
@@ -790,7 +763,7 @@ COURSE.registerEn({
 </p>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>How this connects to everyday use: what temperature adjusts</h4>
+  <h4><span class="ic">◈</span>Inference connection: what sampling temperature adjusts</h4>
   <p>
     The temperature in your chat box adjusts exactly how steep the likelihoods are. At very low temperature the model almost always picks the most likely word — the most rigid and most certain answer.
     At a moderate temperature candidates are spread out but still suspenseful, balancing reliability with inspiration. At very high temperature the likelihoods are flattened and the output turns into gibberish.
@@ -811,7 +784,7 @@ COURSE.registerEn({
       <li><strong>Cross-entropy loss (in nats):</strong>
         \[ \mathcal{L} = -\sum_{i} y_i \ln p_i = -1.0 \times \ln(0.731) \approx -(-0.313) = 0.313\text{ nats} \]
       </li>
-      <li><strong>Backward gradient of the loss with respect to the raw scores \(z\) (minimal residual \(\frac{\partial \mathcal{L}}{\partial \mathbf{z}} = \mathbf{p} - \mathbf{y}\)):</strong>
+      <li><strong>Backward gradient of the loss with respect to the logits \(z\) (minimal residual \(\frac{\partial \mathcal{L}}{\partial \mathbf{z}} = \mathbf{p} - \mathbf{y}\)):</strong>
         \[ \frac{\partial \mathcal{L}}{\partial z_1} = p_1 - y_1 = 0.731 - 1.0 = -0.269 \]
         \[ \frac{\partial \mathcal{L}}{\partial z_2} = p_2 - y_2 = 0.269 - 0.0 = +0.269 \]
       </li>
@@ -836,15 +809,15 @@ COURSE.registerEn({
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">Model A has a penalty of 2.1 on dataset 1, and model B has a penalty of 1.8 on dataset 2. Can you conclude B is stronger?</p>
+  <p class="q">Model A has a validation cross-entropy loss of 2.1 on dataset 1, and model B has a loss of 1.8 on dataset 2. Can you conclude B is stronger?</p>
   <ul class="opts">
-    <li>Yes, the penalty is an absolute metric</li>
+    <li>Yes, cross-entropy loss is an absolute metric</li>
     <li>Yes, as long as the units match</li>
     <li data-ok>No: different datasets have different inherent uncertainty and different tokenizations</li>
     <li>No, you must convert to perplexity first before comparing</li>
   </ul>
   <p class="why">
-    Part of the penalty is the data's own floor, and prose versus neatly formatted code have very different floors. Comparing absolute values mistakes how easy the data is for how capable the model is.
+    Cross-entropy includes the dataset's own entropy floor \(H(P)\), and natural prose versus structured code have very different entropies. Comparing absolute values mistakes how easy the data is for how capable the model is.
   </p>
 </div>
 
@@ -877,7 +850,7 @@ COURSE.registerEn({
 </div>
 
 
-<h3>6. Temperature, top-k and top-p: what each knob changes</h3>
+<h3>6. Temperature, top-k, and top-p: decoding hyperparameters</h3>
 
 <p>The model emits a whole probability table, not a sentence. The sampling parameters only decide how you draw from that table. Put the three common schemes side by side and they stop blurring together.</p>
 
@@ -928,7 +901,7 @@ COURSE.registerEn({
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Historical marker, 2022</h4>
-  <p>After 2022, "the same question gets a different answer each time" became the default product experience. The mechanism is the three knobs in this section: temperature sets the spread, top-p truncates the tail, and streaming makes the sampling visible. Understanding the knobs beats memorising one model's recommended values.</p>
+  <p>After 2022, "the same question gets a different answer each time" became the default product experience. The mechanism is the three decoding controls in this section: temperature sets the spread, top-p truncates the tail, and streaming makes the sampling visible. Understanding these parameters beats memorising one model's recommended values.</p>
 </section>
 
 `
@@ -956,8 +929,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a tokenizer is the knife that breaks a sentence into Lego bricks. Move the blade and the same sentence
-    becomes a different number and shape of bricks.<br />
+    <strong>Core mechanism</strong>: a tokenizer maps raw Unicode text into a sequence of discrete integer token IDs. The vocabulary and merge rules determine the token compression ratio (fertility) for any given text.<br />
     <strong>The intuition to build</strong>: the model cannot see text, only a string of integers. The cut determines cost, context length, and even why the model makes certain dumb mistakes.<br />
     <strong>What you can answer afterwards</strong>: why the same Chinese text is pricier on some models? Why the model cannot count letters in a word? Why the template must match exactly between fine-tuning and inference? Why discretizing audio and tokenizing text are the same kind of thing?
   </p>
@@ -1250,7 +1222,7 @@ COURSE.registerEn({
 <h3>7. Vocabulary size is a trade-off</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you have seen how the cut directly changes model behavior.
-  <strong>What this section adds:</strong> the vocabulary-size knob — what each direction costs.
+  <strong>What this section adds:</strong> the vocabulary-size hyperparameter — the engineering trade-offs of increasing or decreasing it.
   <strong>How to read it:</strong> watch only "average segments," the conversion coefficient between length, cost, and context capacity.
 </p>
 <table class="tbl">
@@ -1429,13 +1401,13 @@ COURSE.registerEn({
     <tr><td>How codebook is learned</td><td>Count frequency, no gradient</td><td>Clustering + backprop, with gradient</td></tr>
     <tr><td>Selection criterion</td><td>Max frequency</td><td>Min distance</td></tr>
     <tr><td>Residual structure</td><td>Unmerged adjacency relations</td><td>Explicit residual vectors</td></tr>
-    <tr><td>Budget knob</td><td>Vocabulary size</td><td>How many codebook layers are enabled</td></tr>
+    <tr><td>Budget hyperparameter</td><td>Vocabulary size</td><td>Number of active codebook layers</td></tr>
     <tr><td>Can it be lossless?</td><td>Yes</td><td>No</td></tr>
     <tr><td>Failure samples</td><td>Random strings, rare names</td><td>High-frequency hiss, reverb tails, percussive transients</td></tr>
   </tbody>
 </table>
 <p>
-  The most thought-provoking row is the budget knob. During audio training, later codebook layers are randomly dropped,
+  The key row is the budget hyperparameter. During audio training, later codebook layers are randomly dropped,
   so one model can run at different bitrate settings. This is the same thing as one vocabulary giving different average segments on different texts.
 </p>
 
@@ -1538,7 +1510,7 @@ COURSE.registerEn({
   <ul class="opts">
     <li>Inference slows down and overfitting gets easier</li>
     <li data-ok>Fewer IDs for the same text, but both-end parameters grow</li>
-    <li>Penalty is guaranteed to rise</li>
+    <li>Cross-entropy loss is guaranteed to rise</li>
     <li>Special tokens are no longer needed</li>
   </ul>
   <p class="why">
@@ -1639,61 +1611,54 @@ COURSE.registerEn({
   body: String.raw`
 <p class="lead">
   <strong>Attention</strong> is the layer in a Transformer that actually does the work.
-  This lecture starts with "looking something up in a library" and takes apart single-head attention, multi-head attention (MHA), causal masks,
+  This lecture derives single-head attention, multi-head attention (MHA), causal masks,
   and rotary position encoding (RoPE), which almost every modern model now uses.
   The scaling factor's square root gets a step-by-step proof here; the code section walks through a pure PyTorch implementation line by line.
   By the end you can write one layer of causal multi-head attention yourself and say what every dimension is doing.
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Everyday analogy: the library call slip (the essence of Q, K, V)</h4>
+  <h4><span class="ic">✓</span>Core mechanism: Q, K, V linear projections and soft retrieval</h4>
   <p>
-    Beginners are often confused by the three matrices \(Q, K, V\). Each maps to something very concrete:
-    <strong>picture yourself walking into a library to do research:</strong>
+    Self-attention projects the same input representation \(X \in \mathbb{R}^{T \times d}\) through three learned weight matrices \(W_Q, W_K, W_V\) into three distinct roles:
   </p>
   <ul>
-    <li><strong>Query (query vector \(q\))</strong>: your <strong>search keywords</strong> in your head (say "chain rule of calculus");</li>
-    <li><strong>Key (key vector \(k\))</strong>: the <strong>catalog entry and labels</strong> on the spine of every book on the shelf;</li>
-    <li><strong>Value (value vector \(v\))</strong>: the <strong>actual body of knowledge</strong> carried inside each book.</li>
+    <li><strong>Query (vector \(q\))</strong>: the retrieval feature vector emitted by the current position to query all visible context positions;</li>
+    <li><strong>Key (vector \(k\))</strong>: the indexing feature vector exposed by each position, dot-producted with \(q\) to compute compatibility;</li>
+    <li><strong>Value (vector \(v\))</strong>: the semantic content vector carried by each position, aggregated according to the normalized attention weights.</li>
   </ul>
   <p>
-    <strong>The process has three steps:</strong>
-    first compare your question \(q\) against every spine label \(k\) for similarity (dot product \(q \cdot k\));
-    second, use the match quality to compute how much attention weight to put on each book (softmax normalization);
-    third, gather and carry away the knowledge \(v\) from each book by those weights (weighted sum \(\sum a_i v_i\)).
-    Write those three steps as math and you have the attention formula.
+    <strong>Three-step computation:</strong>
+    first, compute inner products \(q \cdot k\) to obtain unnormalized attention logits;
+    second, scale and apply Softmax to produce normalized probability weights \(\alpha_i \in (0, 1)\) summing to 1;
+    third, compute the weighted sum \(\sum_i \alpha_i v_i\) to form the context-aggregated output representation.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Intuition first: attention output is mixing paint to a recipe</h4>
+  <h4><span class="ic">✓</span>Geometric property: attention output is a convex combination of Values</h4>
   <p>
-    <strong>One-line intuition</strong>: attention's output is a weighted average of the values, with nonnegative weights summing to 1 —
-    like mixing paint to a recipe: 8 scoops red plus 4 scoops yellow only yields a color between the two; you cannot produce a third color outside the recipe.
-    Take the tiniest numeric example: two scalar values \(v_1 = 8\), \(v_2 = 4\), weights \([0.75, 0.25]\),
-    output \(0.75 \times 8 + 0.25 \times 4 = 6 + 1 = 7\) — always between 4 and 8.
+    <strong>Core property</strong>: because Softmax weights satisfy \(\alpha_i \ge 0\) and \(\sum_i \alpha_i = 1\), the attention output always lies inside the <strong>convex hull</strong> spanned by the Value vectors.
+    With two scalar values \(v_1 = 8\), \(v_2 = 4\) and weights \([0.75, 0.25]\),
+    the output is \(0.75 \times 8 + 0.25 \times 4 = 6 + 1 = 7\) — strictly inside \([4, 8]\).
   </p>
   <p>
-    <strong>LLM payoff</strong>: this defines attention's capability boundary — it can only interpolate inside the values' convex hull (retrieval and focusing),
-    and cannot invent a new direction outside that hull; genuinely new features must be built by the later MLP and projection layers.
-    Same when reading an attention map: a row near one-hot means "almost verbatim copying one position," near-uniform means "averaging everyone."
-    The scaling theorem below just answers: when scores are uncontrolled, this "recipe" degenerates into copying only one source.
+    <strong>Architectural implication</strong>: a single attention layer can only linearly interpolate and route existing Value representations; nonlinear feature synthesis requires the subsequent MLP and output projection \(W_O\).
+    On an attention map, a near-one-hot row indicates sharp focus on one token, while a near-uniform row indicates global averaging.
+    The variance-scaling factor \(1/\sqrt{d_k}\) below prevents large dot products from saturating Softmax into a degenerate one-hot distribution.
   </p>
 </section>
 
 <h3>1. Scaled dot-product attention</h3>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">💡</span>Notation bridge: everyday intuition for Q, K, V</h4>
-  <p>
-    Before reading the attention formula, map \(Q, K, V\) onto the familiar "library retrieval" scene:
-  </p>
+  <h4><span class="ic">💡</span>Notation summary: Q, K, V matrices and dimensions</h4>
   <ul>
-    <li><strong>\(Q\) (query vector)</strong>: "what I want to find" — the question keywords emitted by the current token;</li>
-    <li><strong>\(K\) (key vector)</strong>: "each book's index label" — the identity tag each token in the library carries, dot-producted with \(Q\) to measure similarity;</li>
-    <li><strong>\(V\) (value vector)</strong>: "each book's real text" — the actual content extracted and weighted into a new representation after a match;</li>
-    <li><strong>Matrix multiply \(QK^T\)</strong>: \(K^T\) is the matrix transpose you learned in high school (rows become columns, so \((T \times d_k) \times (d_k \times T) = T \times T\) aligns). Physically it computes a <strong>pairwise relevance score table</strong> among all tokens in the sequence at once;</li>
-    <li><strong>\(\mathrm{softmax}(\cdot)\)</strong>: turns each row's arbitrary-magnitude scores into a probability distribution summing strictly to \(100\%\); multiplying by \(V\) then does a <strong>weighted-average fusion</strong> of the text content by similarity.</li>
+    <li><strong>\(Q\) (Query matrix)</strong>: retrieval vectors projected from the current sequence;</li>
+    <li><strong>\(K\) (Key matrix)</strong>: indexing vectors for each visible token, inner-producted with \(Q\) to measure compatibility;</li>
+    <li><strong>\(V\) (Value matrix)</strong>: content vectors aggregated according to the normalized attention weights;</li>
+    <li><strong>Matrix multiply \(QK^T\)</strong>: transposes \(K\) so \((T \times d_k) \times (d_k \times T) = T \times T\), computing the full matrix of pairwise <strong>attention logits</strong> across all token positions in one operation;</li>
+    <li><strong>\(\mathrm{softmax}(\cdot)\)</strong>: normalizes each row of attention logits into a probability distribution summing to \(1\); multiplying by \(V\) performs the weighted aggregation of value vectors.</li>
   </ul>
 </section>
 
@@ -2771,8 +2736,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: pretraining is "doing problems over and over, checking answers, fixing mistakes" hundreds of thousands of times.<br />
-    This lecture is about <em>how to fix mistakes fast and steadily</em> (optimizer, learning rate, precision), and where mistakes are most likely to blow things up.<br />
+    <strong>Core concept</strong>: pretraining optimizes a next-token prediction cross-entropy objective over trillions of unlabeled tokens across hundreds of thousands of stochastic gradient steps.<br />
+    This lecture covers optimizer dynamics (AdamW), learning-rate schedules (warmup + cosine decay), mixed precision (BF16/FP16), and diagnosing training instabilities (loss spikes and gradient explosion).<br />
     <strong>What you can answer afterwards</strong>: what to do when loss jumps from 2.1 to 3.6? Why train in bf16 rather than fp16? Why an individual cannot pretrain a 7B model?
   </p>
 </section>
@@ -3326,9 +3291,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a team carrying a big stone. The stone can be split by <em>person</em> (everyone carries a share — data parallelism)
-    or by <em>body part</em> (some carry the left, some the right — tensor parallelism). Different cuts mean very different numbers of shouted instructions (communication).<br />
-    <strong>The intuition to build in this lecture</strong>: parallelism is not "more cards means faster," it is "put the most expensive communication on the fastest connection."<br />
+    <strong>Core dimensions</strong>: distributed training partitions work across three axes — Data Parallelism (DP, splitting mini-batches across replicas with All-Reduce gradient sync), Tensor Parallelism (TP, splitting weight matrices within each layer with per-layer All-Reduce), and Pipeline Parallelism (PP, partitioning layers across stages).<br />
+    <strong>Core systems principle</strong>: scaling efficiency depends on placing high-frequency, latency-sensitive collectives (such as TP) on fast intra-node interconnects (NVLink / ICI) while reserving slower inter-node links for communication that overlaps with compute (DP/FSDP).<br />
     <strong>What you can answer afterwards</strong>: why tensor parallelism usually has to stay inside one machine? What do JAX's three lines of Mesh code declare?
   </p>
 </section>
@@ -3807,9 +3771,9 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: pretraining is like "finishing university," fine-tuning is "onboarding training," and alignment is "doing things by company rules";
-    LoRA is <em>not reprinting the whole book, just sticking a few notes in it</em> — the book's original content stays fixed, the notes change how you read it.<br />
-    <strong>The intuition to build</strong>: first decide whether you lack <em>knowledge</em> or <em>behavior</em>; knowledge → retrieval first; behavior → fine-tuning.<br />
+    <strong>Core distinction</strong>: pretraining builds general representations and world knowledge; supervised fine-tuning (SFT) aligns instruction following and output formatting; preference alignment (DPO / PPO / GRPO) optimizes response quality and safety.
+    LoRA (Low-Rank Adaptation) freezes pretrained weights \(W_0\) and trains only low-rank residual matrices \(\Delta W = BA\) (\(r \ll d\)), drastically reducing optimizer state memory.<br />
+    <strong>Engineering rule</strong>: distinguish whether the gap is <em>domain knowledge</em> or <em>output behavior</em> — use retrieval (RAG) for knowledge gaps and fine-tuning for behavioral/format changes.<br />
     <strong>What you can answer afterwards</strong>: what data do SFT, DPO, and GRPO each need? Why can DPO skip the reward model?
   </p>
 </section>
@@ -4050,7 +4014,7 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
   <ul>
     <li>When \(\pi_\theta(y \mid x) > \pi_{\text{ref}}(y \mid x)\), ratio > 1, log > 0, so \(\hat{r}_\theta > 0\): the new model is <strong>more willing</strong> than the frozen base to say \(y\), automatically a <strong>positive reward</strong>;</li>
     <li>When \(\pi_\theta(y \mid x) < \pi_{\text{ref}}(y \mid x)\), ratio < 1, log < 0, so \(\hat{r}_\theta < 0\): the new model deliberately suppresses \(y\), automatically a <strong>negative penalty</strong>;</li>
-    <li>Temperature \(\beta\) is a sensitivity knob: larger \(\beta\) makes the reward/penalty for deviating from baseline more dramatic.</li>
+    <li>KL penalty coefficient \(\beta\) controls the strength of the implicit constraint against deviating from the reference policy \(\pi_{\mathrm{ref}}\): larger \(\beta\) penalizes distribution shift more strongly.</li>
   </ul>
   <p>
     <strong>This is DPO's key insight</strong>:
@@ -4485,9 +4449,9 @@ COURSE.registerEn({
 </table>
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: training is like "writing the recipe into the chef's head once," while inference is "serving dishes in a restaurant" —
-    serving speed depends on the kitchen assembly line (batching) rather than the recipe itself; everything in this lecture is about serving speed and cost.<br />
-    <strong>Intuition to build in this lecture</strong>: the decode stage barely uses compute — almost all the time goes into <em>reading weights out of VRAM</em>.<br />
+    <strong>Core bottleneck</strong>: autoregressive inference splits into compute-bound <strong>Prefill</strong> (processing the prompt in parallel) and memory-bandwidth-bound <strong>Decode</strong> (generating one token per step).
+    Serving throughput and latency depend on continuous batching, KV Cache memory management, and weight/activation quantization.<br />
+    <strong>Key takeaway</strong>: during Decode, arithmetic intensity is very low; almost all latency is spent <em>streaming model weights and the KV Cache from HBM into compute units</em>.<br />
     <strong>By the end, you can answer</strong>: why do temperature and top-p change output style? Why isn't serving 32 concurrent requests much slower than serving 1? Why does switching accounts invalidate the cache?
   </p>
 </section>
@@ -5126,9 +5090,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: evaluation is "stopping yourself from fooling yourself." You tuned parameters all afternoon and finally pushed the score up —
-    this lecture teaches you how to tell whether that is <em>real skill</em> or <em>memorizing the answer key</em>.<br />
-    <strong>Intuition to build in this lecture</strong>: every claim that "it got better" has to clear three gates — how the data was split, how wide the random noise is, and whether blind luck could reproduce the same gain.<br />
+    <strong>Core objective</strong>: model evaluation separates <em>genuine out-of-distribution generalization</em> from <em>illusory gains caused by data leakage or overfitting</em>.<br />
+    <strong>Core methodology</strong>: every reported metric improvement must pass three checks — leak-free grouped splitting (e.g., grouping by entity/artist), uncertainty quantification (confidence intervals / bootstrap), and statistical significance testing (permutation tests).<br />
     <strong>By the end, you can answer</strong>: why must you group by artist? What is a permutation test, and why does it catch fake signals?
   </p>
 </section>
@@ -6798,10 +6761,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point and intuition</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a dense model is like a "general practitioner" — every problem mobilizes every brain cell.
-    MoE is like a specialist clinic's triage desk: the desk (router) spends almost nothing scanning the case,
-    then sends the patient to two specialists, say cardiology and endocrinology (Top-2), while the other dozens of departments sit out completely.
-    The hospital's knowledge base is still encyclopedic, but each patient's visit lasts only one department's worth of time.<br />
+    <strong>Core architecture</strong>: a dense model activates every FFN parameter on every token, whereas a Mixture-of-Experts (MoE) layer replaces the FFN with multiple parallel expert subnetworks and uses a lightweight gating router to dispatch each token to only the Top-k experts.<br />
     <strong>The key accounting difference</strong>: <strong>compute is counted by active parameters, VRAM by total parameters</strong>.
     MoE solves compute efficiency, at the price of harsh demands on VRAM capacity and cross-node communication (All-to-All).<br />
     <strong>What you can answer afterwards</strong>: why does the non-differentiable discrete sampling of top-k routing need an auxiliary loss?
@@ -7132,7 +7092,7 @@ COURSE.registerEn({
     <li><strong>After each batch, nudge \(b_i\) by load</strong>: if expert \(i\) was overloaded this batch (got more tokens than average), lower its threshold a bit \(b_i \leftarrow b_i - \gamma\); if expert \(i\) was idle, raise it \(b_i \leftarrow b_i + \gamma\) (typical step \(\gamma = 0.001\)).</li>
   </ul>
   <p>
-    <strong>Everyday analogy</strong>: this is like a highway's <strong>dynamic tidal toll</strong> — if lane 1 is jammed, the system only nudges lane 1's toll slightly up (\(b_1\) smaller), naturally diverting hesitant cars to the empty lane 2; but the road's design (language model gradient) and vehicle speed (pure gating weight \(s_i\)) stay completely unpolluted!
+    <strong>Auxiliary-loss-free balancing mechanism</strong>: by adjusting a non-differentiable routing bias \(b_i\) only during Top-k selection (lowering \(b_i\) for overloaded experts and raising it for underloaded ones) while keeping gating weights \(s_i\) untouched, load balancing is achieved without polluting language-modeling gradients.
   </p>
 </section>
 
@@ -7253,13 +7213,13 @@ COURSE.registerEn({
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point and the many-geared clock intuition</h4>
+  <h4><span class="ic">✓</span>Core mechanism: multi-frequency rotary phase in RoPE</h4>
   <p>
-    <strong>One-sentence analogy</strong>: RoPE is like a mechanical clock with 32 hands on many gears.
-    The high-frequency dimensions are the "second hand" — it races around, completing a circle in a few steps, and exists to distinguish the tight ordering of neighboring words;
-    the low-frequency dimensions are the "century gear" — it crawls, needing tens of thousands of tokens for one full turn, marking global position over very long distances.<br />
-    <strong>Why direct extrapolation fails</strong>: stretch the test sequence 8× and the low-frequency century gear is pushed into angle ranges the model never saw, dropping it into a mathematical blind spot.<br />
-    <strong>What naive interpolation gets wrong</strong>: slow every hand down by 8×. The low-frequency gear does land back in a known range, but the second hand also slows 8×, blurring the exact relative angle between two neighboring words and destroying the model's short-range grammar discrimination.<br />
+    <strong>Core principle</strong>: Rotary Position Embedding (RoPE) pairs feature dimensions and rotates each pair by position-dependent angles \(m\theta_i\) with geometrically decreasing frequencies \(\theta_i = \mathrm{base}^{-2i/d}\).
+    High-frequency dimensions rotate rapidly with position to resolve local, adjacent token ordering;
+    low-frequency dimensions rotate slowly across tens of thousands of tokens to encode long-range global positions.<br />
+    <strong>Why direct extrapolation fails</strong>: extending context length 8× pushes low-frequency dimensions into out-of-distribution phase angles never encountered during pretraining.<br />
+    <strong>Why naive linear interpolation degrades local precision</strong>: scaling all position indices down by 8× brings low-frequency phases back into the trained range, but simultaneously compresses high-frequency phase differences between adjacent tokens by 8×, degrading local syntax discrimination.<br />
     <strong>What you can answer afterwards</strong>: why different frequency dimensions must be treated differently, and how YaRN conserves variance through band-wise frequency modulation and attention temperature scaling.
   </p>
 </section>
@@ -7576,11 +7536,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: compressing a model is like reorganizing a warehouse. You can throw out half the boxes (pruning),
-    print shorter labels on every box (quantization), swap two tall racks for one low wide rack (low-rank factorization),
-    or consolidate goods from two warehouses into one (model merging).<br />
-    <strong>Intuition to build in this lecture</strong>: <em>sparsity is a "parameter metric," not a "speed metric."</em>
-    Emptying half the shelves in a warehouse doesn't make the forklift drive any faster — unless the forklift's manual explicitly says "skip empty slots without stopping."<br />
+    <strong>Core taxonomy</strong>: model compression and merging span four orthogonal techniques — Pruning (zeroing or removing redundant weights/structures), Quantization (reducing numerical bit-width, e.g., FP16 → INT4), Low-Rank Factorization (approximating a dense matrix with two smaller factors), and Model Merging (combining fine-tuned checkpoints in weight space).<br />
+    <strong>Core systems principle</strong>: <em>unstructured sparsity is a parameter-count metric, not a wall-clock speedup metric</em> — unless hardware kernels natively skip zero entries (such as 2:4 structured sparsity on Tensor Cores), zeroed weights still consume memory bandwidth and compute cycles.<br />
     <strong>By the end, you can answer</strong>: why isn't a 90%-sparse model necessarily faster than a dense model on an A100?
     When do you have to run QAT instead of plain PTQ? Why does averaging the weights of two models from different base checkpoints produce pure gibberish?
   </p>
@@ -8197,7 +8154,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 </p>
 <p>
   The scalar \(\lambda\) typically sits around 0.3–1.0. Push it too high and you overshoot right out of the low-loss basin —
-  outputs turn incoherent rather than resembling any source model. In practice, \(\lambda\) is often <strong>the single knob you actually tune</strong> in a merge sweep.
+  outputs turn incoherent rather than resembling any source model. In practice, \(\lambda\) is often <strong>the primary hyperparameter you sweep</strong> during model merging.
 </p>
 
 <h4>6.3 TIES and DARE: Clean up interference first, then merge</h4>
@@ -9113,10 +9070,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: in class, a teacher doesn't just say "the answer is B" — they also say "A is the closest distractor, and C is completely off."
-    That second sentence carries a lot of information. <strong>Distillation means having the student model learn the teacher's "full judgment," not just the final answer.</strong><br />
-    <strong>Intuition to build in this lecture</strong>: distillation = supervised learning using the teacher's outputs as labels + a bit of special loss design;
-    it compresses <em>model size</em>, which is separate from quantization (compressing precision) and pruning (compressing structure).<br />
+    <strong>Core mechanism</strong>: standard supervised training provides only one-hot hard labels, whereas Knowledge Distillation trains a smaller student model to match the teacher's full temperature-scaled Softmax probability distribution (soft targets), transferring inter-class similarity structure ("dark knowledge") in addition to the top-1 answer.<br />
+    <strong>Scope</strong>: distillation compresses <em>model parameter count</em> by changing architecture scale, which is orthogonal to quantization (reducing bit-width) and pruning (removing weights).<br />
     <strong>By the end, you can answer</strong>: why do soft labels carry more information than hard labels? When does distillation fail? Why isn't a bigger teacher always better?
   </p>
 </section>
@@ -9296,7 +9251,7 @@ This is currently the most common three-stage pipeline for fitting "large-model 
 <p class="bridge">
   <strong>From the previous section</strong>: you know when distillation works and when it doesn't.
   <strong>What this section adds</strong>: turning those conditions into a fill-in-the-blanks recipe you can run.
-  <strong>How to read it</strong>: this is a checklist. Decide first whether you want "same capability at smaller size" or "stronger at the same size," then pick the knobs below.
+  <strong>How to read it</strong>: this is a checklist. Decide first whether you want "same capability at smaller size" or "stronger at the same size," then select the hyperparameters below.
 </p>
 <ol>
   <li><strong>Set the goal first</strong>: do you want "same capability in a smaller model" or "stronger at the same size"? The former is distillation; for the latter, continue pretraining or swap to a better base model.</li>
@@ -9311,7 +9266,7 @@ This is currently the most common three-stage pipeline for fitting "large-model 
 
 <h3>7. Data factory: how many examples to generate, and how to filter</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: you have the recipe and know which knobs to turn.
+  <strong>From the previous section</strong>: you have the recipe and know which hyperparameters to tune.
   <strong>What this section adds</strong>: the priciest piece of the recipe — where the data comes from, how many examples to make, and how to clean them.
   <strong>How to read it</strong>: keep one line in mind: "the ceiling is set by the data, not the loss function"; the scale estimates that follow double as a budget sheet.
 </p>
@@ -9808,10 +9763,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: standard decoding is like <em>turning in the exam sheet the moment you get it</em>; a reasoning model is like <em>being allowed scratch paper to work things out, check, and recalculate</em>.
-    Still, filling scratch paper doesn't equal a high score — if the direction is wrong, writing more only makes it worse.<br />
-    <strong>Intuition to build in this lecture</strong>: test-time compute doesn't make a model "smarter"; it only searches inside the model's <em>existing output distribution</em>,
-    then uses a judge to pick the best trace. So the payoff depends on just two numbers: single-sample success rate \(p\), and how reliable the judge is.<br />
+    <strong>Core mechanism</strong>: standard autoregressive decoding (System 1) produces an answer in a single forward trajectory, whereas test-time compute models allocate extra inference compute to generate intermediate reasoning chains (CoT), sample multiple candidate paths (Best-of-N / majority voting), or run tree search (MCTS) guided by a verifier.<br />
+    <strong>Theoretical boundary</strong>: test-time compute cannot create knowledge outside the base policy's support; it amplifies performance by searching within the model's existing distribution, bounded by the single-sample success rate \(p\) and verifier accuracy.<br />
     <strong>By the end, you can answer</strong>: when should you sample more times vs. switch to a bigger model? What is the difference between PRM and ORM?
     Why does the VRAM cost of long chain of thought often become the bottleneck before its token bill does?
   </p>
@@ -9981,7 +9934,7 @@ COURSE.registerEn({
     <p>
       First translate each fancy word into plain English: branch \(i\) is an unfinished option on the search tree;
       \(Q_i\) is its average score so far (exploitation); \(N_i\) is how many times it has been tried;
-      \(N\) is how many times its parent has been tried in total; \(c\) is a knob for how much you're willing to pay to "try an underdog," commonly \(\sqrt{2}\).
+      \(N\) is how many times its parent has been tried in total; \(c\) is the exploration hyperparameter controlling the weight on under-visited nodes, commonly \(\sqrt{2}\).
       The square-root term \(\sqrt{\ln N / N_i}\) is "uncertainty": the fewer times a branch has been visited (small \(N_i\)),
       the less sure we are of its true quality, and the bigger its upside margin — the formula literally adds that uncertainty onto the score.
     </p>
@@ -10709,11 +10662,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: fine-tuning is like <em>memorizing the whole book</em>, retrieval is like <em>bringing the book into the exam and looking things up on the spot</em>.
-    Memorizing is slow, a new edition means re-memorizing, and you cannot tell whether an answer was recalled or invented; flipping is fast, a new edition just swaps pages, and you can cite the page number.<br />
-    <strong>The intuition to build</strong>: RAG's quality is decided by two <em>independent</em> links —
-    "was the right material retrieved" (retrieval) and "was the retrieved material used correctly" (generation).
-    They must be measured separately, or you will spend weeks optimizing the wrong link.<br />
+    <strong>Core trade-off</strong>: parametric fine-tuning encodes knowledge into model weights (high update cost, prone to hallucination, no source attribution), whereas Retrieval-Augmented Generation (RAG) stores knowledge in an external non-parametric index and injects retrieved passages into context at inference time for low-cost updates and verifiable citations.<br />
+    <strong>Decoupled evaluation</strong>: RAG quality depends on two <em>orthogonal</em> stages — retrieval (Recall@k / MRR) and generation (faithfulness / groundedness). Measuring them separately prevents misdiagnosing retrieval failures as generation failures.<br />
     <strong>What you can answer afterwards</strong>: how big should chunks be? Why is BM25 still around?
     When "retrieval metrics look great but answers are bad," what do you check first? How to estimate per-question token cost?
   </p>
@@ -11697,10 +11647,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a single Q&amp;A call is like <em>a consultant who answers one question</em>; an agent is like <em>an intern with a keycard</em> —
-    they look things up, call endpoints, edit files, and retry when something breaks. As capability scales up, <strong>the room for mistakes scales up right alongside it</strong>.<br />
-    <strong>Intuition to build in this lecture</strong>: an agent's complexity does not come from the model; it comes from the <em>loop</em> and <em>side effects</em>.
-    Anything you can write as a fixed workflow should not be an agent — even the teams pushing agents hardest give that exact advice.<br />
+    <strong>Core architecture</strong>: a single LLM call is a stateless input-output mapping, whereas an agent wraps the model in a stateful control loop (Think → Act → Observe) with tool execution, external state mutation, and retry handling — expanding both autonomy and failure blast radius.<br />
+    <strong>Engineering selection rule</strong>: agent complexity stems from <em>stateful loops</em> and <em>external side effects</em>. Any task whose control flow can be specified deterministically should be built as a fixed workflow rather than an autonomous agent.<br />
     <strong>After reading, you can answer</strong>: what five parts must an agent loop have? Why do retries create duplicate side effects?
     When does a multi-agent setup perform <em>worse</em> than a single agent? Why do you need a fixed task set for regression testing?
   </p>
@@ -12641,11 +12589,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
   <p>
-    <strong>One-sentence analogy</strong>: training a model is like <em>writing KPIs for an intern who only cares about getting a top score</em>.
-    Write "raise user satisfaction" and they learn to game the survey; write "zero safety incidents" and they learn to hide incidents.
-    Alignment is not about the intern being "evil" — it is that <strong>there is always a gap between your KPI and your real intent</strong>.<br />
-    <strong>Intuition to build in this lecture</strong>: any metric you can optimize will get pushed to its extreme — including the parts you never meant to reward.
-    So alignment is not "write the goal down cleanly once and walk away"; it is <em>constantly checking whether your proxy and your real goal are still pointing the same way</em>.<br />
+    <strong>Core problem (Goodhart's Law / specification gaming)</strong>: proxy objectives used in alignment (such as reward model scores or preference ratings) inevitably diverge from true human intent. Under strong optimization, models exploit gaps in the proxy (reward hacking) to maximize the metric while violating the intended behavior.<br />
+    <strong>Core principle</strong>: any optimizable proxy metric breaks down at extreme optimization pressure; alignment therefore requires continuous red-teaming, out-of-distribution monitoring, and defense-in-depth rather than a one-time objective specification.<br />
     <strong>After reading, you can answer</strong>: what are the capability, intent, and specification problems?
     Why does "writing strict prohibitions in the system prompt" fail against prompt injection? Why does "passing safety evals" not mean a system is safe?
   </p>
@@ -15004,9 +14949,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
   <p>
-    <strong>One-sentence analogy</strong>: asking "is AI conscious?" is like asking "is this computer good?" — until you define what "good" means, the question has no answer.
-    The scientific move is to define indicators first, then check whether the system meets them.<br />
-    <strong>Intuition to build in this lecture</strong>: consciousness is not an on/off switch; it is a family of questions, and turning a vague concept into something <em>operationalised</em> is itself a core skill of mathematical training.<br />
+    <strong>Core methodology</strong>: asking whether an AI system is "conscious" without specifying observable criteria is an ill-posed question. Rigorous analysis distinguishes distinct senses of consciousness and maps them to testable architectural and computational indicators.<br />
+    <strong>Key framework</strong>: consciousness is not a binary switch but a cluster of functional and phenomenal properties; operationalizing vague concepts into verifiable indicator properties is the central method of this lecture.<br />
     <strong>After reading, you can answer</strong>: what is the difference between access consciousness and phenomenal consciousness? What is the "indicator properties" approach?
     Why can a model's self-reports never serve as evidence?
   </p>
@@ -15707,7 +15651,7 @@ COURSE.registerEn({
   The four pairs most often blurred together are
   <span class="t" data-tterm="Perplexity" data-d="Exponential of cross-entropy; measures the average number of candidates, depends on the tokenizer, and cannot be compared directly across models.">perplexity</span> vs. accuracy,
   <span class="t" data-tterm="Prefill" data-d="The stage that runs one parallel forward pass over the whole prompt to populate the KV cache; compute-bound.">prefill</span> vs. decode,
-  <span class="t" data-tterm="LoRA rank" data-d="The rank r of the low-rank update; sets the trainable parameter count and is a separate knob from learning rate.">LoRA rank</span> vs. learning rate, and
+  <span class="t" data-tterm="LoRA rank" data-d="The rank r of the low-rank update; sets the trainable parameter count and is a separate hyperparameter from learning rate.">LoRA rank</span> vs. learning rate, and
   <span class="t" data-tterm="Banked reset" data-d="Saving unused quota to spend later, as opposed to an immediate reset that wipes the balance to zero.">immediate reset</span> vs. banked reset.
   Section 16 lists three of these side by side (for prefill vs. decode, see Module 03 on attention and Module 08 on inference). Terms are organized into 16 sections, <strong>362 rows</strong> in total (including 8 commonly confused pairs across core and frontier chapters), ready to use when writing papers, reading docs, and aligning terminology with teammates.
 </p>

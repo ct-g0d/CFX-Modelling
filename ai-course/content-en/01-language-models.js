@@ -12,20 +12,19 @@ COURSE.registerEn({
 <p class="lead">
   At every step, a large model does exactly one thing: <strong>look at the preceding text and give every candidate word a likelihood.</strong>
   Reasoning, chatting, and writing code are all just that step repeated and chained together.
-  This lecture stays in everyday language with analogies — no code, no formula derivations. The hands-on work and arithmetic are in the Appendix F quick-reference appendix, exercise E1.
+  This lecture covers conditional probability, cross-entropy loss, perplexity, and Softmax normalization. Runnable code and numerical derivations live in Appendix F, exercise E1.
 </p>
 
 
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>First, translate the penalty into the user's language</h4>
+  <h4><span class="ic">✓</span>Cross-entropy loss and perplexity: numerical intuition</h4>
   <p>
-    During training, the model answers one question each time: <strong>given the context it has seen, how much likelihood did the real next word get?</strong>
-    If the true answer got half the likelihood, the penalty for that step is about 0.69; if it got only one percent, the penalty is about 4.61. A smaller penalty means the model put more likelihood on the correct answer.
+    During training, the model evaluates one objective at every position: <strong>given the preceding context, what probability \(p\) did the ground-truth next token receive?</strong>
+    Cross-entropy loss is negative log-likelihood \(\mathcal{L} = -\ln p\): if the target token receives \(p = 0.5\), the loss is \(-\ln(0.5) \approx 0.693\); if it receives \(p = 0.01\), the loss jumps to \(-\ln(0.01) \approx 4.605\). Lower loss means more probability mass is concentrated on the target token.
   </p>
   <p>
-    Perplexity just converts the average penalty back into something intuitive: on average, how many choices did you feel like you were picking between? A perplexity of 10 roughly means that, on average, it felt like guessing among ten similar options.
-    It does not mean the model only knows ten words — it is the average level of uncertainty.
+    <strong>Perplexity (PPL)</strong> is \(\mathrm{PPL} = e^{\bar{\mathcal{L}}}\), the effective uniform branching factor. \(\mathrm{PPL} = 10\) means the model's average per-token uncertainty is equivalent to choosing uniformly among 10 equiprobable candidates.
   </p>
 </section>
 
@@ -33,7 +32,7 @@ COURSE.registerEn({
   <h4><span class="ic">✓</span>Learning goals: four things you can explain afterwards</h4>
   <p>
     <strong>(1)</strong> what next-word prediction is computing;
-    <strong>(2)</strong> what the penalty measures, and why wild guesses get punished harder;
+    <strong>(2)</strong> what cross-entropy loss measures, and why confident wrong predictions incur logarithmic penalties;
     <strong>(3)</strong> how to read perplexity, and when you cannot compare it across datasets;
     <strong>(4)</strong> what the sampling temperature adjusts, and why the same prompt can produce different styles.
     Collapsible blocks are for the second pass; skipping them on the first pass does not break the flow.
@@ -45,7 +44,7 @@ COURSE.registerEn({
   <p>
     Give the model "The capital of France is" and it continues with "Paris." The model never spits out a word directly.
     It first scores every candidate word, then turns the scores into likelihoods — Paris is simply the one with the highest likelihood.
-    How can a single penalty number slowly tune so many knobs correctly?
+    How can a single scalar cross-entropy loss drive billions of model parameters to converge?
     That is the one thing this lecture answers.
   </p>
 </section>
@@ -86,45 +85,39 @@ COURSE.registerEn({
   </div>
 </div>
 
-<h3>3. Four everyday words: surprise, average surprise, and the cost of a bad guess</h3>
+<h3>3. Information theory: self-information, entropy, and cross-entropy</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the "counting" model in the last section only looks up frequencies; it cannot say "how bad was this particular guess."
-  <strong>What this section adds:</strong> turn "how accurate was the guess" into a number that accumulates — the surprise, \(-\ln p\).
-  <strong>How to read it:</strong> two feel numbers are enough (0.69 and 4.61); the formulas later are where those numbers come from, and you do not need to memorize them.
+  <strong>From the last section:</strong> n-gram counting estimates conditional frequencies, but training needs a smooth, differentiable scalar loss.
+  <strong>What this section adds:</strong> three information-theoretic quantities — self-information \(-\ln p\), entropy \(H(P)\), and cross-entropy \(H(P, Q)\).
+  <strong>How to read it:</strong> anchor on two values (\(p=0.5 \Rightarrow 0.693\), \(p=0.01 \Rightarrow 4.605\)), then note why cross-entropy has an irreducible lower bound.
 </p>
 <p>
-  The penalty scheme comes from a very intuitive idea, and four everyday words are enough to explain it.
-  The rarer an event, the more surprising it is. Average surprise is uncertainty itself — the floor no guess can get under.
-  When you encode real samples with a skewed guess, the extra cost you pay is the part training can actually push down.
+  Cross-entropy loss rests on information theory: an event with probability \(p\) has <strong>self-information (surprisal)</strong> \(-\ln p\); the expected self-information under the true distribution \(P\) is <strong>entropy</strong> \(H(P) = -\sum P(x)\ln P(x)\), measuring the irreducible randomness of the data; encoding samples from \(P\) using a model distribution \(Q\) gives <strong>cross-entropy</strong> \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)\), where <strong>KL divergence</strong> \(D_{\mathrm{KL}}(P \| Q)\) is the excess divergence that training can minimize.
 </p>
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Intuition first: one coin and a toy corpus</h4>
+  <h4><span class="ic">✓</span>Reference anchors: entropy of three distributions</h4>
   <p>
-    A fair coin is fifty-fifty, every time, with average surprise about 0.69.
-    A biased coin at ninety-ten is mostly guessable, with average surprise only about 0.33 — smaller.
-    The completely deterministic alternation in the last section has average surprise of zero, because there is nothing to guess.
+    A uniform Bernoulli distribution (\(p = 0.5\)) has maximum entropy \(H = \ln 2 \approx 0.693\text{ nats}\).
+    A biased Bernoulli distribution (\(p = 0.9, 0.1\)) has lower entropy \(H \approx 0.325\text{ nats}\).
+    A deterministic alternating sequence has conditional entropy \(H = 0\text{ nats}\).
   </p>
   <table class="tbl small">
-    <thead><tr><th>Toy distribution</th><th>Likelihood</th><th>Average surprise</th><th>Intuition</th></tr></thead>
+    <thead><tr><th>Distribution</th><th>Probabilities</th><th>Entropy \(H(P)\)</th><th>Uncertainty</th></tr></thead>
     <tbody>
-      <tr><td>Fair coin</td><td>Half and half</td><td>about 0.69</td><td>Most torn</td></tr>
-      <tr><td>Biased coin</td><td>Ninety to ten</td><td>about 0.33</td><td>Mostly guessable</td></tr>
-      <tr><td>Deterministic alternation</td><td>See A, always B</td><td>0</td><td>Nothing to guess</td></tr>
+      <tr><td>Uniform Bernoulli</td><td>\([0.5, 0.5]\)</td><td>\(\approx 0.693\text{ nats}\)</td><td>Maximum uncertainty</td></tr>
+      <tr><td>Biased Bernoulli</td><td>\([0.9, 0.1]\)</td><td>\(\approx 0.325\text{ nats}\)</td><td>Mostly predictable</td></tr>
+      <tr><td>Deterministic transition</td><td>\([1.0, 0.0]\)</td><td>\(0\text{ nats}\)</td><td>Zero randomness</td></tr>
     </tbody>
   </table>
   <p>
-    Training's penalty can never shed the uncertainty inherent in the data, so absolute scores across different datasets and different tokenizations are not directly comparable.
-    If a score sits on a plateau for a long time, first ask whether it is already near this corpus's floor, then ask whether the model is too small.
+    Because \(H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q) \ge H(P)\), training can push \(D_{\mathrm{KL}}\) toward zero but can never reduce loss below the corpus entropy \(H(P)\). Therefore, absolute cross-entropy values cannot be compared across different datasets or tokenizers.
   </p>
 </section>
 
-<div class="acc" data-t="Optional · Second pass: the penalty floor is the data's own uncertainty" data-badge="Optional">
+<div class="acc" data-t="Optional · Second pass: the cross-entropy lower bound and log units (nats vs bits)" data-badge="Optional">
   <div class="acc-body">
     <p>
-      Read this on the second pass. The penalty equals the data's own uncertainty plus the extra paid for a skewed guess.
-      The second part is never negative and is zero only when the guess is exactly right.
-      So no matter how big the model, the penalty cannot go below the data's own uncertainty.
-      Log units have two common names; the conversion differs only by a constant, so align units before comparing papers.
+      By Gibbs' inequality, \(D_{\mathrm{KL}}(P \| Q) \ge 0\) with equality iff \(Q = P\). Thus the theoretical lower bound of training loss is the data's true entropy \(H(P)\). Natural logarithms (\(\ln\)) measure information in nats, whereas \(\log_2\) measures in bits (\(1\text{ nat} \approx 1.443\text{ bits}\)); always verify the base and tokenizer before comparing numbers across papers.
     </p>
   </div>
 </div>
@@ -132,11 +125,11 @@ COURSE.registerEn({
 <h3>4. Scores become probabilities: only the gap matters</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you can now use \(-\ln p\) to compute the cost, but you have not asked where \(p\) comes from.
-  <strong>What this section adds:</strong> the model's last layer emits raw scores; Softmax turns them into probabilities.
+  <strong>What this section adds:</strong> the model's final linear projection emits unnormalized logits; Softmax normalizes them into a probability distribution.
   <strong>How to read it:</strong> the key conclusion is one sentence — "only the gap matters"; the trick of subtracting the maximum at the end is an engineering detail you can skip on the first pass.
 </p>
 <p>
-  The model first gives each candidate a raw score, high or low. Turning it into a probability cares only about the gap: how many points one beats another by,
+  The model first assigns each vocabulary candidate an unnormalized logit \(z_i \in (-\infty, +\infty)\). Turning it into a probability cares only about the gap: how many points one beats another by,
   and the probability differs by the matching factor. Adding or subtracting the same amount from all scores changes nothing.
   Engineering exploits exactly this: subtract the maximum before converting, which avoids large-number overflow at the root.
 </p>
@@ -191,7 +184,7 @@ COURSE.registerEn({
 </p>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>How this connects to everyday use: what temperature adjusts</h4>
+  <h4><span class="ic">◈</span>Inference connection: what sampling temperature adjusts</h4>
   <p>
     The temperature in your chat box adjusts exactly how steep the likelihoods are. At very low temperature the model almost always picks the most likely word — the most rigid and most certain answer.
     At a moderate temperature candidates are spread out but still suspenseful, balancing reliability with inspiration. At very high temperature the likelihoods are flattened and the output turns into gibberish.
@@ -212,7 +205,7 @@ COURSE.registerEn({
       <li><strong>Cross-entropy loss (in nats):</strong>
         \[ \mathcal{L} = -\sum_{i} y_i \ln p_i = -1.0 \times \ln(0.731) \approx -(-0.313) = 0.313\text{ nats} \]
       </li>
-      <li><strong>Backward gradient of the loss with respect to the raw scores \(z\) (minimal residual \(\frac{\partial \mathcal{L}}{\partial \mathbf{z}} = \mathbf{p} - \mathbf{y}\)):</strong>
+      <li><strong>Backward gradient of the loss with respect to the logits \(z\) (minimal residual \(\frac{\partial \mathcal{L}}{\partial \mathbf{z}} = \mathbf{p} - \mathbf{y}\)):</strong>
         \[ \frac{\partial \mathcal{L}}{\partial z_1} = p_1 - y_1 = 0.731 - 1.0 = -0.269 \]
         \[ \frac{\partial \mathcal{L}}{\partial z_2} = p_2 - y_2 = 0.269 - 0.0 = +0.269 \]
       </li>
@@ -237,15 +230,15 @@ COURSE.registerEn({
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">Model A has a penalty of 2.1 on dataset 1, and model B has a penalty of 1.8 on dataset 2. Can you conclude B is stronger?</p>
+  <p class="q">Model A has a validation cross-entropy loss of 2.1 on dataset 1, and model B has a loss of 1.8 on dataset 2. Can you conclude B is stronger?</p>
   <ul class="opts">
-    <li>Yes, the penalty is an absolute metric</li>
+    <li>Yes, cross-entropy loss is an absolute metric</li>
     <li>Yes, as long as the units match</li>
     <li data-ok>No: different datasets have different inherent uncertainty and different tokenizations</li>
     <li>No, you must convert to perplexity first before comparing</li>
   </ul>
   <p class="why">
-    Part of the penalty is the data's own floor, and prose versus neatly formatted code have very different floors. Comparing absolute values mistakes how easy the data is for how capable the model is.
+    Cross-entropy includes the dataset's own entropy floor \(H(P)\), and natural prose versus structured code have very different entropies. Comparing absolute values mistakes how easy the data is for how capable the model is.
   </p>
 </div>
 
@@ -278,7 +271,7 @@ COURSE.registerEn({
 </div>
 
 
-<h3>6. Temperature, top-k and top-p: what each knob changes</h3>
+<h3>6. Temperature, top-k, and top-p: decoding hyperparameters</h3>
 
 <p>The model emits a whole probability table, not a sentence. The sampling parameters only decide how you draw from that table. Put the three common schemes side by side and they stop blurring together.</p>
 
@@ -329,7 +322,7 @@ COURSE.registerEn({
 
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Historical marker, 2022</h4>
-  <p>After 2022, "the same question gets a different answer each time" became the default product experience. The mechanism is the three knobs in this section: temperature sets the spread, top-p truncates the tail, and streaming makes the sampling visible. Understanding the knobs beats memorising one model's recommended values.</p>
+  <p>After 2022, "the same question gets a different answer each time" became the default product experience. The mechanism is the three decoding controls in this section: temperature sets the spread, top-p truncates the tail, and streaming makes the sampling visible. Understanding these parameters beats memorising one model's recommended values.</p>
 </section>
 
 `

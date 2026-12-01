@@ -36,10 +36,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: standard decoding is like <em>turning in the exam sheet the moment you get it</em>; a reasoning model is like <em>being allowed scratch paper to work things out, check, and recalculate</em>.
-    Still, filling scratch paper doesn't equal a high score — if the direction is wrong, writing more only makes it worse.<br />
-    <strong>Intuition to build in this lecture</strong>: test-time compute doesn't make a model "smarter"; it only searches inside the model's <em>existing output distribution</em>,
-    then uses a judge to pick the best trace. So the payoff depends on just two numbers: single-sample success rate \(p\), and how reliable the judge is.<br />
+    <strong>Core mechanism</strong>: standard autoregressive decoding (System 1) produces an answer in a single forward trajectory, whereas test-time compute models allocate extra inference compute to generate intermediate reasoning chains (CoT), sample multiple candidate paths (Best-of-N / majority voting), or run tree search (MCTS) guided by a verifier.<br />
+    <strong>Theoretical boundary</strong>: test-time compute cannot create knowledge outside the base policy's support; it amplifies performance by searching within the model's existing distribution, bounded by the single-sample success rate \(p\) and verifier accuracy.<br />
     <strong>By the end, you can answer</strong>: when should you sample more times vs. switch to a bigger model? What is the difference between PRM and ORM?
     Why does the VRAM cost of long chain of thought often become the bottleneck before its token bill does?
   </p>
@@ -209,7 +207,7 @@ COURSE.registerEn({
     <p>
       First translate each fancy word into plain English: branch \(i\) is an unfinished option on the search tree;
       \(Q_i\) is its average score so far (exploitation); \(N_i\) is how many times it has been tried;
-      \(N\) is how many times its parent has been tried in total; \(c\) is a knob for how much you're willing to pay to "try an underdog," commonly \(\sqrt{2}\).
+      \(N\) is how many times its parent has been tried in total; \(c\) is the exploration hyperparameter controlling the weight on under-visited nodes, commonly \(\sqrt{2}\).
       The square-root term \(\sqrt{\ln N / N_i}\) is "uncertainty": the fewer times a branch has been visited (small \(N_i\)),
       the less sure we are of its true quality, and the bigger its upside margin — the formula literally adds that uncertainty onto the score.
     </p>

@@ -17,9 +17,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: evaluation is "stopping yourself from fooling yourself." You tuned parameters all afternoon and finally pushed the score up —
-    this lecture teaches you how to tell whether that is <em>real skill</em> or <em>memorizing the answer key</em>.<br />
-    <strong>Intuition to build in this lecture</strong>: every claim that "it got better" has to clear three gates — how the data was split, how wide the random noise is, and whether blind luck could reproduce the same gain.<br />
+    <strong>Core objective</strong>: model evaluation separates <em>genuine out-of-distribution generalization</em> from <em>illusory gains caused by data leakage or overfitting</em>.<br />
+    <strong>Core methodology</strong>: every reported metric improvement must pass three checks — leak-free grouped splitting (e.g., grouping by entity/artist), uncertainty quantification (confidence intervals / bootstrap), and statistical significance testing (permutation tests).<br />
     <strong>By the end, you can answer</strong>: why must you group by artist? What is a permutation test, and why does it catch fake signals?
   </p>
 </section>

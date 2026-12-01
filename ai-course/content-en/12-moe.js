@@ -20,10 +20,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point and intuition</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a dense model is like a "general practitioner" — every problem mobilizes every brain cell.
-    MoE is like a specialist clinic's triage desk: the desk (router) spends almost nothing scanning the case,
-    then sends the patient to two specialists, say cardiology and endocrinology (Top-2), while the other dozens of departments sit out completely.
-    The hospital's knowledge base is still encyclopedic, but each patient's visit lasts only one department's worth of time.<br />
+    <strong>Core architecture</strong>: a dense model activates every FFN parameter on every token, whereas a Mixture-of-Experts (MoE) layer replaces the FFN with multiple parallel expert subnetworks and uses a lightweight gating router to dispatch each token to only the Top-k experts.<br />
     <strong>The key accounting difference</strong>: <strong>compute is counted by active parameters, VRAM by total parameters</strong>.
     MoE solves compute efficiency, at the price of harsh demands on VRAM capacity and cross-node communication (All-to-All).<br />
     <strong>What you can answer afterwards</strong>: why does the non-differentiable discrete sampling of top-k routing need an auxiliary loss?
@@ -354,7 +351,7 @@ COURSE.registerEn({
     <li><strong>After each batch, nudge \(b_i\) by load</strong>: if expert \(i\) was overloaded this batch (got more tokens than average), lower its threshold a bit \(b_i \leftarrow b_i - \gamma\); if expert \(i\) was idle, raise it \(b_i \leftarrow b_i + \gamma\) (typical step \(\gamma = 0.001\)).</li>
   </ul>
   <p>
-    <strong>Everyday analogy</strong>: this is like a highway's <strong>dynamic tidal toll</strong> — if lane 1 is jammed, the system only nudges lane 1's toll slightly up (\(b_1\) smaller), naturally diverting hesitant cars to the empty lane 2; but the road's design (language model gradient) and vehicle speed (pure gating weight \(s_i\)) stay completely unpolluted!
+    <strong>Auxiliary-loss-free balancing mechanism</strong>: by adjusting a non-differentiable routing bias \(b_i\) only during Top-k selection (lowering \(b_i\) for overloaded experts and raising it for underloaded ones) while keeping gating weights \(s_i\) untouched, load balancing is achieved without polluting language-modeling gradients.
   </p>
 </section>
 

@@ -29,9 +29,9 @@ COURSE.registerEn({
 </table>
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: training is like "writing the recipe into the chef's head once," while inference is "serving dishes in a restaurant" —
-    serving speed depends on the kitchen assembly line (batching) rather than the recipe itself; everything in this lecture is about serving speed and cost.<br />
-    <strong>Intuition to build in this lecture</strong>: the decode stage barely uses compute — almost all the time goes into <em>reading weights out of VRAM</em>.<br />
+    <strong>Core bottleneck</strong>: autoregressive inference splits into compute-bound <strong>Prefill</strong> (processing the prompt in parallel) and memory-bandwidth-bound <strong>Decode</strong> (generating one token per step).
+    Serving throughput and latency depend on continuous batching, KV Cache memory management, and weight/activation quantization.<br />
+    <strong>Key takeaway</strong>: during Decode, arithmetic intensity is very low; almost all latency is spent <em>streaming model weights and the KV Cache from HBM into compute units</em>.<br />
     <strong>By the end, you can answer</strong>: why do temperature and top-p change output style? Why isn't serving 32 concurrent requests much slower than serving 1? Why does switching accounts invalidate the cache?
   </p>
 </section>

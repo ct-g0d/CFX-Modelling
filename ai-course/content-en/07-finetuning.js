@@ -18,9 +18,9 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: pretraining is like "finishing university," fine-tuning is "onboarding training," and alignment is "doing things by company rules";
-    LoRA is <em>not reprinting the whole book, just sticking a few notes in it</em> — the book's original content stays fixed, the notes change how you read it.<br />
-    <strong>The intuition to build</strong>: first decide whether you lack <em>knowledge</em> or <em>behavior</em>; knowledge → retrieval first; behavior → fine-tuning.<br />
+    <strong>Core distinction</strong>: pretraining builds general representations and world knowledge; supervised fine-tuning (SFT) aligns instruction following and output formatting; preference alignment (DPO / PPO / GRPO) optimizes response quality and safety.
+    LoRA (Low-Rank Adaptation) freezes pretrained weights \(W_0\) and trains only low-rank residual matrices \(\Delta W = BA\) (\(r \ll d\)), drastically reducing optimizer state memory.<br />
+    <strong>Engineering rule</strong>: distinguish whether the gap is <em>domain knowledge</em> or <em>output behavior</em> — use retrieval (RAG) for knowledge gaps and fine-tuning for behavioral/format changes.<br />
     <strong>What you can answer afterwards</strong>: what data do SFT, DPO, and GRPO each need? Why can DPO skip the reward model?
   </p>
 </section>
@@ -261,7 +261,7 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
   <ul>
     <li>When \(\pi_\theta(y \mid x) > \pi_{\text{ref}}(y \mid x)\), ratio > 1, log > 0, so \(\hat{r}_\theta > 0\): the new model is <strong>more willing</strong> than the frozen base to say \(y\), automatically a <strong>positive reward</strong>;</li>
     <li>When \(\pi_\theta(y \mid x) < \pi_{\text{ref}}(y \mid x)\), ratio < 1, log < 0, so \(\hat{r}_\theta < 0\): the new model deliberately suppresses \(y\), automatically a <strong>negative penalty</strong>;</li>
-    <li>Temperature \(\beta\) is a sensitivity knob: larger \(\beta\) makes the reward/penalty for deviating from baseline more dramatic.</li>
+    <li>KL penalty coefficient \(\beta\) controls the strength of the implicit constraint against deviating from the reference policy \(\pi_{\mathrm{ref}}\): larger \(\beta\) penalizes distribution shift more strongly.</li>
   </ul>
   <p>
     <strong>This is DPO's key insight</strong>:

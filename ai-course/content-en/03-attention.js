@@ -11,61 +11,54 @@ COURSE.registerEn({
   body: String.raw`
 <p class="lead">
   <strong>Attention</strong> is the layer in a Transformer that actually does the work.
-  This lecture starts with "looking something up in a library" and takes apart single-head attention, multi-head attention (MHA), causal masks,
+  This lecture derives single-head attention, multi-head attention (MHA), causal masks,
   and rotary position encoding (RoPE), which almost every modern model now uses.
   The scaling factor's square root gets a step-by-step proof here; the code section walks through a pure PyTorch implementation line by line.
   By the end you can write one layer of causal multi-head attention yourself and say what every dimension is doing.
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Everyday analogy: the library call slip (the essence of Q, K, V)</h4>
+  <h4><span class="ic">✓</span>Core mechanism: Q, K, V linear projections and soft retrieval</h4>
   <p>
-    Beginners are often confused by the three matrices \(Q, K, V\). Each maps to something very concrete:
-    <strong>picture yourself walking into a library to do research:</strong>
+    Self-attention projects the same input representation \(X \in \mathbb{R}^{T \times d}\) through three learned weight matrices \(W_Q, W_K, W_V\) into three distinct roles:
   </p>
   <ul>
-    <li><strong>Query (query vector \(q\))</strong>: your <strong>search keywords</strong> in your head (say "chain rule of calculus");</li>
-    <li><strong>Key (key vector \(k\))</strong>: the <strong>catalog entry and labels</strong> on the spine of every book on the shelf;</li>
-    <li><strong>Value (value vector \(v\))</strong>: the <strong>actual body of knowledge</strong> carried inside each book.</li>
+    <li><strong>Query (vector \(q\))</strong>: the retrieval feature vector emitted by the current position to query all visible context positions;</li>
+    <li><strong>Key (vector \(k\))</strong>: the indexing feature vector exposed by each position, dot-producted with \(q\) to compute compatibility;</li>
+    <li><strong>Value (vector \(v\))</strong>: the semantic content vector carried by each position, aggregated according to the normalized attention weights.</li>
   </ul>
   <p>
-    <strong>The process has three steps:</strong>
-    first compare your question \(q\) against every spine label \(k\) for similarity (dot product \(q \cdot k\));
-    second, use the match quality to compute how much attention weight to put on each book (softmax normalization);
-    third, gather and carry away the knowledge \(v\) from each book by those weights (weighted sum \(\sum a_i v_i\)).
-    Write those three steps as math and you have the attention formula.
+    <strong>Three-step computation:</strong>
+    first, compute inner products \(q \cdot k\) to obtain unnormalized attention logits;
+    second, scale and apply Softmax to produce normalized probability weights \(\alpha_i \in (0, 1)\) summing to 1;
+    third, compute the weighted sum \(\sum_i \alpha_i v_i\) to form the context-aggregated output representation.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Intuition first: attention output is mixing paint to a recipe</h4>
+  <h4><span class="ic">✓</span>Geometric property: attention output is a convex combination of Values</h4>
   <p>
-    <strong>One-line intuition</strong>: attention's output is a weighted average of the values, with nonnegative weights summing to 1 —
-    like mixing paint to a recipe: 8 scoops red plus 4 scoops yellow only yields a color between the two; you cannot produce a third color outside the recipe.
-    Take the tiniest numeric example: two scalar values \(v_1 = 8\), \(v_2 = 4\), weights \([0.75, 0.25]\),
-    output \(0.75 \times 8 + 0.25 \times 4 = 6 + 1 = 7\) — always between 4 and 8.
+    <strong>Core property</strong>: because Softmax weights satisfy \(\alpha_i \ge 0\) and \(\sum_i \alpha_i = 1\), the attention output always lies inside the <strong>convex hull</strong> spanned by the Value vectors.
+    With two scalar values \(v_1 = 8\), \(v_2 = 4\) and weights \([0.75, 0.25]\),
+    the output is \(0.75 \times 8 + 0.25 \times 4 = 6 + 1 = 7\) — strictly inside \([4, 8]\).
   </p>
   <p>
-    <strong>LLM payoff</strong>: this defines attention's capability boundary — it can only interpolate inside the values' convex hull (retrieval and focusing),
-    and cannot invent a new direction outside that hull; genuinely new features must be built by the later MLP and projection layers.
-    Same when reading an attention map: a row near one-hot means "almost verbatim copying one position," near-uniform means "averaging everyone."
-    The scaling theorem below just answers: when scores are uncontrolled, this "recipe" degenerates into copying only one source.
+    <strong>Architectural implication</strong>: a single attention layer can only linearly interpolate and route existing Value representations; nonlinear feature synthesis requires the subsequent MLP and output projection \(W_O\).
+    On an attention map, a near-one-hot row indicates sharp focus on one token, while a near-uniform row indicates global averaging.
+    The variance-scaling factor \(1/\sqrt{d_k}\) below prevents large dot products from saturating Softmax into a degenerate one-hot distribution.
   </p>
 </section>
 
 <h3>1. Scaled dot-product attention</h3>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">💡</span>Notation bridge: everyday intuition for Q, K, V</h4>
-  <p>
-    Before reading the attention formula, map \(Q, K, V\) onto the familiar "library retrieval" scene:
-  </p>
+  <h4><span class="ic">💡</span>Notation summary: Q, K, V matrices and dimensions</h4>
   <ul>
-    <li><strong>\(Q\) (query vector)</strong>: "what I want to find" — the question keywords emitted by the current token;</li>
-    <li><strong>\(K\) (key vector)</strong>: "each book's index label" — the identity tag each token in the library carries, dot-producted with \(Q\) to measure similarity;</li>
-    <li><strong>\(V\) (value vector)</strong>: "each book's real text" — the actual content extracted and weighted into a new representation after a match;</li>
-    <li><strong>Matrix multiply \(QK^T\)</strong>: \(K^T\) is the matrix transpose you learned in high school (rows become columns, so \((T \times d_k) \times (d_k \times T) = T \times T\) aligns). Physically it computes a <strong>pairwise relevance score table</strong> among all tokens in the sequence at once;</li>
-    <li><strong>\(\mathrm{softmax}(\cdot)\)</strong>: turns each row's arbitrary-magnitude scores into a probability distribution summing strictly to \(100\%\); multiplying by \(V\) then does a <strong>weighted-average fusion</strong> of the text content by similarity.</li>
+    <li><strong>\(Q\) (Query matrix)</strong>: retrieval vectors projected from the current sequence;</li>
+    <li><strong>\(K\) (Key matrix)</strong>: indexing vectors for each visible token, inner-producted with \(Q\) to measure compatibility;</li>
+    <li><strong>\(V\) (Value matrix)</strong>: content vectors aggregated according to the normalized attention weights;</li>
+    <li><strong>Matrix multiply \(QK^T\)</strong>: transposes \(K\) so \((T \times d_k) \times (d_k \times T) = T \times T\), computing the full matrix of pairwise <strong>attention logits</strong> across all token positions in one operation;</li>
+    <li><strong>\(\mathrm{softmax}(\cdot)\)</strong>: normalizes each row of attention logits into a probability distribution summing to \(1\); multiplying by \(V\) performs the weighted aggregation of value vectors.</li>
   </ul>
 </section>
 

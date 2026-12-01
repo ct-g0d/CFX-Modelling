@@ -32,10 +32,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: in class, a teacher doesn't just say "the answer is B" — they also say "A is the closest distractor, and C is completely off."
-    That second sentence carries a lot of information. <strong>Distillation means having the student model learn the teacher's "full judgment," not just the final answer.</strong><br />
-    <strong>Intuition to build in this lecture</strong>: distillation = supervised learning using the teacher's outputs as labels + a bit of special loss design;
-    it compresses <em>model size</em>, which is separate from quantization (compressing precision) and pruning (compressing structure).<br />
+    <strong>Core mechanism</strong>: standard supervised training provides only one-hot hard labels, whereas Knowledge Distillation trains a smaller student model to match the teacher's full temperature-scaled Softmax probability distribution (soft targets), transferring inter-class similarity structure ("dark knowledge") in addition to the top-1 answer.<br />
+    <strong>Scope</strong>: distillation compresses <em>model parameter count</em> by changing architecture scale, which is orthogonal to quantization (reducing bit-width) and pruning (removing weights).<br />
     <strong>By the end, you can answer</strong>: why do soft labels carry more information than hard labels? When does distillation fail? Why isn't a bigger teacher always better?
   </p>
 </section>
@@ -215,7 +213,7 @@ This is currently the most common three-stage pipeline for fitting "large-model 
 <p class="bridge">
   <strong>From the previous section</strong>: you know when distillation works and when it doesn't.
   <strong>What this section adds</strong>: turning those conditions into a fill-in-the-blanks recipe you can run.
-  <strong>How to read it</strong>: this is a checklist. Decide first whether you want "same capability at smaller size" or "stronger at the same size," then pick the knobs below.
+  <strong>How to read it</strong>: this is a checklist. Decide first whether you want "same capability at smaller size" or "stronger at the same size," then select the hyperparameters below.
 </p>
 <ol>
   <li><strong>Set the goal first</strong>: do you want "same capability in a smaller model" or "stronger at the same size"? The former is distillation; for the latter, continue pretraining or swap to a better base model.</li>
@@ -230,7 +228,7 @@ This is currently the most common three-stage pipeline for fitting "large-model 
 
 <h3>7. Data factory: how many examples to generate, and how to filter</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: you have the recipe and know which knobs to turn.
+  <strong>From the previous section</strong>: you have the recipe and know which hyperparameters to tune.
   <strong>What this section adds</strong>: the priciest piece of the recipe — where the data comes from, how many examples to make, and how to clean them.
   <strong>How to read it</strong>: keep one line in mind: "the ceiling is set by the data, not the loss function"; the scale estimates that follow double as a budget sheet.
 </p>

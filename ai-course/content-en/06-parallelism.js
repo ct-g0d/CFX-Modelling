@@ -18,9 +18,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a team carrying a big stone. The stone can be split by <em>person</em> (everyone carries a share — data parallelism)
-    or by <em>body part</em> (some carry the left, some the right — tensor parallelism). Different cuts mean very different numbers of shouted instructions (communication).<br />
-    <strong>The intuition to build in this lecture</strong>: parallelism is not "more cards means faster," it is "put the most expensive communication on the fastest connection."<br />
+    <strong>Core dimensions</strong>: distributed training partitions work across three axes — Data Parallelism (DP, splitting mini-batches across replicas with All-Reduce gradient sync), Tensor Parallelism (TP, splitting weight matrices within each layer with per-layer All-Reduce), and Pipeline Parallelism (PP, partitioning layers across stages).<br />
+    <strong>Core systems principle</strong>: scaling efficiency depends on placing high-frequency, latency-sensitive collectives (such as TP) on fast intra-node interconnects (NVLink / ICI) while reserving slower inter-node links for communication that overlaps with compute (DP/FSDP).<br />
     <strong>What you can answer afterwards</strong>: why tensor parallelism usually has to stay inside one machine? What do JAX's three lines of Mesh code declare?
   </p>
 </section>

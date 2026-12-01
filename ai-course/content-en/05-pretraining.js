@@ -32,8 +32,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: pretraining is "doing problems over and over, checking answers, fixing mistakes" hundreds of thousands of times.<br />
-    This lecture is about <em>how to fix mistakes fast and steadily</em> (optimizer, learning rate, precision), and where mistakes are most likely to blow things up.<br />
+    <strong>Core concept</strong>: pretraining optimizes a next-token prediction cross-entropy objective over trillions of unlabeled tokens across hundreds of thousands of stochastic gradient steps.<br />
+    This lecture covers optimizer dynamics (AdamW), learning-rate schedules (warmup + cosine decay), mixed precision (BF16/FP16), and diagnosing training instabilities (loss spikes and gradient explosion).<br />
     <strong>What you can answer afterwards</strong>: what to do when loss jumps from 2.1 to 3.6? Why train in bf16 rather than fp16? Why an individual cannot pretrain a 7B model?
   </p>
 </section>

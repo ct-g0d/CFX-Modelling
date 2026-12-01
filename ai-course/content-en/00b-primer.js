@@ -6,258 +6,238 @@ COURSE.registerEn({
 
   title: "Primer",
 
-  tags: ["Beginner", "Must read", "Intuition first", "Karpathy style"],
+  tags: ["Beginner", "Must read", "Core concepts", "Karpathy style"],
 
   body: String.raw`
 <p class="lead">
-  This lecture covers just three things: how a model turns text into scores, how scores become probabilities, and how mistakes turn into progress.
-  No code, no formula derivations, no hand calculations — just everyday language and real-life analogies.
-  All the runnable code and step-by-step arithmetic live in Appendix F, the quick-reference appendix. Here we only build the intuition.
+  This lecture covers the core training and inference pipeline: how a model maps text to token IDs and unnormalized logits, converts logits into a probability distribution via Softmax, and updates its parameters via cross-entropy loss and backpropagation.
+  Runnable code and numerical walkthroughs live in Appendix F; here we establish the exact concepts, inputs, outputs, and failure modes.
 </p>
 
 <h3>1. First, watch one full LLM request: what problem does each step solve?</h3>
 <p>
-  Think of the whole course as one observable pipeline. You send the model a prompt. It does not "understand" the text directly.
-  Instead it goes through splitting, looking things up, computing, picking a word, and appending it to write again. Every later section just explains one gear in this pipeline.
+  View the course as a single end-to-end dataflow pipeline. When you send a prompt to a language model, it processes text through five sequential stages: tokenization, embedding lookup, forward pass through Transformer layers, probability sampling, and autoregressive decoding. Every subsequent module examines one stage of this pipeline in detail.
 </p>
 <table class="tbl small">
   <thead><tr><th>What the user sees</th><th>What happens inside the model</th><th>Where this course covers it</th><th>Engineering issue to remember first</th></tr></thead>
   <tbody>
-    <tr><td>You type a sentence</td><td>Text is cut into IDs</td><td>02 · Tokenization</td><td>Context length and cost depend on the number of IDs</td></tr>
-    <tr><td>The model reads the context</td><td>IDs become vectors, then pass through layer after layer</td><td>03–04 · Attention / Transformer</td><td>Which pieces can read each other, and where VRAM goes</td></tr>
-    <tr><td>The model offers candidates</td><td>Scores turn into how likely each next word is</td><td>01 / 08 · Probability / Inference</td><td>Why temperature and sampling change the style of the answer</td></tr>
-    <tr><td>The model keeps writing</td><td>New words are appended to the context, looping until it stops</td><td>08 / 19 · Serving / Agents</td><td>Latency, caching, tool calls, and retries on failure</td></tr>
-    <tr><td>You judge whether it really improved</td><td>Fixed task sets and metrics compare outputs</td><td>09 / 20 · Evaluation / Safety</td><td>You cannot take the model's word that it is done</td></tr>
+    <tr><td>You type a sentence</td><td>Text is split into discrete token IDs</td><td>02 · Tokenization</td><td>Context window capacity and token billing scale with token count</td></tr>
+    <tr><td>The model reads the context</td><td>Token IDs map to dense embedding vectors and pass through Attention + FFN layers</td><td>03–04 · Attention / Transformer</td><td>KV Cache and activation memory scale with sequence length</td></tr>
+    <tr><td>The model offers candidates</td><td>Output logits are normalized via Softmax into a next-token probability distribution</td><td>01 / 08 · Probability / Inference</td><td>Temperature and sampling filters (top-k / top-p) reshape distribution entropy</td></tr>
+    <tr><td>The model keeps writing</td><td>Each sampled token is appended to the context for the next autoregressive step until EOS</td><td>08 / 19 · Serving / Agents</td><td>Time-to-first-token (TTFT), KV Cache reuse, tool calls, and retry logic</td></tr>
+    <tr><td>You judge whether it improved</td><td>Outputs are measured on fixed benchmarks and objective metrics</td><td>09 / 20 · Evaluation / Safety</td><td>Never rely on model self-evaluation; use reproducible, leak-free metrics</td></tr>
   </tbody>
 </table>
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Real-world trace: typing one sentence into ChatGPT or Claude</h4>
+  <h4><span class="ic">✓</span>Real-world trace: typing one sentence into an LLM</h4>
   <p>
-    Suppose you type <code>"The capital of France is"</code>. Five steps happen immediately under the hood:
-    <strong>1. Split</strong> into 5 numeric IDs (tokens);
-    <strong>2. Look up and run through layers</strong> to turn that context into a vector;
-    <strong>3. Score (logits)</strong> every word in a ~100,000-word vocabulary (say <code>"Paris"</code> gets 9.2, <code>"Lyon"</code> gets 4.1, <code>"the"</code> gets 2.0);
-    <strong>4. Turn scores into probabilities</strong> so <code>"Paris"</code> takes roughly 99.2%;
-    <strong>5. During training, score the mistake</strong> — if an untrained model only gave <code>"Paris"</code> 10%, it receives a heavy penalty and works backward to nudge weights so <code>"Paris"</code> scores higher next time.
-    The entire rest of this course simply zooms into each of those five steps.
+    Suppose you input <code>"The capital of France is"</code>. Five operations execute under the hood:
+    <strong>1. Tokenization</strong> splits the prompt into 5 integer token IDs;
+    <strong>2. Embedding lookup &amp; forward pass</strong> maps those IDs to vectors and transforms them through \(L\) Transformer blocks into a hidden state;
+    <strong>3. Output projection (logits)</strong> assigns an unnormalized real-valued score (logit) to every token in the ~100,000-token vocabulary (e.g., <code>"Paris"</code> = 9.2, <code>"Lyon"</code> = 4.1, <code>"the"</code> = 2.0);
+    <strong>4. Softmax normalization</strong> converts logits into probabilities summing to 1, giving <code>"Paris"</code> roughly 99.2%;
+    <strong>5. Cross-entropy loss &amp; backpropagation (during training)</strong> — if an untrained model assigns <code>"Paris"</code> only 10% probability, cross-entropy loss imposes a high negative log-likelihood loss (\(-\ln 0.1 \approx 2.30\)), and backpropagation computes parameter gradients to increase <code>"Paris"</code>'s logit on future steps.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>A math-free check to do first</h4>
+  <h4><span class="ic">✓</span>A math-free baseline check to run first</h4>
   <p>
-    Pick any model you use often. Record four runs of the same prompt: <strong>short context, long context, low temperature, high temperature</strong>. Note the input ID count, output ID count, elapsed time, and whether a retry was needed.
-    These four numbers connect later to splitting, caching, sampling, and evaluation. Keep the ledger first, then look at the details — that way you are not floating in the air.
+    Pick any model you use regularly and record four runs of the same prompt: <strong>short context, long context, low temperature, high temperature</strong>. Log four numbers: input token count, output token count, end-to-end latency, and whether a retry was required.
+    These four measurements map directly to tokenization efficiency, KV Cache memory, sampling variance, and evaluation reliability.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>How to read it the first time</h4>
+  <h4><span class="ic">✓</span>How to read this module</h4>
   <p>
-    On the first pass, read only the main text and skip every collapsible block marked optional. Take one sentence away from each section: what this gear does, why it must exist, what goes in, what comes out, and what it looks like when it breaks.
-    Hands-on work and arithmetic are not in this lecture — go to Appendix F on the second pass.
+    On a first pass, read the main sections and skip collapsible blocks marked Optional. For each stage, verify you can state five things: its mathematical role, why it is necessary, its input tensor/data, its output, and its primary failure mode.
   </p>
   <p>
-    When you finish, you should be able to explain five things in your own words:
-    <strong>(1)</strong> why you have to count backwards, downstream before upstream;
-    <strong>(2)</strong> why a number split onto two paths contributes by adding, not overwriting;
-    <strong>(3)</strong> why the model outputs likelihoods rather than one definite word;
-    <strong>(4)</strong> why more wrong answers mean a bigger penalty, and wild guesses get punished harder;
-    <strong>(5)</strong> why step size decides whether training stays steady, bounces sideways, or flies off.
+    By the end of this lecture, you should be able to explain five core principles:
+    <strong>(1)</strong> why backpropagation must traverse the computation graph in reverse topological order (downstream before upstream);
+    <strong>(2)</strong> why a node with multiple downstream branches must accumulate (sum) incoming gradients rather than overwrite them;
+    <strong>(3)</strong> why language models output a probability distribution over the vocabulary rather than a single deterministic word;
+    <strong>(4)</strong> why cross-entropy loss penalizes confident wrong predictions logarithmically;
+    <strong>(5)</strong> why the learning rate determines whether gradient descent converges, oscillates, or diverges into <code>NaN</code>.
   </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Conclusion first: three sentences for the first pass</h4>
+  <h4><span class="ic">✓</span>Key takeaways: three rules first</h4>
   <p>
-    First: the penalty is a single total, and more wrong answers make it higher.
-    Second: when one number flows into two branches at once, its total effect is the sum of the two contributions.
-    Third: counting must run backwards — finish downstream before you touch upstream.
-    Collapsible blocks marked optional are for the second pass; skipping them still leaves the later sections connected.
+    First, the loss function outputs a single scalar measuring prediction error; lower loss means higher probability assigned to the ground-truth token.
+    Second, when one variable feeds multiple downstream branches in a computation graph, its total gradient is the sum of the gradients returned by all branches.
+    Third, backpropagation must execute in reverse topological order: a node can propagate gradients upstream only after all of its downstream dependencies have finished.
   </p>
 </section>
 
-<h3>2. The big picture: from a piece of text to one fine-tuning run</h3>
+<h3>2. The big picture: from input text to parameter update</h3>
 <div class="flow">
   <div class="nd">Natural language</div><div class="ar">→</div>
-  <div class="nd">Sequence of IDs</div><div class="ar">→</div>
-  <div class="nd">Vector lookup</div><div class="ar">→</div>
-  <div class="nd hi">Network compute</div><div class="ar">→</div>
-  <div class="nd">Raw scores</div><div class="ar">→</div>
-  <div class="nd">Turned into probabilities</div><div class="ar">→</div>
-  <div class="nd">Penalty computed</div><div class="ar">→</div>
-  <div class="nd hi">Count backwards</div><div class="ar">→</div>
-  <div class="nd">Small adjustment</div>
+  <div class="nd">Token ID sequence</div><div class="ar">→</div>
+  <div class="nd">Embedding lookup</div><div class="ar">→</div>
+  <div class="nd hi">Forward pass</div><div class="ar">→</div>
+  <div class="nd">Logits</div><div class="ar">→</div>
+  <div class="nd">Softmax probabilities</div><div class="ar">→</div>
+  <div class="nd">Cross-entropy loss</div><div class="ar">→</div>
+  <div class="nd hi">Backpropagation (gradients)</div><div class="ar">→</div>
+  <div class="nd">Optimizer step</div>
 </div>
 <p>
-  This whole course takes that chain apart. Every new term you meet later is just a specific way of doing one box on this pipeline.
-  The order matters more than the names: split first, then compute, then score, then turn into probabilities, then penalize, then adjust backwards.
+  This entire course unpacks that nine-step pipeline. Every architecture variant or optimization technique in later modules modifies or accelerates one box in this chain.
+  Keep the dataflow order clear: tokenize, embed, compute forward pass, project to logits, normalize via Softmax, evaluate cross-entropy loss, backpropagate gradients, and update parameters with an optimizer.
 </p>
 
-<h3>3. The core intuition: the bill, the split, and counting backwards</h3>
+<h3>3. The computation graph and three rules of backpropagation</h3>
 <p>
-  Imagine training as a teacher marking homework. The model hands in an answer, and the teacher gives one total penalty.
-  A smaller penalty means a more accurate answer; a bigger one means more mistakes. That total is the number every later section tries to push down.
+  Training minimizes a scalar objective called the <strong>loss function</strong> (\(\mathcal{L}\)). Given input tokens and ground-truth targets, the forward pass computes \(\mathcal{L}\): smaller \(\mathcal{L}\) means the predicted distribution is closer to the target. To reduce \(\mathcal{L}\), we compute the partial derivative (<strong>gradient</strong>) of \(\mathcal{L}\) with respect to every trainable parameter \(\theta\). <strong>Backpropagation</strong> computes all parameter gradients in one backward sweep over the <strong>computation graph</strong>, governed by three strict rules:
 </p>
 <ul>
-  <li><strong>Splits add up.</strong> Picture a water pipe that forks into two smaller pipes in the middle.
-    The effect of a change upstream on downstream equals the sum of the changes in the two small pipes.
-    If you record only one, you miss the other pipe's contribution. It is the same when one number is shared by two paths in training: you must add the two backwards-pass contributions, not overwrite one with the other.</li>
-  <li><strong>You must count backwards.</strong> Picture working out a class grade: first collect each group's score, then compute the whole class's score.
-    Training works the same way — learn the downstream bill first, then go back and decide how much blame upstream carries. Reverse the order and upstream gets an incomplete bill.</li>
-  <li><strong>The graph cannot have loops.</strong> If the computation contains a loop, values wait on each other forever and never finish.
-    What looks like a loop is actually implemented by unrolling each step into its own copy, and the unrolled version is still a one-way chain.</li>
+  <li><strong>Branch gradients sum (multivariable chain rule).</strong> When a node \(x\) feeds two or more downstream paths (such as a residual/skip connection or a weight shared across positions), perturbing \(x\) affects \(\mathcal{L}\) through every path simultaneously. By the multivariable chain rule, \(\frac{\partial \mathcal{L}}{\partial x}\) equals the sum of the partial derivatives returned by each downstream branch. In code, gradients must be accumulated (<code>+=</code>), never overwritten (<code>=</code>).</li>
+  <li><strong>Traverse in reverse topological order.</strong> Each node's local derivative must be multiplied by the upstream gradient \(\frac{\partial \mathcal{L}}{\partial y}\) arriving from its outputs. A node cannot propagate gradients to its inputs until every downstream node that depends on it has finished computing and returning its gradient contribution.</li>
+  <li><strong>The computation graph must be a Directed Acyclic Graph (DAG).</strong> If the graph contained a cycle, node evaluation and differentiation would form a circular dependency that never terminates. Iterative structures (such as RNNs or autoregressive decoding) are represented in the computation graph by <strong>unrolling</strong> each time step into its own distinct node copy, preserving a strictly one-way acyclic graph.</li>
 </ul>
 <p>
-  Input: every adjustable knob in the model plus the input text. Output: how much each knob affects the total penalty.
-  Broken version: if a split records only one path, the adjustment is skewed; if the order is reversed, upstream gets an incomplete bill.
+  Input: all trainable parameters \(\theta\) and the current batch of token IDs and targets. Output: the gradient \(\nabla_\theta \mathcal{L}\) for every parameter.
+  Failure mode: overwriting instead of accumulating at a branch drops part of the gradient and skews parameter updates; violating reverse topological order passes incomplete gradients upstream.
 </p>
 
-<div class="acc" data-t="Optional · Second pass: the strict version of branch-summing and backward order" data-badge="Optional">
+<div class="acc" data-t="Optional · Second pass: engineering implementation of gradient accumulation and reverse order" data-badge="Optional">
   <div class="acc-body">
     <p>
-      Read this part on the second pass. Branch-summing means: when one quantity affects several downstream paths, its effect on the total penalty is the sum of each path's contribution.
-      Going backwards means: a position can be processed only after all of its downstream positions are done.
-      In real frameworks, the first corresponds to accumulating instead of overwriting, and the second to visiting in reverse order. On the first pass, the pipe and grade-collecting analogies are enough.
+      In modern autograd frameworks (such as PyTorch), these two rules map directly to two mechanisms:
+      (1) <strong>Gradient accumulation</strong> — tensor <code>.grad</code> buffers use additive semantics (<code>+=</code>) during <code>loss.backward()</code>, which naturally handles multi-branch summing and is why you must call <code>optimizer.zero_grad()</code> before each new step;
+      (2) <strong>Reverse topological traversal</strong> — the forward pass records operation dependencies in a DAG, and <code>backward()</code> executes vector-Jacobian products (VJPs) strictly in reverse topological order.
     </p>
   </div>
 </div>
 
-<h3>4. Why the order cannot be reversed</h3>
+<h3>4. Why the topological order cannot be reversed</h3>
 <p>
-  The forward pass is like cooking in order: prep, chop, into the pan, plate up — one step after another.
-  The backward pass is counting backwards: first you learn the dish is too salty, then you ask whether it was the salt or the soy sauce.
-  Only after downstream blame is split correctly can upstream get its right share.
-  So the implementation always fixes the order first and then walks backwards. How you fix the order does not matter; what matters is not jumping the gun.
+  The forward pass and backward pass have opposite data dependencies. The forward pass evaluates nodes sequentially from inputs through linear layers, nonlinearities, and normalizations to produce the scalar loss \(\mathcal{L}\). The backward pass starts at \(\mathcal{L}\) (with \(\frac{\partial \mathcal{L}}{\partial \mathcal{L}} = 1\)) and applies the chain rule in reverse.
 </p>
 <p>
-  Failure mode: if you rush the update upstream before downstream is fully collected, the upstream adjustment is wrong and training circles the same spot for a long time.
+  If an intermediate activation \(h\) feeds two downstream nodes \(y_1, y_2\), its gradient is \(\frac{\partial \mathcal{L}}{\partial h} = \frac{\partial \mathcal{L}}{\partial y_1}\frac{\partial y_1}{\partial h} + \frac{\partial \mathcal{L}}{\partial y_2}\frac{\partial y_2}{\partial h}\). Only after both \(y_1\) and \(y_2\) finish returning their terms can \(h\) propagate the complete gradient to earlier layers.
+  Failure mode: triggering a node's backward rule before all downstream consumers have reported produces truncated gradients, causing parameter updates to move in the wrong direction and stalling convergence.
 </p>
 
-<h3>5. A handwritten toy engine and an industrial framework are the same thing</h3>
+<h3>5. A minimal scalar autograd engine and industrial frameworks share the same core</h3>
 <p>
-  In teaching, you write a minimal computation graph in a few dozen lines: each node remembers its own value,
-  addition passes the incoming gradient straight back, multiplication passes it back scaled by the value on the other side, and the backward pass calls each rule in reverse.
-  Mainstream frameworks do the same thing — they just pack thousands of numbers into one block and use hardware parallelism to make it fast.
-  Understand pipe-splitting and backward grade-collecting, and you understand the shared core of both.
+  In a minimal educational autograd engine (such as Karpathy's micrograd), each node in the computation graph stores a scalar value <code>data</code>, its gradient <code>grad</code>, and a local <code>_backward</code> closure. Addition distributes the incoming gradient unchanged (local derivative \(1\)); multiplication scales the incoming gradient by the other operand's value. Calling backward topologically sorts the DAG and invokes each node's <code>_backward</code> in reverse order.
 </p>
 <p>
-  Exactly how to write that toy engine, what every line does, and how to check it computes correctly are all in the Appendix F quick-reference appendix.
-  This lecture does not ask you to open the code — knowing the inputs, outputs, and correspondence is enough.
+  Industrial frameworks (PyTorch, JAX) implement the exact same mathematical algorithm. The difference is purely systems engineering: they pack millions of scalars into multi-dimensional tensors and execute batched matrix multiplications (GEMM) on parallel GPU/TPU hardware.
+  The full implementation and numerical gradient-checking walkthrough are in Appendix F.
 </p>
 
-<h3>6. From scores to probabilities to penalty</h3>
+<h3>6. From logits to Softmax probabilities to cross-entropy loss</h3>
 <p>
-  The last layer gives each candidate word a raw score, which can be high or low and is not a probability.
-  Then scores become probabilities: a bigger gap in scores means a bigger gap in probabilities; adding or subtracting the same amount from all scores changes nothing.
-  Finally, look at how much probability the correct answer got: more means a smaller penalty, less means a bigger one.
+  The final linear projection (LM Head) outputs a real-valued score called a <strong>logit</strong> \(z_i \in (-\infty, +\infty)\) for each token in the vocabulary. Because logits can be negative and do not sum to 1, they cannot be interpreted directly as probabilities.
 </p>
 <p>
-  Two small numbers give you the feel: if the correct answer gets half the probability, the penalty for that step is about 0.69;
-  if it gets only one percent, the penalty is about 4.61. The wilder the miss, the harder the punishment.
-  When the correct answer's probability approaches zero, the penalty gets huge, which forces training to push that word's score up.
+  <strong>Softmax</strong> converts the logit vector into a valid probability distribution: \(p_i = \frac{e^{z_i}}{\sum_j e^{z_j}}\). It has two key properties: (1) it is monotonic and sensitive to logit differences — larger gaps between logits produce exponentially larger probability ratios; (2) it is shift-invariant — adding or subtracting a constant \(c\) from every logit leaves all probabilities unchanged (implementations subtract \(\max_j z_j\) before exponentiating to prevent floating-point overflow).
 </p>
 <p>
-  Input: a whole row of scores plus the position of the correct answer. Output: one penalty number and which way each score should move.
-  Broken version: the ones that should be pulled up are not, the ones that should be pushed down are not, and the model repeats the same mistake next time.
+  Finally, <strong>cross-entropy loss</strong> (negative log-likelihood) measures how well the predicted distribution matches the ground-truth next token: \(\mathcal{L} = -\ln P(y_{\text{true}})\). Two reference anchors build intuition: if the ground-truth token receives \(P = 0.5\), the loss is \(-\ln(0.5) \approx 0.693\); if it receives only \(P = 0.01\), the loss jumps to \(-\ln(0.01) \approx 4.605\). As \(P \to 0\), the loss grows without bound, driving the gradient to push the target token's logit up and competing logits down.
 </p>
 <p>
-  The exact conversion from scores to probabilities and a full three-candidate example are in Appendix F. Here just remember the relationship between scores, probabilities, and penalty.
+  Input: a vocabulary-length vector of logits and the ground-truth token index. Output: the scalar cross-entropy loss and the gradient with respect to logits (\(\mathbf{p} - \mathbf{y}\)).
+  A complete three-candidate numerical walkthrough is in Appendix F.
 </p>
 
-<h3>7. Step size decides whether you walk steadily, bounce, or fly off</h3>
+<h3>7. Learning rate decides whether optimization converges, oscillates, or diverges</h3>
 <p>
-  Adjusting parameters is like walking down a mountain in fog to find the lowest point: glance at the slope under your feet, take a step, glance again, take another.
-  The slope tells you the direction; step size decides your fate.
+  Once gradients \(\nabla_\theta \mathcal{L}\) are computed, standard <strong>gradient descent</strong> updates parameters in the negative gradient direction: \(\theta_{\text{new}} = \theta_{\text{old}} - \eta \nabla_\theta \mathcal{L}\). The gradient gives the direction of steepest descent; the <strong>learning rate</strong> (\(\eta\)) sets the step size.
 </p>
 <table class="tbl small">
-  <thead><tr><th>Step</th><th>What you see</th><th>What it is like</th></tr></thead>
+  <thead><tr><th>Learning rate regime</th><th>Observed training behavior</th><th>Mathematical cause</th></tr></thead>
   <tbody>
-    <tr><td>Small step</td><td>Slowly approach the lowest point — steady but slow</td><td>Tiny steps down the hill</td></tr>
-    <tr><td>Edge-of-a-cliff step</td><td>Bounce back and forth across the lowest point, never settling</td><td>A stride that exactly clears the valley</td></tr>
-    <tr><td>Big step</td><td>Each step goes further and you fly off; the score becomes an outlier</td><td>Missing a step and falling</td></tr>
+    <tr><td>Too small</td><td>Loss decreases monotonically but converges very slowly</td><td>Update magnitude is tiny relative to distance to the minimum</td></tr>
+    <tr><td>Critical / borderline</td><td>Loss oscillates back and forth across the minimum without settling</td><td>Single update overshoots the local curvature trough to the opposite side</td></tr>
+    <tr><td>Too large</td><td>Loss diverges rapidly and overflows to <code>NaN</code> / <code>Inf</code></td><td>Step size exceeds the local quadratic stability bound, causing gradient explosion</td></tr>
   </tbody>
 </table>
 <p>
-  Real training terrain is much steeper in some directions than others: a step that is fine here is already too big in another direction.
-  That is the standard explanation for starting with small steps, warming up slowly, and for logs that look normal and then suddenly spike: you stepped into a very steep direction.
-  The full trajectories of different step sizes in the same valley are in Appendix F for comparison.
+  Neural network loss landscapes are highly anisotropic: curvature (Hessian eigenvalues) varies by orders of magnitude across parameter directions. A learning rate that is safe along flat directions can cause divergence along steep directions. This is why modern LLM training uses <strong>learning rate warmup</strong> (starting with a very small \(\eta\) during early high-curvature steps) followed by cosine decay.
 </p>
 
-<h3>8. Put it together into the full training loop</h3>
+<h3>8. Putting it together: the full training loop</h3>
 <p>
-  All the gears above together make the minimal training loop. In everyday language it is six sentences:
-  grab a batch of data, compute scores, turn them into probabilities and hand out the penalty, clear last time's old bill, work out each knob's blame backwards, then move a small step downhill.
-  Repeat those six sentences and the penalty slowly drops.
+  Combining these components yields the standard six-step training iteration:
+  (1) fetch a mini-batch of input token IDs and target token IDs;
+  (2) run the forward pass to compute logits;
+  (3) apply Softmax and compute cross-entropy loss \(\mathcal{L}\);
+  (4) call <code>optimizer.zero_grad()</code> to clear accumulated gradients from the previous step;
+  (5) call <code>loss.backward()</code> to compute parameter gradients via reverse-mode autodiff;
+  (6) call <code>optimizer.step()</code> to update parameters using the learning rate and gradients.
 </p>
 <p>
-  Input: a batch of input text with the matching correct answers. Output: all knobs, updated.
-  Broken version: an uncleared old bill causes repeated accumulation, or too big a step makes the score fly off.
-  The complete runnable loop is in Appendix F; here just remember the order of the six sentences.
+  Input: a mini-batch of input sequences and ground-truth next-token targets. Output: updated model parameters.
+  Failure modes: forgetting <code>zero_grad()</code> accumulates stale gradients across steps and corrupts the update direction; setting the learning rate too high causes divergence and <code>NaN</code> loss.
 </p>
 
 <section class="blk blk-eco">
   <h4><span class="ic">◈</span>How this connects to industrial-scale training</h4>
   <p>
-    The core of a handwritten toy engine and an industrial framework is the same: compute forward, split blame backward, then adjust in small steps.
-    The only difference is engineering: pack huge numbers of values into blocks, compute them all at once on parallel hardware, and optimize memory and communication so the large model fits.
-    So the analogies in this lecture do not go stale — every speedup and optimization you learn later just saves time or memory on the same chain.
+    A minimal autograd script and a multi-node GPU cluster execute the exact same mathematical loop: forward pass to scalar loss, reverse topological backpropagation to parameter gradients, and optimizer update.
+    Industrial-scale training adds systems engineering around this core — tensor/pipeline/data parallelism, mixed precision (BF16/FP8), FlashAttention, and activation checkpointing — to fit larger models into finite VRAM and maximize hardware utilization.
   </p>
 </section>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Which of these is NOT something that must happen inside every small step of the training loop?</p>
+  <p class="q">Which operation is NOT executed inside every iteration of the standard training loop?</p>
   <ul class="opts">
-    <li>Compute scores in the forward pass</li>
-    <li>Compute the penalty</li>
-    <li data-ok>Manually set an initial value for every parameter and check them one by one</li>
-    <li>Compute blame backwards and update parameters</li>
+    <li>Running the forward pass to compute logits</li>
+    <li>Computing cross-entropy loss</li>
+    <li data-ok>Re-initializing all model parameters to random values</li>
+    <li>Clearing prior gradients, backpropagating, and calling optimizer.step()</li>
   </ul>
   <p class="why">
-    Initial values are set once, before training starts. Inside the loop there is only: get data, compute scores, score the penalty, clear the old bill, count backwards, move a small step.
+    Parameter initialization happens once before training starts. Each training step only runs: batch fetch, forward pass, loss computation, zero_grad(), backward(), and optimizer.step().
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">One number is sent down two downstream paths and they merge into a total penalty. How should that number's position be handled when counting backwards?</p>
+  <p class="q">A variable in the computation graph feeds two downstream branches that both contribute to the final scalar loss. How must backpropagation handle the gradients returning from those two branches?</p>
   <ul class="opts">
-    <li>Record only the path that arrives last</li>
-    <li>Take the larger of the two paths</li>
-    <li data-ok>Add the contributions of the two paths</li>
-    <li>Only compute the left branch and ignore the right one</li>
+    <li>Keep only the gradient from whichever branch finishes last</li>
+    <li>Take the element-wise maximum of the two gradients</li>
+    <li data-ok>Sum (accumulate) the gradients returned by both branches</li>
+    <li>Compute only the primary branch and ignore the secondary branch</li>
   </ul>
   <p class="why">
-    Split effects add up. If the later one overwrites the earlier one, a path is lost and the computed blame is incomplete.
+    By the multivariable chain rule, a node's total derivative with respect to the loss is the sum of the partial contributions from all downstream paths. Overwriting instead of accumulating drops gradient terms and biases updates.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">Why must you wait until all downstream positions are done before computing the current one, when going backwards?</p>
+  <p class="q">Why must backpropagation wait until all downstream consumers of a node have finished before propagating gradients upstream from that node?</p>
   <ul class="opts">
-    <li>To save memory</li>
-    <li data-ok>Otherwise the bill received is incomplete and the blame passed upstream is missing pieces</li>
-    <li>So the hardware can be fully parallel</li>
-    <li>To prevent loops in the graph</li>
+    <li>To reduce peak activation memory during the forward pass</li>
+    <li data-ok>Because the node must accumulate all downstream gradient contributions before passing the complete chain-rule factor upstream</li>
+    <li>So matrix multiplications across different layers can run in parallel</li>
+    <li>To dynamically remove cycles from the computation graph at runtime</li>
   </ul>
   <p class="why">
-    Backward dependencies are the reverse of forward ones. Trigger your own backward pass too early and upstream receives an incomplete bill.
+    Backward dependencies run in reverse topological order. Propagating from a node before all downstream branches report sends an incomplete gradient upstream.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">You forget to clear the old bill between two consecutive training steps, or you set the step size too large. What are you most likely to see?</p>
+  <p class="q">If you forget to call <code>zero_grad()</code> between consecutive steps, or if you set the learning rate too high, what are the most likely symptoms?</p>
   <ul class="opts">
-    <li>Training slows down but the update direction is always more accurate</li>
-    <li>Parameters stop updating and the penalty stays flat</li>
-    <li data-ok>The uncleared bill accumulates again and skews the update; a step too big makes the penalty suddenly spike as an outlier</li>
-    <li>The penalty instantly becomes zero and training is done</li>
+    <li>Training slows down, but the update direction becomes more accurate</li>
+    <li>Parameters stop updating and the loss remains constant</li>
+    <li data-ok>Uncleared gradients accumulate across steps and skew updates; an excessive learning rate causes oscillation or divergence to NaN</li>
+    <li>The loss immediately drops to zero</li>
   </ul>
   <p class="why">
-    Not clearing the old bill adds last time's blame a second time, which pulls the update off course. Too big a step is like missing a step in the fog — you clear the valley and fly off, so a penalty that looked normal in the logs suddenly becomes an outlier. This is exactly the broken version described in section 7.
+    Omitting <code>zero_grad()</code> adds previous steps' gradients into the current step (unless intentionally performing gradient accumulation for a larger effective batch), distorting the update direction. Too large a learning rate overshoots local curvature bounds, causing gradient explosion and <code>NaN</code>/<code>Inf</code> overflow.
   </p>
 </div>
 <h3>9. Three formulas you should be able to derive</h3>

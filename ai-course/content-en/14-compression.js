@@ -34,11 +34,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Entry point for beginners</h4>
   <p>
-    <strong>One-sentence analogy</strong>: compressing a model is like reorganizing a warehouse. You can throw out half the boxes (pruning),
-    print shorter labels on every box (quantization), swap two tall racks for one low wide rack (low-rank factorization),
-    or consolidate goods from two warehouses into one (model merging).<br />
-    <strong>Intuition to build in this lecture</strong>: <em>sparsity is a "parameter metric," not a "speed metric."</em>
-    Emptying half the shelves in a warehouse doesn't make the forklift drive any faster — unless the forklift's manual explicitly says "skip empty slots without stopping."<br />
+    <strong>Core taxonomy</strong>: model compression and merging span four orthogonal techniques — Pruning (zeroing or removing redundant weights/structures), Quantization (reducing numerical bit-width, e.g., FP16 → INT4), Low-Rank Factorization (approximating a dense matrix with two smaller factors), and Model Merging (combining fine-tuned checkpoints in weight space).<br />
+    <strong>Core systems principle</strong>: <em>unstructured sparsity is a parameter-count metric, not a wall-clock speedup metric</em> — unless hardware kernels natively skip zero entries (such as 2:4 structured sparsity on Tensor Cores), zeroed weights still consume memory bandwidth and compute cycles.<br />
     <strong>By the end, you can answer</strong>: why isn't a 90%-sparse model necessarily faster than a dense model on an A100?
     When do you have to run QAT instead of plain PTQ? Why does averaging the weights of two models from different base checkpoints produce pure gibberish?
   </p>
@@ -655,7 +652,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 </p>
 <p>
   The scalar \(\lambda\) typically sits around 0.3–1.0. Push it too high and you overshoot right out of the low-loss basin —
-  outputs turn incoherent rather than resembling any source model. In practice, \(\lambda\) is often <strong>the single knob you actually tune</strong> in a merge sweep.
+  outputs turn incoherent rather than resembling any source model. In practice, \(\lambda\) is often <strong>the primary hyperparameter you sweep</strong> during model merging.
 </p>
 
 <h4>6.3 TIES and DARE: Clean up interference first, then merge</h4>

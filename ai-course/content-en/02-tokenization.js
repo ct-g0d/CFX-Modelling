@@ -18,8 +18,7 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a tokenizer is the knife that breaks a sentence into Lego bricks. Move the blade and the same sentence
-    becomes a different number and shape of bricks.<br />
+    <strong>Core mechanism</strong>: a tokenizer maps raw Unicode text into a sequence of discrete integer token IDs. The vocabulary and merge rules determine the token compression ratio (fertility) for any given text.<br />
     <strong>The intuition to build</strong>: the model cannot see text, only a string of integers. The cut determines cost, context length, and even why the model makes certain dumb mistakes.<br />
     <strong>What you can answer afterwards</strong>: why the same Chinese text is pricier on some models? Why the model cannot count letters in a word? Why the template must match exactly between fine-tuning and inference? Why discretizing audio and tokenizing text are the same kind of thing?
   </p>
@@ -312,7 +311,7 @@ COURSE.registerEn({
 <h3>7. Vocabulary size is a trade-off</h3>
 <p class="bridge">
   <strong>Connecting back:</strong> you have seen how the cut directly changes model behavior.
-  <strong>What this section adds:</strong> the vocabulary-size knob — what each direction costs.
+  <strong>What this section adds:</strong> the vocabulary-size hyperparameter — the engineering trade-offs of increasing or decreasing it.
   <strong>How to read it:</strong> watch only "average segments," the conversion coefficient between length, cost, and context capacity.
 </p>
 <table class="tbl">
@@ -491,13 +490,13 @@ COURSE.registerEn({
     <tr><td>How codebook is learned</td><td>Count frequency, no gradient</td><td>Clustering + backprop, with gradient</td></tr>
     <tr><td>Selection criterion</td><td>Max frequency</td><td>Min distance</td></tr>
     <tr><td>Residual structure</td><td>Unmerged adjacency relations</td><td>Explicit residual vectors</td></tr>
-    <tr><td>Budget knob</td><td>Vocabulary size</td><td>How many codebook layers are enabled</td></tr>
+    <tr><td>Budget hyperparameter</td><td>Vocabulary size</td><td>Number of active codebook layers</td></tr>
     <tr><td>Can it be lossless?</td><td>Yes</td><td>No</td></tr>
     <tr><td>Failure samples</td><td>Random strings, rare names</td><td>High-frequency hiss, reverb tails, percussive transients</td></tr>
   </tbody>
 </table>
 <p>
-  The most thought-provoking row is the budget knob. During audio training, later codebook layers are randomly dropped,
+  The key row is the budget hyperparameter. During audio training, later codebook layers are randomly dropped,
   so one model can run at different bitrate settings. This is the same thing as one vocabulary giving different average segments on different texts.
 </p>
 
@@ -600,7 +599,7 @@ COURSE.registerEn({
   <ul class="opts">
     <li>Inference slows down and overfitting gets easier</li>
     <li data-ok>Fewer IDs for the same text, but both-end parameters grow</li>
-    <li>Penalty is guaranteed to rise</li>
+    <li>Cross-entropy loss is guaranteed to rise</li>
     <li>Special tokens are no longer needed</li>
   </ul>
   <p class="why">

@@ -18,9 +18,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
   <p>
-    <strong>One-sentence analogy</strong>: asking "is AI conscious?" is like asking "is this computer good?" — until you define what "good" means, the question has no answer.
-    The scientific move is to define indicators first, then check whether the system meets them.<br />
-    <strong>Intuition to build in this lecture</strong>: consciousness is not an on/off switch; it is a family of questions, and turning a vague concept into something <em>operationalised</em> is itself a core skill of mathematical training.<br />
+    <strong>Core methodology</strong>: asking whether an AI system is "conscious" without specifying observable criteria is an ill-posed question. Rigorous analysis distinguishes distinct senses of consciousness and maps them to testable architectural and computational indicators.<br />
+    <strong>Key framework</strong>: consciousness is not a binary switch but a cluster of functional and phenomenal properties; operationalizing vague concepts into verifiable indicator properties is the central method of this lecture.<br />
     <strong>After reading, you can answer</strong>: what is the difference between access consciousness and phenomenal consciousness? What is the "indicator properties" approach?
     Why can a model's self-reports never serve as evidence?
   </p>

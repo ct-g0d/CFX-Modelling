@@ -42,7 +42,7 @@ COURSE.registerEn({
 <table class="tbl small">
   <thead><tr><th>Part</th><th>Lectures</th><th>What you get</th></tr></thead>
   <tbody>
-    <tr><td><strong>0 Orientation and primer</strong></td><td>00, P</td><td>What the course is and how to use it; absolute beginners start with <strong>P, the primer</strong>, which strings "score to probability to penalty to backpropagation" into one line</td></tr>
+    <tr><td><strong>0 Orientation and primer</strong></td><td>00, P</td><td>What the course is and how to use it; absolute beginners start with <strong>P, the primer</strong>, which connects logits, Softmax probabilities, cross-entropy loss, backpropagation, and gradient descent into one complete pipeline</td></tr>
     <tr><td><strong>I Foundations</strong></td><td>01-05</td><td>The probabilistic nature of language models (conditional probability, cross-entropy, perplexity), tokenizers and data, attention, Transformer anatomy with parameter and VRAM arithmetic, and the pretraining pipeline</td></tr>
     <tr><td><strong>II Training and inference theory</strong></td><td>06-09</td><td>Data parallelism / FSDP / tensor parallelism, the SFT to DPO to GRPO spectrum, sampling parameters and serving cost, and the research method of evaluation</td></tr>
     <tr><td><strong>III Architecture and systems</strong></td><td>10-15</td><td>The Roofline model and the 6N FLOPs law, data engineering, MoE gating, long-context RoPE extrapolation, compression and quantisation, and inference serving engines</td></tr>

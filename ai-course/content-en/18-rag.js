@@ -19,11 +19,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>One-sentence analogy</strong>: fine-tuning is like <em>memorizing the whole book</em>, retrieval is like <em>bringing the book into the exam and looking things up on the spot</em>.
-    Memorizing is slow, a new edition means re-memorizing, and you cannot tell whether an answer was recalled or invented; flipping is fast, a new edition just swaps pages, and you can cite the page number.<br />
-    <strong>The intuition to build</strong>: RAG's quality is decided by two <em>independent</em> links —
-    "was the right material retrieved" (retrieval) and "was the retrieved material used correctly" (generation).
-    They must be measured separately, or you will spend weeks optimizing the wrong link.<br />
+    <strong>Core trade-off</strong>: parametric fine-tuning encodes knowledge into model weights (high update cost, prone to hallucination, no source attribution), whereas Retrieval-Augmented Generation (RAG) stores knowledge in an external non-parametric index and injects retrieved passages into context at inference time for low-cost updates and verifiable citations.<br />
+    <strong>Decoupled evaluation</strong>: RAG quality depends on two <em>orthogonal</em> stages — retrieval (Recall@k / MRR) and generation (faithfulness / groundedness). Measuring them separately prevents misdiagnosing retrieval failures as generation failures.<br />
     <strong>What you can answer afterwards</strong>: how big should chunks be? Why is BM25 still around?
     When "retrieval metrics look great but answers are bad," what do you check first? How to estimate per-question token cost?
   </p>

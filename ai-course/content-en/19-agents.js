@@ -31,10 +31,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
   <p>
-    <strong>One-sentence analogy</strong>: a single Q&amp;A call is like <em>a consultant who answers one question</em>; an agent is like <em>an intern with a keycard</em> —
-    they look things up, call endpoints, edit files, and retry when something breaks. As capability scales up, <strong>the room for mistakes scales up right alongside it</strong>.<br />
-    <strong>Intuition to build in this lecture</strong>: an agent's complexity does not come from the model; it comes from the <em>loop</em> and <em>side effects</em>.
-    Anything you can write as a fixed workflow should not be an agent — even the teams pushing agents hardest give that exact advice.<br />
+    <strong>Core architecture</strong>: a single LLM call is a stateless input-output mapping, whereas an agent wraps the model in a stateful control loop (Think → Act → Observe) with tool execution, external state mutation, and retry handling — expanding both autonomy and failure blast radius.<br />
+    <strong>Engineering selection rule</strong>: agent complexity stems from <em>stateful loops</em> and <em>external side effects</em>. Any task whose control flow can be specified deterministically should be built as a fixed workflow rather than an autonomous agent.<br />
     <strong>After reading, you can answer</strong>: what five parts must an agent loop have? Why do retries create duplicate side effects?
     When does a multi-agent setup perform <em>worse</em> than a single agent? Why do you need a fixed task set for regression testing?
   </p>

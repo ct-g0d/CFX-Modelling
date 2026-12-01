@@ -15,7 +15,7 @@ COURSE.registerEn({
   The four pairs most often blurred together are
   <span class="t" data-tterm="Perplexity" data-d="Exponential of cross-entropy; measures the average number of candidates, depends on the tokenizer, and cannot be compared directly across models.">perplexity</span> vs. accuracy,
   <span class="t" data-tterm="Prefill" data-d="The stage that runs one parallel forward pass over the whole prompt to populate the KV cache; compute-bound.">prefill</span> vs. decode,
-  <span class="t" data-tterm="LoRA rank" data-d="The rank r of the low-rank update; sets the trainable parameter count and is a separate knob from learning rate.">LoRA rank</span> vs. learning rate, and
+  <span class="t" data-tterm="LoRA rank" data-d="The rank r of the low-rank update; sets the trainable parameter count and is a separate hyperparameter from learning rate.">LoRA rank</span> vs. learning rate, and
   <span class="t" data-tterm="Banked reset" data-d="Saving unused quota to spend later, as opposed to an immediate reset that wipes the balance to zero.">immediate reset</span> vs. banked reset.
   Section 16 lists three of these side by side (for prefill vs. decode, see Module 03 on attention and Module 08 on inference). Terms are organized into 16 sections, <strong>362 rows</strong> in total (including 8 commonly confused pairs across core and frontier chapters), ready to use when writing papers, reading docs, and aligning terminology with teammates.
 </p>

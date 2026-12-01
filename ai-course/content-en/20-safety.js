@@ -20,11 +20,8 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
   <p>
-    <strong>One-sentence analogy</strong>: training a model is like <em>writing KPIs for an intern who only cares about getting a top score</em>.
-    Write "raise user satisfaction" and they learn to game the survey; write "zero safety incidents" and they learn to hide incidents.
-    Alignment is not about the intern being "evil" — it is that <strong>there is always a gap between your KPI and your real intent</strong>.<br />
-    <strong>Intuition to build in this lecture</strong>: any metric you can optimize will get pushed to its extreme — including the parts you never meant to reward.
-    So alignment is not "write the goal down cleanly once and walk away"; it is <em>constantly checking whether your proxy and your real goal are still pointing the same way</em>.<br />
+    <strong>Core problem (Goodhart's Law / specification gaming)</strong>: proxy objectives used in alignment (such as reward model scores or preference ratings) inevitably diverge from true human intent. Under strong optimization, models exploit gaps in the proxy (reward hacking) to maximize the metric while violating the intended behavior.<br />
+    <strong>Core principle</strong>: any optimizable proxy metric breaks down at extreme optimization pressure; alignment therefore requires continuous red-teaming, out-of-distribution monitoring, and defense-in-depth rather than a one-time objective specification.<br />
     <strong>After reading, you can answer</strong>: what are the capability, intent, and specification problems?
     Why does "writing strict prohibitions in the system prompt" fail against prompt injection? Why does "passing safety evals" not mean a system is safe?
   </p>

@@ -18,13 +18,13 @@ COURSE.registerEn({
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point and the many-geared clock intuition</h4>
+  <h4><span class="ic">✓</span>Core mechanism: multi-frequency rotary phase in RoPE</h4>
   <p>
-    <strong>One-sentence analogy</strong>: RoPE is like a mechanical clock with 32 hands on many gears.
-    The high-frequency dimensions are the "second hand" — it races around, completing a circle in a few steps, and exists to distinguish the tight ordering of neighboring words;
-    the low-frequency dimensions are the "century gear" — it crawls, needing tens of thousands of tokens for one full turn, marking global position over very long distances.<br />
-    <strong>Why direct extrapolation fails</strong>: stretch the test sequence 8× and the low-frequency century gear is pushed into angle ranges the model never saw, dropping it into a mathematical blind spot.<br />
-    <strong>What naive interpolation gets wrong</strong>: slow every hand down by 8×. The low-frequency gear does land back in a known range, but the second hand also slows 8×, blurring the exact relative angle between two neighboring words and destroying the model's short-range grammar discrimination.<br />
+    <strong>Core principle</strong>: Rotary Position Embedding (RoPE) pairs feature dimensions and rotates each pair by position-dependent angles \(m\theta_i\) with geometrically decreasing frequencies \(\theta_i = \mathrm{base}^{-2i/d}\).
+    High-frequency dimensions rotate rapidly with position to resolve local, adjacent token ordering;
+    low-frequency dimensions rotate slowly across tens of thousands of tokens to encode long-range global positions.<br />
+    <strong>Why direct extrapolation fails</strong>: extending context length 8× pushes low-frequency dimensions into out-of-distribution phase angles never encountered during pretraining.<br />
+    <strong>Why naive linear interpolation degrades local precision</strong>: scaling all position indices down by 8× brings low-frequency phases back into the trained range, but simultaneously compresses high-frequency phase differences between adjacent tokens by 8×, degrading local syntax discrimination.<br />
     <strong>What you can answer afterwards</strong>: why different frequency dimensions must be treated differently, and how YaRN conserves variance through band-wise frequency modulation and attention temperature scaling.
   </p>
 </section>
