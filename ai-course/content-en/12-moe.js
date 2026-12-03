@@ -20,7 +20,10 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point and intuition</h4>
   <p>
-    <strong>Core architecture</strong>: a dense model activates every FFN parameter on every token, whereas a Mixture-of-Experts (MoE) layer replaces the FFN with multiple parallel expert subnetworks and uses a lightweight gating router to dispatch each token to only the Top-k experts.<br />
+    <strong>One-sentence analogy</strong>: a dense model is like a "general practitioner" who uses all their brain cells for every problem;
+    MoE is like a "triage desk at a specialist clinic" — the triage desk (router) spends tiny effort glancing at the chart,
+    sends the patient to two specialists, say cardiology and endocrinology (top-2), and the other dozens of departments do not participate at all this visit.
+    The hospital's knowledge base is still encyclopedic, yet each patient's appointment lasts only as long as one department.<br />
     <strong>The key accounting difference</strong>: <strong>compute is counted by active parameters, VRAM by total parameters</strong>.
     MoE solves compute efficiency, at the price of harsh demands on VRAM capacity and cross-node communication (All-to-All).<br />
     <strong>What you can answer afterwards</strong>: why does the non-differentiable discrete sampling of top-k routing need an auxiliary loss?
@@ -91,12 +94,12 @@ COURSE.registerEn({
   \[ P_i = \mathrm{softmax}(H)_i = \frac{\exp(H_i)}{\sum_{j=1}^E \exp(H_j)}, \qquad \sum_{i=1}^E P_i = 1 \]
   <p>
     <strong>Setup 3 (top-k discrete mask and selected expert set):</strong>
-    let the number of activated experts be \(k\) (\(1 \le k &lt; E\)). Define the expert-selection operator:
+    let the number of activated experts be \(k\) (\(1 \le k < E\)). Define the expert-selection operator:
   </p>
   \[ \mathcal{T} = \mathrm{TopK}(H, k) = \Big\{ i \in \{1, \dots, E\} \;\Big|\; \mathrm{rank}(H_i) \le k \Big\} \]
   <p>
     <strong>Setup 4 (re-normalized gating weights):</strong>
-    if you used the raw softmax probabilities \(P_i\) directly, having selected only \(k\) components leaves \(\sum_{i \in \mathcal{T}} P_i &lt; 1\),
+    if you used the raw softmax probabilities \(P_i\) directly, having selected only \(k\) components leaves \(\sum_{i \in \mathcal{T}} P_i < 1\),
     which needlessly weakens the forward signal variance. So normalize once more over the selected subset \(\mathcal{T}\):
   </p>
   \[ g_i = \begin{cases} \dfrac{\exp(H_i)}{\sum_{j \in \mathcal{T}} \exp(H_j)}, & i \in \mathcal{T} \\ 0, & i \notin \mathcal{T} \end{cases} \]
@@ -120,7 +123,7 @@ COURSE.registerEn({
   <p>
     Sort by component size:
   </p>
-  \[ H_3 = 2.8 &gt; H_1 = 1.2 &gt; H_2 = 0.5 &gt; H_4 = -0.1 \]
+  \[ H_3 = 2.8 > H_1 = 1.2 > H_2 = 0.5 > H_4 = -0.1 \]
   <p>
     The two highest-scoring components are item 3 and item 1.
     So the top-2 selected expert index set is:
@@ -220,7 +223,7 @@ COURSE.registerEn({
   </p>
   \[ \mathcal{L}_{\mathrm{aux}} \triangleq \alpha \cdot E \sum_{i=1}^E f_i P_i = \alpha \cdot E \, \langle f, P \rangle \]
   <p>
-    where \(\alpha &gt; 0\) is the auxiliary loss weight hyperparameter (engineering common range \(\alpha \in [0.01, 0.05]\)).
+    where \(\alpha > 0\) is the auxiliary loss weight hyperparameter (engineering common range \(\alpha \in [0.01, 0.05]\)).
     <strong>The differentiability trick is right here:</strong> when building the graph, treat \(f_i\) as a constant with no gradient (detached / stop gradient),
     and let all gradient flow back to router weights \(W_g\) through the smooth soft probability \(P_i\).
   </p>
@@ -310,7 +313,7 @@ COURSE.registerEn({
   <h4><span class="ic">⚠</span>Three common traps when implementing MoE</h4>
   <ol>
     <li><strong>Capacity factor set too small</strong>: load swings wildly early in training, and too tight a cap drops over 15% of tokens outright, making the loss curve oscillate violently. Mitigation: set <code>capacity_factor=1.25~1.5</code> during training, or use dropless routing.</li>
-    <li><strong>Auxiliary loss weight \(\alpha\) too large or too small</strong>: \(\alpha &lt; 0.001\) cannot stop Matthew collapse; \(\alpha &gt; 0.1\) lets the auxiliary loss overpower the main cross-entropy, and the router, desperate for perfect uniformity, shoves math tokens into the poetry expert.</li>
+    <li><strong>Auxiliary loss weight \(\alpha\) too large or too small</strong>: \(\alpha < 0.001\) cannot stop Matthew collapse; \(\alpha > 0.1\) lets the auxiliary loss overpower the main cross-entropy, and the router, desperate for perfect uniformity, shoves math tokens into the poetry expert.</li>
     <li><strong>Cross-node bandwidth is the most overlooked link</strong>: expert parallelism across machines runs All-to-All constantly; if the interconnect is only ordinary gigabit Ethernet or PCIe 4.0, communication latency eats every FLOP MoE saved.</li>
   </ol>
 </section>
@@ -351,7 +354,7 @@ COURSE.registerEn({
     <li><strong>After each batch, nudge \(b_i\) by load</strong>: if expert \(i\) was overloaded this batch (got more tokens than average), lower its threshold a bit \(b_i \leftarrow b_i - \gamma\); if expert \(i\) was idle, raise it \(b_i \leftarrow b_i + \gamma\) (typical step \(\gamma = 0.001\)).</li>
   </ul>
   <p>
-    <strong>Auxiliary-loss-free balancing mechanism</strong>: by adjusting a non-differentiable routing bias \(b_i\) only during Top-k selection (lowering \(b_i\) for overloaded experts and raising it for underloaded ones) while keeping gating weights \(s_i\) untouched, load balancing is achieved without polluting language-modeling gradients.
+    <strong>Everyday analogy</strong>: it is like <strong>dynamic tidal tolling</strong> on a highway — if Lane 1 backs up, the system only nudges Lane 1's toll slightly higher (\(b_1\) gets smaller), naturally diverting borderline hesitant cars onto open Lane 2; meanwhile the road design itself (language-model gradients) and vehicle speeds (pure gating weights \(s_i\)) stay completely unpolluted!
   </p>
 </section>
 

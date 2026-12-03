@@ -18,9 +18,10 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core dimensions</strong>: distributed training partitions work across three axes — <strong>Data Parallelism (DP)</strong> splits mini-batches across GPUs and synchronizes gradients via <strong>All-Reduce</strong> (a collective operation that sums tensors across all GPUs and shares the result); <strong>Tensor Parallelism (TP)</strong> splits individual weight matrices across GPUs and requires All-Reduce within every layer; <strong>Pipeline Parallelism (PP)</strong> assigns different layers to different GPUs.<br />
-    <strong>Core systems principle</strong>: scaling efficiency depends on placing high-frequency, latency-sensitive collectives (such as TP) on fast intra-node interconnects (NVLink / ICI) while reserving slower inter-node links for communication that overlaps with compute (DP/FSDP).<br />
-    <strong>What you can answer afterwards</strong>: why tensor parallelism usually has to stay inside one machine? What do JAX's three lines of Mesh code declare?
+    <strong>One-sentence analogy</strong>: a team of people carrying a big boulder. You can split the boulder by <em>person</em> (each person carries a share, data parallelism),
+    or split it by <em>part</em> (some carry the left side, some carry the right side, tensor parallelism) — different cuts mean very different numbers of shouted cues (communication).<br />
+    <strong>The intuition this lecture builds</strong>: parallelism is not "more cards means faster," it is "put the most expensive communication on the fastest link."<br />
+    <strong>What you can answer afterwards</strong>: why does tensor parallelism usually have to stay inside one machine? What do JAX's three lines of Mesh code declare?
   </p>
 </section>
 
@@ -219,7 +220,7 @@ COURSE.registerEn({
     <thead><tr><th>Parallelism dimension</th><th>Communication frequency per step</th><th>Per-card per-step communication algebra</th><th>Hardware mapping requirement and reason</th></tr></thead>
     <tbody>
       <tr><td><strong>TP (tensor)</strong></td><td>2 times per layer (\(2L\) All-Reduces, forward count; doubled including backward)</td><td>\(2L \cdot 2 \frac{t-1}{t} \cdot b S d \times c\) bytes</td><td><strong>Must stay inside one machine's NVLink domain (900 GB/s)</strong>. Cross-machine over IB (50 GB/s) makes per-step communication over 5× the compute time.</td></tr>
-      <tr><td><strong>PP (pipeline)</strong></td><td>Only boundary activations and gradients at stage boundaries, 1 forward + 1 backward per micro-batch</td><td>\(2 \cdot m \cdot b S d \times c\) bytes (\(m\) = micro-batch count)</td><td><strong>Suits cross-machine (InfiniBand)</strong>. Volume is tiny, only one layer's output, but the bubble rate \(\frac{p-1}{m+p-1}\) must be compressed by increasing \(m\).</td></tr>
+      <tr><td><strong>PP (pipeline)</strong></td><td>Only boundary activations and gradients at stage boundaries, 1 forward + 1 backward per micro-batch</td><td>\(2 \cdot m \cdot b S d \times c\) bytes (\(m\) = micro-batch count)</td><td><strong>Suits cross-machine (InfiniBand)</strong>. Volume is tiny, only one layer's output, but you must increase \(m\) to shrink the bubble rate \(\frac{p-1}{m+p-1}\).</td></tr>
       <tr><td><strong>DP (data)</strong></td><td>One gradient All-Reduce at the end of each backward step</td><td>\(2 \frac{d_p-1}{d_p} \cdot \frac{c\,\Phi}{t \cdot p}\) bytes</td><td><strong>Suits cross-node / between racks</strong>. Volume depends only on parameter count, not context length \(S\), and can fully overlap with backward compute.</td></tr>
     </tbody>
   </table>
@@ -241,7 +242,7 @@ COURSE.registerEn({
 </div>
 <p>
   The practical combination is usually: <strong>TP=8 (in-node) × PP=2–8 (cross-node) × DP = the rest</strong>.
-  For an individual researcher, usually only the first two levels are available (single-card LoRA, or a small FSDP model on cloud) —
+  For an individual researcher, usually only the first two levels are available (single-card LoRA, or a small FSDP model on a cloud instance) —
   <em>knowing the later levels is for reading big labs' training reports, not for reproducing them yourself.</em>
 </p>
 
@@ -285,8 +286,8 @@ COURSE.registerEn({
 <p>
   Recommended path: <a href="https://docs.jaxstack.ai/en/latest/JAX_for_LLM_pretraining.html" target="_blank" rel="noopener">JAX AI Stack's "Train a miniGPT language model with JAX"</a>
   is the only external tutorial in this course you should run line by line. It uses TinyStories data, Tiktoken tokenization, Grain loading,
-  and does 4×2 mixed parallelism on a cloud TPU v5e-8. <strong>Note a real constraint: as of October 2025, cloud's free tier offers only a single-core TPU v5e-1, which cannot use SPMD multi-device parallelism</strong> —
-  to experience multiple devices on cloud you need a higher-tier runtime or switch to cloud.
+  and does 4×2 mixed parallelism on an 8-card TPU instance. <strong>Note a real constraint: as of October 2025, the free cloud tier offers only a single-core TPU v5e-1, which cannot use SPMD multi-device parallelism</strong> —
+  to experience multiple devices on a cloud instance you need a higher-tier runtime or switch to another cloud platform.
 </p>
 
 <section class="blk blk-warn">
@@ -315,14 +316,14 @@ COURSE.registerEn({
   <h4><span class="ic">◆</span>Aha moment: why not Gather everyone's KV and compute? What is clever about the "ring conveyor"?</h4>
   <p>
     Suppose sequence length \(L = 128\text{K}\) split across \(P = 8\) cards, each holding \(c = L/P = 16\text{K}\) tokens' \((Q_i, K_i, V_i)\).
-    To compute attention, \(Q_i\) on GPU \(i\) must do inner products with all \(K_0, \dots, K_7\) of the full sequence.
+    To compute attention, on GPU \(i\), \(Q_i\) must do inner products with all \(K_0, \dots, K_7\) of the full sequence.
     If you clumsily run <code>All-Gather</code> first to assemble all 8 cards' KV, each card instantly needs to store the full 128K KV again and VRAM explodes — the split was wasted!
   </p>
   <p>
     <strong>Ring Attention's two genius gears mesh together</strong>:
   </p>
   <ol>
-    <li><strong>Gear 1 (ring conveyor, compute hides communication)</strong>: logically connect the 8 cards in a ring. At step \(r\), GPU \(i\) <strong>simultaneously</strong> runs FlashAttention with its fixed local \(Q_i\) and the current \((K_{\text{cur}}, V_{\text{cur}}) \), <strong>and asynchronously</strong> sends the current \((K_{\text{cur}}, V_{\text{cur}})\) to the next card \((i+1)\bmod P\) while receiving the next block from the previous card \((i-1)\bmod P\). After \(P\) steps around the ring, each card stores only <strong>2 small blocks (current + prefetch buffer)</strong>, yet has seen all 128K of KV!</li>
+    <li><strong>Gear 1 (ring conveyor, compute hides communication)</strong>: logically connect the 8 cards in a ring. At step \(r\), GPU \(i\) <strong>simultaneously</strong> runs FlashAttention with its fixed local \(Q_i\) and the current \((K_{\text{cur}}, V_{\text{cur}})\), <strong>and asynchronously</strong> sends the current \((K_{\text{cur}}, V_{\text{cur}})\) to the next card \((i+1)\bmod P\) while receiving the next block from the previous card \((i-1)\bmod P\). After \(P\) steps around the ring, each card stores only <strong>2 small blocks (current + prefetch buffer)</strong>, yet has seen all 128K of KV!</li>
     <li><strong>Gear 2 (online Softmax associativity)</strong>: Module 03's FlashAttention proved that by maintaining the current block's maximum \(m_i\) and exponential normalization denominator \(\ell_i\), local attention results can be merged incrementally by exact algebraic formulas regardless of which KV block you see first — mathematically <strong>bit-equivalent</strong> to computing globally in one pass (error only floating-point rounding)!</li>
   </ol>
 </section>
@@ -340,7 +341,7 @@ COURSE.registerEn({
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Hand-computing the communication-hiding threshold: how big must block length \(c\) be for communication time to vanish?</h4>
   <p>
-    At each step around the ring, one GPU completes a \(c \times c\) self-attention block (forward \(QK^\top\) and \(PV\) together about \(4 c^2 d\) FLOPs) while sending one \((K_{\text{block}}, V_{\text{block}})\) over the interconnect ( \(2 c d\) bf16 elements, i.e. \(4 c d\) bytes):
+    At each step around the ring, one GPU completes a \(c \times c\) self-attention block (forward \(QK^\top\) and \(PV\) together about \(4 c^2 d\) FLOPs) while sending one \((K_{\text{block}}, V_{\text{block}})\) over the interconnect (\(2 c d\) bf16 elements, i.e. \(4 c d\) bytes):
   </p>
   \[ t_{\text{comp}} = \frac{4 c^2 d}{R_{\text{eff}}}, \qquad t_{\text{comm}} = \frac{4 c d}{B_{\text{net}}} \]
   <p>
@@ -378,7 +379,7 @@ COURSE.registerEn({
   </ul>
   <p class="why">
     Data parallelism has only one gradient all-reduce per step (volume about \(2N\), independent of card count);
-    tensor parallelism has \(2L = 64\) small activation communications per step: total volume grows with \(B\cdot S\) (about \(2.6\times 10^{9}\) elements at \(10^{4}\), roughly one fifth of \(2N\)),
+    tensor parallelism has \(2L = 64\) small activation communications per step: total volume grows with \(B\cdot S\) (at \(10^{4}\), about \(2.6\times 10^{9}\) elements, roughly one fifth of \(2N\)),
     but high-frequency small packets cannot overlap with compute, so it needs high-bandwidth low-latency interconnects like NVLink.
   </p>
 </div>

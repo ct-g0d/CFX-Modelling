@@ -32,9 +32,9 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core concept</strong>: pretraining optimizes a next-token prediction cross-entropy objective over trillions of unlabeled tokens across hundreds of thousands of stochastic gradient steps.<br />
-    This lecture covers optimizer dynamics (AdamW), learning-rate schedules (warmup + cosine decay), mixed precision (BF16/FP16), and diagnosing training instabilities (loss spikes and gradient explosion).<br />
-    <strong>What you can answer afterwards</strong>: what to do when loss jumps from 2.1 to 3.6? Why train in bf16 rather than fp16? Why an individual cannot pretrain a 7B model?
+    <strong>One-sentence analogy</strong>: pretraining is just "do practice problems, check the answer, fix mistakes," repeated hundreds of thousands of times;<br />
+    What this lecture covers is <em>how to fix mistakes fast and steadily</em> (optimizer, learning rate, precision), and where things most easily blow up along the way.<br />
+    <strong>What you can answer afterwards</strong>: what should you do when loss suddenly jumps from 2.1 to 3.6? Why does training use bf16 rather than fp16? Why can't an individual pretrain a 7B model?
   </p>
 </section>
 
@@ -98,7 +98,7 @@ COURSE.registerEn({
     bias correction keeps early training from diverging, and \(\lambda\) is <strong>decoupled</strong> weight decay (AdamW's key change over Adam).
   </p>
   <p>Common LLM pretraining values: \(\beta_1 = 0.9\), \(\beta_2 = 0.95\), \(\epsilon = 10^{-8}\), \(\lambda = 0.1\), gradient-clipping norm \(1.0\).
-  Note \(\beta_2 = 0.95\) rather than 0.999 — in long-sequence training 0.999 makes the second moment react too slowly.</p>
+  Note that \(\beta_2\) uses 0.95 rather than 0.999 — in long-sequence training 0.999 makes the second moment react too slowly.</p>
   <p>
     New trends: <strong>Muon</strong> (orthogonalizes the momentum matrix, replacing Adam on 2D parameters) and
     <strong>Adafactor / Lion</strong> (save VRAM). Their goal is the same: more stable or less state-heavy at equal compute.
@@ -199,7 +199,7 @@ COURSE.registerEn({
 
 \[
 \eta(t) = \begin{cases}
-\eta_{\max}\cdot \dfrac{t}{t_{\text{warm}}} & t &lt; t_{\text{warm}} \\
+\eta_{\max}\cdot \dfrac{t}{t_{\text{warm}}} & t < t_{\text{warm}} \\
 \eta_{\min} + \tfrac{1}{2}(\eta_{\max}-\eta_{\min})\left(1+\cos\left(\pi \dfrac{t-t_{\text{warm}}}{T-t_{\text{warm}}}\right)\right) & t \ge t_{\text{warm}}
 \end{cases}
 \]
@@ -293,7 +293,7 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
 <p>
   But remember this is <em>training-compute optimal</em>, not <em>total-cost optimal</em>. When a model is inferred repeatedly,
   shrinking \(N\) and growing \(D\) makes inference cheaper — exactly why Llama-3-8B uses about 15T tokens (\(D/N \approx 1900\)),
-  far beyond the Chinchilla ratio. That trade-off becomes clearer in Module 23's cost framework.
+  far beyond the Chinchilla ratio. That trade-off becomes clearer in the cost framework of Module 23 (compute physics and economics).
 </p>
 
 <h4>5.2 MFU: converting "how fast it runs" into "how much compute you used"</h4>
@@ -381,7 +381,7 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
   </p>
   \[ X_0 = \frac{M}{\|M\|_F}, \qquad X_{k+1} = a X_k + b (X_k X_k^\top) X_k + c (X_k X_k^\top)^2 X_k \]
   <p>
-    with classic coefficients \(a = 3.4445,\; b = -4.7750,\; c = 2.0315\) (only applying the scalar function \(f(\sigma) = a\sigma + b\sigma^3 + c\sigma^5\) to normalized singular values \(0 &lt; \sigma \le 1\)).
+    with classic coefficients \(a = 3.4445,\; b = -4.7750,\; c = 2.0315\) (simply applying to normalized singular values \(0 < \sigma \le 1\) the scalar function \(f(\sigma) = a\sigma + b\sigma^3 + c\sigma^5\)).
   </p>
   <p><strong>Minimal 2×2 hand check</strong>: let a layer's momentum matrix be diagonal \(M = \mathrm{diag}(10, 0.1)\), condition number as high as \(100\):</p>
   <ol>
@@ -511,7 +511,7 @@ LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and y
 
 <div class="quiz quiz-blank" data-ans="160" data-tol="5">
   <div class="qlabel">Fill in · Work it out</div>
-  <p class="q">In standard FP16 mixed-precision pretraining (AdamW maintains FP32 master weights, first moment, and second variance), each learnable parameter consumes about 16 bytes of static VRAM. If you train a miniGPT with \(N = 10\text{M}\) (10 million) parameters on a cloud T4, about how many MB of static VRAM do model parameters plus optimizer state occupy? (Enter an integer, e.g. 160)</p>
+  <p class="q">In standard FP16 mixed-precision pretraining (AdamW maintains FP32 master weights, first moment, and second variance), each learnable parameter consumes about 16 bytes of static VRAM. If you train a miniGPT model with \(N = 10\text{M}\) (10 million) parameters on 16GB VRAM, about how many MB of static VRAM do model parameters plus optimizer state occupy? (Enter an integer, e.g. 160)</p>
   <div class="blank-wrap">
     <input type="text" class="blank-input" placeholder="Enter static VRAM in MB and click submit to check..." />
     <button class="blank-btn">Submit</button>

@@ -18,9 +18,9 @@ COURSE.registerEn({
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>Beginner entry point</h4>
   <p>
-    <strong>Core distinction</strong>: pretraining builds general representations and world knowledge; supervised fine-tuning (SFT) aligns instruction following and output formatting; preference alignment (DPO / PPO / GRPO) optimizes response quality and safety.
-    LoRA (Low-Rank Adaptation) freezes pretrained weights \(W_0\) and trains only low-rank residual matrices \(\Delta W = BA\) (\(r \ll d\)), drastically reducing optimizer state memory.<br />
-    <strong>Engineering rule</strong>: distinguish whether the gap is <em>domain knowledge</em> or <em>output behavior</em> — use retrieval (RAG) for knowledge gaps and fine-tuning for behavioral/format changes.<br />
+    <strong>One-sentence analogy</strong>: pretraining is like "finishing college," fine-tuning is like "onboarding training," and alignment is like "following company standards";
+    LoRA is <em>not reprinting the whole book, just sticking on a few sticky notes</em> — the book's original content does not move, and the sticky notes change how you read it.<br />
+    <strong>The intuition this lecture builds</strong>: first judge whether you lack <em>knowledge</em> or <em>behavior</em>; use retrieval first for knowledge, and fine-tuning only for behavior.<br />
     <strong>What you can answer afterwards</strong>: what data do SFT, DPO, and GRPO each need? Why can DPO skip the reward model?
   </p>
 </section>
@@ -53,7 +53,7 @@ COURSE.registerEn({
   <strong>How to read it:</strong> the key is the half-sentence "loss only on the answer" — it decides whether the model learns to obey or learns to memorize questions.
 </p>
 <p>Data is demonstrations of "question → ideal answer." The objective is still cross-entropy, but computed only on the answer span:</p>
-\[ \mathcal{L}_{\text{SFT}}(\theta) = -\frac{1}{|y|}\sum_{t \in y} \log p_\theta(y_t \mid x, y_{&lt; t}) \]
+\[ \mathcal{L}_{\text{SFT}}(\theta) = -\frac{1}{|y|}\sum_{t \in y} \log p_\theta(y_t \mid x, y_{< t}) \]
 <dl class="kv">
   <dt>Data volume</dt><dd>Format alignment: 200–2,000 examples suffice; capability injection: tens to hundreds of thousands</dd>
   <dt>Learning rate</dt><dd>Full fine-tuning order \(10^{-5}\); LoRA order \(10^{-4}\) (one order higher than full)</dd>
@@ -61,7 +61,7 @@ COURSE.registerEn({
   <dt>Must do</dt><dd>Compute loss only on assistant spans; mix in 5%–10% general data to prevent catastrophic forgetting; fix random seed</dd>
 </dl>
 <p>
-  <strong>Real-world case</strong>: if you ask a raw pretrained base model like <code>Llama-3-8B-Base</code> "What is gravity?", it often refuses to answer and instead continues writing an exam sheet: "2. What is electromagnetism? 3. What is Newton's third law?" Pretraining only taught it to continue text; <strong>SFT turns a text completer into a Q&amp;A assistant</strong>, and computing loss only on the answer span ensures it learns how to reply rather than reciting prompts.
+  <strong>Real-world case</strong>: if you ask a raw pretrained base model like <code>Llama-3-8B-Base</code> "What is gravity?", it often refuses to answer and instead continues writing an exam sheet: "2. What is electromagnetism? 3. What is Newton's third law?" Because pretraining only taught it to "continue text like a web page"; <strong>SFT turns a text completer into a Q&amp;A assistant</strong>, and computing loss only on the answer span ensures it learns how to reply rather than reciting prompts.
 </p>
 <p>TRL counterpart: <a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noopener">SFTTrainer</a>,
 supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="https://huggingface.co/docs/trl/clis" target="_blank" rel="noopener">CLI docs</a>.</p>
@@ -233,9 +233,9 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
     <li>
       <strong>Why does a whole-sentence probability ratio become a per-token log sum \(\sum_{t=1}^T\)?</strong><br>
       Chapter 1 covered autoregression's <strong>chain rule of joint probability</strong>: a full sentence of \(T\) words \(y=(y_1, y_2, \dots, y_T)\) has joint probability as the product of conditional probabilities:
-      \[ \pi_\theta(y \mid x) = \prod_{t=1}^T \pi_\theta(y_t \mid x, y_{&lt; t}) \]
+      \[ \pi_\theta(y \mid x) = \prod_{t=1}^T \pi_\theta(y_t \mid x, y_{< t}) \]
       Elementary algebra says "log turns products into sums": \(\log(a \cdot b) = \log a + \log b\). Taking logs of both sides:
-      \[ \log \pi_\theta(y \mid x) = \sum_{t=1}^T \log \pi_\theta(y_t \mid x, y_{&lt; t}) \]
+      \[ \log \pi_\theta(y \mid x) = \sum_{t=1}^T \log \pi_\theta(y_t \mid x, y_{< t}) \]
       So the probability ratio \(\log \frac{\pi_\theta}{\pi_{\text{ref}}} = \log \pi_\theta - \log \pi_{\text{ref}}\) naturally becomes a sum of per-token log differences.
     </li>
   </ul>
@@ -249,7 +249,7 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
     The training policy is \(\pi_\theta(y \mid x)\), the frozen baseline \(\pi_{\text{ref}}(y \mid x)\).
     Their <strong>log probability ratio</strong> is defined as:
   </p>
-  \[ \Delta \log \pi(x, y) \triangleq \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)} = \sum_{t=1}^T \Big( \log \pi_\theta(y_t \mid x, y_{&lt; t}) - \log \pi_{\text{ref}}(y_t \mid x, y_{&lt; t}) \Big) \]
+  \[ \Delta \log \pi(x, y) \triangleq \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)} = \sum_{t=1}^T \Big( \log \pi_\theta(y_t \mid x, y_{< t}) - \log \pi_{\text{ref}}(y_t \mid x, y_{< t}) \Big) \]
   <p>
     <strong>Why can this ratio act directly as a reward?</strong><br>
     Multiply by a strictly positive temperature hyperparameter \(\beta > 0\) (usually \(0.1 \sim 0.5\)) and define the model's <strong>scalar implicit reward</strong> on that answer:
@@ -261,7 +261,7 @@ supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="http
   <ul>
     <li>When \(\pi_\theta(y \mid x) > \pi_{\text{ref}}(y \mid x)\), ratio > 1, log > 0, so \(\hat{r}_\theta > 0\): the new model is <strong>more willing</strong> than the frozen base to say \(y\), automatically a <strong>positive reward</strong>;</li>
     <li>When \(\pi_\theta(y \mid x) < \pi_{\text{ref}}(y \mid x)\), ratio < 1, log < 0, so \(\hat{r}_\theta < 0\): the new model deliberately suppresses \(y\), automatically a <strong>negative penalty</strong>;</li>
-    <li>KL penalty coefficient \(\beta\) controls the strength of the implicit constraint against deviating from the reference policy \(\pi_{\mathrm{ref}}\): larger \(\beta\) penalizes distribution shift more strongly.</li>
+    <li>The temperature coefficient \(\beta\) is like a sensitivity knob: the larger \(\beta\) is, the sharper the reward or penalty the model gets for drifting from the baseline.</li>
   </ul>
   <p>
     <strong>This is DPO's key insight</strong>:
