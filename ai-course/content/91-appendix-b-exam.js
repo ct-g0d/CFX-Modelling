@@ -1,10 +1,10 @@
-/* content/94-appendix-e-exam.js — 附录 E：综合自测 */
+/* content/91-appendix-b-exam.js — 附录 B：综合自测 */
 COURSE.register({
-  id: "appE",
+  id: "appB",
   part: 9,
-  num: "E",
-  title: "附录 E · 自测",
-  en: "Appendix E · Exam",
+  num: "B",
+  title: "附录 B · 自测",
+  en: "Appendix B · Exam",
   minutes: 70,
   tags: ["附录", "自测"],
   body: String.raw`

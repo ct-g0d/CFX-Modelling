@@ -1,10 +1,10 @@
-/* content/95-appendix-f-cheatsheet.js — 附录 F：速查手册 */
+/* content/92-appendix-c-cheatsheet.js — 附录 C：速查手册 */
 COURSE.register({
-  id: "appF",
+  id: "appC",
   part: 9,
-  num: "F",
-  title: "附录 F · 速查手册",
-  en: "Appendix F · Cheat Sheet",
+  num: "C",
+  title: "附录 C · 速查手册",
+  en: "Appendix C · Cheat Sheet",
   minutes: 15,
   tags: ["速查", "参考", "工具书"],
   body: String.raw`
@@ -144,7 +144,7 @@ COURSE.register({
   </tbody>
 </table>
 <p class="cm">
-  <strong>核心原则</strong>：在云端训练，Checkpoint 一定要外存到 Google Drive 或 Hugging Face Hub，别只留在实例里；详见附录 F。
+  <strong>核心原则</strong>：在云端训练，Checkpoint 一定要外存到 Google Drive 或 Hugging Face Hub，别只留在实例里；详见附录 C。
 </p>
 <h3>7. 命令速查</h3>
 <pre><code><span class="cm"># git（实验管理）</span>
@@ -192,8 +192,8 @@ loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.st
     <tr><td>CP4 预测对音频</td><td>客观指标 + 听测对照</td><td><a href="#m9">09</a></td></tr>
     <tr><td>CP5 成对适配</td><td>特征提取（你的「tokenizer」）</td><td><a href="#m2">02</a></td></tr>
     <tr><td>CP6 证据与局限</td><td>分组 CV、效应量、盲测</td><td><a href="#m9">09</a></td></tr>
-    <tr><td>CP7 学习实验</td><td>只学一个低维参数并严格比较</td><td><a href="#m9">09</a>、附录 F</td></tr>
-    <tr><td>CP8 成品与辩护</td><td>一键复现 + 答辩稿</td><td>附录 F、附录 F</td></tr>
+    <tr><td>CP7 学习实验</td><td>只学一个低维参数并严格比较</td><td><a href="#m9">09</a>、附录 C</td></tr>
+    <tr><td>CP8 成品与辩护</td><td>一键复现 + 答辩稿</td><td>附录 C、附录 C</td></tr>
   </tbody>
 </table>
 

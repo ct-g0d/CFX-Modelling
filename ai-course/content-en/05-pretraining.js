@@ -10,40 +10,28 @@ COURSE.registerEn({
 
   body: String.raw`
 <p class="lead">
-  Pretraining is the most expensive, least mysterious, and most failure-prone step in the whole pipeline.
-  It does exactly four things: <strong>one loss function, one optimizer, one dataset, one learning-rate curve, then run for a long time</strong>.
-  This module explains how to choose each step and where it will blow up.
+  Start pretraining a 7B-parameter model from random weights. At every step, the cluster feeds roughly 1 million tokens (for example, 256 sequences of 4,096 tokens) through the network, computes next-token cross-entropy loss (say 2.1), backpropagates gradients to all 7 billion weights, and lets AdamW nudge each weight by a tiny fraction—then repeats that loop 150,000+ times.
+  Pretraining is the most expensive and failure-prone stage in the pipeline, yet it comes down to four concrete choices: <strong>a clean data pipeline, an optimizer, a learning-rate schedule, and mixed precision</strong>. This module unpacks all four—plus scaling laws, Muon, and grokking—so you can size a cluster budget and diagnose a run when loss spikes or turns to <code>NaN</code>.
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Read symptoms in the training log before reading formulas</h4>
+  <h4><span class="ic">✓</span>Read the training log before reading the formulas</h4>
   <table class="tbl small">
-    <thead><tr><th>Log symptom</th><th>Common cause</th><th>First check to do</th></tr></thead>
+    <thead><tr><th>Log symptom</th><th>Common cause</th><th>First check to run</th></tr></thead>
     <tbody>
-      <tr><td>Loss becomes NaN</td><td>Precision overflow, learning rate too large, abnormal gradients</td><td>Switch to bf16, print gradient norm, temporarily lower learning rate</td></tr>
-      <tr><td>Sudden loss spike</td><td>Dirty data, abnormally long sample, inconsistent state when resuming</td><td>Record the sample IDs, lengths, and token statistics of the spike batch</td></tr>
-      <tr><td>Train loss drops, validation flat</td><td>Overfitting, data leakage, or validation set too small</td><td>Freeze the validation set, check duplicates and train/val split</td></tr>
-      <tr><td>Loss barely moves</td><td>Label offset, learning rate too small, parameters not updating</td><td>Confirm targets are inputs shifted right by one, and check parameter gradients are nonzero</td></tr>
+      <tr><td>Loss becomes <code>NaN</code></td><td>Precision overflow, learning rate too large, exploding gradients</td><td>Switch to bf16, log global gradient norm, temporarily cut learning rate</td></tr>
+      <tr><td>Sudden loss spike</td><td>Corrupted batch, extreme sequence anomaly, mismatched resume state</td><td>Inspect the batch's sample IDs, token lengths, and raw text</td></tr>
+      <tr><td>Train drops, validation flat</td><td>Overfitting, domain shift, or validation set too small/noisy</td><td>Audit train/val domain match, check val size, inspect epoch count</td></tr>
+      <tr><td>Loss barely moves</td><td>Missing next-token shift, tiny learning rate, frozen parameters</td><td>Verify targets equal inputs shifted right by one and gradients are nonzero</td></tr>
     </tbody>
   </table>
-  <p>These symptoms transfer better than memorizing some optimal hyperparameter; formulas explain symptoms, but the troubleshooting order is what makes training actually work.</p>
-</section>
-
-<section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point</h4>
-  <p>
-    <strong>One-sentence analogy</strong>: pretraining is just "do practice problems, check the answer, fix mistakes," repeated hundreds of thousands of times;<br />
-    What this lecture covers is <em>how to fix mistakes fast and steadily</em> (optimizer, learning rate, precision), and where things most easily blow up along the way.<br />
-    <strong>What you can answer afterwards</strong>: what should you do when loss suddenly jumps from 2.1 to 3.6? Why does training use bf16 rather than fp16? Why can't an individual pretrain a 7B model?
-  </p>
+  <p>Formulas explain <em>why</em> a run blows up; a disciplined triage table is what gets a million-dollar cluster back on track.</p>
 </section>
 
 <section class="blk blk-q">
-  <h4><span class="ic">◆</span>The problem</h4>
+  <h4><span class="ic">◆</span>The core question</h4>
   <p>
-    From randomly initialized weights to a model that writes code and reasons — what happens in between?
-    The answer is not some trick; it is <strong>repeating "predict the next token" hundreds of thousands of steps</strong>,
-    carefully keeping the loss from exploding at each step.
+    How does a pile of random numbers turn into a model that answers questions, solves math, and writes proofs? There is no secret sauce—just <strong>predicting the next token across trillions of tokens</strong> while keeping numerical precision, step sizes, and compute budgets under tight control. By the end of this module, you will know what to do when loss jumps from 2.1 to 3.6, why bf16 replaced fp16, why pretraining a 7B model on 1T tokens costs roughly $190,000 at illustrative 2024–2025 cloud A100 rates, and why massive overparameterized networks generalize instead of memorizing.
   </p>
 </section>
 
@@ -54,513 +42,515 @@ COURSE.registerEn({
   <div class="nd">Deduplication (MinHash)</div><div class="ar">→</div>
   <div class="nd">Tokenize + pack</div><div class="ar">→</div>
   <div class="nd hi">Training loop</div><div class="ar">→</div>
-  <div class="nd">Annealing / long context</div><div class="ar">→</div>
-  <div class="nd">Instruction fine-tuning</div>
+  <div class="nd">Mid-training / annealing</div><div class="ar">→</div>
+  <div class="nd">Post-training</div>
 </div>
 <dl class="kv">
-  <dt>Quality filtering</dt><dd>Heuristic rules (length, symbol ratio, repetition rate) + classifier scoring; this step usually decides the model's ceiling</dd>
-  <dt>Deduplication</dt><dd>Near-dedup noticeably reduces verbatim memorization and lets limited compute see more distinct content</dd>
-  <dt>Packing</dt><dd>Join multiple documents into fixed-length sequences; attention masks must isolate documents, or the model learns false cross-document associations</dd>
-  <dt>Annealing</dt><dd>At the end of training, use high-quality data (code, math, curated web) and lower the learning rate — the best value-per-effort move for downstream performance</dd>
+  <dt>Quality filtering</dt><dd>Heuristic rules (length, symbol ratio, repetition rate) plus classifier scoring; this step usually sets the model's ceiling.</dd>
+  <dt>Deduplication</dt><dd>Fast locality-sensitive hashing (MinHash / SimHash) flags near-duplicate documents without comparing every pair, curbing verbatim memorization so compute sees more unique text.</dd>
+  <dt>Packing</dt><dd>Concatenate multiple documents into fixed-length windows; block-diagonal attention masks must isolate documents so the model never learns fake cross-document links.</dd>
+  <dt>Mid-training &amp; annealing</dt><dd>In the final stretch, extend context length and decay the learning rate while mixing in high-signal data (math, code, scientific papers, curated web)—often the single highest-leverage boost for downstream benchmarks.</dd>
 </dl>
 
-<h3>2. Optimizers: AdamW and its modern alternatives</h3>
+<h3>2. Optimizers: AdamW, gradient clipping, and batch accumulation</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the last section laid out every stage of the pretraining pipeline.
-  <strong>What this section adds:</strong> the one stage that decides "can this even train" — how parameters are actually updated.
-  <strong>How to read it:</strong> two things are enough: why momentum needs bias correction and why \(\beta_2\) dropped from 0.999 to 0.95; the rest is variant comparison.
+  Once data is filtered, deduplicated, and packed, the training loop boils down to turning noisy mini-batch gradients into steady weight updates—without letting any single parameter explode.
+</p>
+<p>
+  Plain gradient descent applies one global step size to every weight, stalling along flat directions while violently overshooting steep ones. Modern LLM pretraining relies on <span class="t" data-tterm="AdamW" data-d="Adaptive Moment Estimation with decoupled Weight Decay: scales each parameter's step by its smoothed first moment (mean) and uncentered second moment (mean squared gradient) while shrinking weights separately.">AdamW</span> (a shock absorber for every one of your 7 billion weights), paired with <span class="t" data-tterm="Gradient accumulation" data-d="Running multiple small micro-batches and summing their gradients before taking one optimizer step to match a larger global batch within limited VRAM.">gradient accumulation</span> whenever the target global batch exceeds single-GPU memory.
 </p>
 
 <section class="blk blk-tip">
   <h4><span class="ic">💡</span>Notation bridge: unpacking AdamW's symbols</h4>
   <ul>
-    <li><strong>\(\theta_t\) and \(\theta_{t-1}\)</strong>: all the model's weight parameter matrices at step \(t\) and \(t-1\) (attention and FFN matrices, etc.);</li>
-    <li><strong>\(g_t = \nabla_\theta \mathcal{L}\)</strong>: the instantaneous gradient vector on the current mini-batch, pointing in the direction of steepest loss increase;</li>
-    <li><strong>\(m_t\) (first moment)</strong>: like a "ball with inertia," it smooth-filters single-batch noise with decay \(\beta_1 = 0.9\), preserving the historical velocity direction;</li>
-    <li><strong>\(v_t\) (second moment)</strong>: the uncentered variance of gradients, accumulating each coordinate's oscillation amplitude with decay \(\beta_2 = 0.95\);</li>
-    <li><strong>\(\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon}\)</strong>: the core adaptive step — frequently oscillating parameters are divided by a larger \(\sqrt{\hat v_t}\) (small steps, prevent explosions), flat sparse parameters by a smaller \(\sqrt{\hat v_t}\) (larger steps, faster), with \(\epsilon = 10^{-8}\) preventing division by zero;</li>
-    <li><strong>\(\lambda \, \theta_{t-1}\) and \(\eta\)</strong>: \(\eta\) is the global learning rate, \(\lambda = 0.1\) the decoupled weight-decay coefficient (note: with adaptive optimizers like Adam it is not the same as L2 regularization added to the loss) — gently pulling down absolute parameter values to prevent overfitting.</li>
+    <li><strong>\(\theta_t\) and \(\theta_{t-1}\)</strong>: all model weight parameters at steps \(t\) and \(t-1\);</li>
+    <li><strong>\(g_t = \nabla_\theta \mathcal{L}\)</strong>: the current mini-batch gradient, pointing uphill toward steepest loss increase;</li>
+    <li><strong>\(m_t\) (first moment)</strong>: an exponential moving average of gradients with decay \(\beta_1 = 0.9\), smoothing out single-batch noise like a heavy ball with inertia;</li>
+    <li><strong>\(v_t\) (second moment)</strong>: an exponential moving average of squared gradients \(g_t^2\) with decay \(\beta_2 = 0.95\), tracking each coordinate's typical oscillation size;</li>
+    <li><strong>\(\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon}\)</strong>: the adaptive step—noisy coordinates divide by a large \(\sqrt{\hat v_t}\) (braking to prevent blowups), quiet coordinates divide by a small \(\sqrt{\hat v_t}\) (accelerating), and \(\epsilon = 10^{-8}\) prevents division by zero;</li>
+    <li><strong>\(\eta\) and \(\lambda\,\theta_{t-1}\)</strong>: \(\eta\) is the global learning rate and \(\lambda = 0.1\) is the <strong>decoupled</strong> weight-decay coefficient—gently shrinking weights directly each step (unlike an L2 loss penalty, which adaptive optimizers distort by dividing by \(\sqrt{\hat v_t}\)).</li>
   </ul>
 </section>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>The AdamW update</h4>
+  <h4><span class="ic">∑</span>The AdamW update and global gradient clipping</h4>
   \[
   m_t = \beta_1 m_{t-1} + (1-\beta_1) g_t, \qquad
   v_t = \beta_2 v_{t-1} + (1-\beta_2) g_t^2
   \]
   \[
   \hat m_t = \frac{m_t}{1-\beta_1^{t}}, \qquad \hat v_t = \frac{v_t}{1-\beta_2^{t}}, \qquad
-  \theta_t = \theta_{t-1} - \eta\left(\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon} + \lambda\,\theta_{t-1}\right)
+  \theta_t = \theta_{t-1} - \eta\!\left(\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon} + \lambda\,\theta_{t-1}\right)
   \]
   <p>
-    Intuition: \(m\) is the first moment (smoothed gradient direction), \(v\) the second moment (per-coordinate adaptive step scaling),
-    bias correction keeps early training from diverging, and \(\lambda\) is <strong>decoupled</strong> weight decay (AdamW's key change over Adam).
+    <strong>Global L2 gradient clipping:</strong> before feeding \(g_t\) into AdamW, measure the Euclidean length of the entire model's gradient vector \(\|g_t\|_2 = \sqrt{\sum_i g_{t,i}^2}\). If it exceeds a threshold \(c\) (typically \(c = 1.0\)), rescale every coordinate uniformly:
   </p>
-  <p>Common LLM pretraining values: \(\beta_1 = 0.9\), \(\beta_2 = 0.95\), \(\epsilon = 10^{-8}\), \(\lambda = 0.1\), gradient-clipping norm \(1.0\).
-  Note that \(\beta_2\) uses 0.95 rather than 0.999 — in long-sequence training 0.999 makes the second moment react too slowly.</p>
+  \[ g_t \;\leftarrow\; g_t \cdot \min\!\left(1,\; \frac{c}{\|g_t\|_2}\right) \]
   <p>
-    New trends: <strong>Muon</strong> (orthogonalizes the momentum matrix, replacing Adam on 2D parameters) and
-    <strong>Adafactor / Lion</strong> (save VRAM). Their goal is the same: more stable or less state-heavy at equal compute.
+    Uniform rescaling keeps the gradient's exact direction while capping outlier spikes from a rogue batch. ("Tightening" or "strengthening" clipping means <em>lowering</em> \(c\), e.g., from \(1.0\) to \(0.5\).)
+  </p>
+  <p>
+    Standard LLM pretraining defaults: \(\beta_1 = 0.9\), \(\beta_2 = 0.95\), \(\epsilon = 10^{-8}\), \(\lambda = 0.1\) (applied to 2D weight matrices while excluding 1D norm gains, biases, and often embeddings), clip threshold \(c = 1.0\). Memory-saving or matrix-aware alternatives such as <strong>Muon</strong> (Section 7) and <strong>Adafactor / Lion</strong> aim to cut optimizer state VRAM or speed up convergence at equal compute.
   </p>
 </section>
 
-<h4>2.1 Bias correction: what those \(1-\beta^t\) actually fix</h4>
+<h4>2.1 Bias correction: what those \(1-\beta^t\) denominators actually fix</h4>
 <p>
-    Momentum \(m\) starts at 0. At step one \(m_1 = (1-\beta_1)g_1\), only 10% of the true gradient (\(\beta_1 = 0.9\));
-    step two \(m_2 = 0.9\,m_1 + 0.1\,g_2\), still dragged down by the initial value.
-    If you used \(m_t\) directly as the gradient, the effective step size early in training would be artificially small.
+  Both accumulators start at zero (\(m_0 = v_0 = 0\)). At step \(1\) with \(\beta_1 = 0.9\), \(m_1 = 0.1\,g_1\)—only one-tenth of the true gradient. Unrolling the recursion shows the exact shrinkage factor (assuming \(\mathbb{E}[g_i] \approx \mathbb{E}[g]\) is roughly stationary over those opening steps):
 </p>
-<section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Warm up with a scalar: the first step's momentum is flattened 10×</h4>
-  <p>Let first-step gradient \(g_1 = 5\), \(\beta_1 = 0.9\), initial \(m_0 = 0\), so \(m_1 = 0.9 \times 0 + 0.1 \times 5 = 0.5\) — one tenth of the true gradient.</p>
-  <p>Bias correction divides it back: \(0.5 / (1 - 0.9) = 0.5 / 0.1 = 5\), exactly restored. Without correction, the effective learning rate for the first few hundred warmup steps is artificially an order of magnitude smaller; the flat opening of a loss curve is mostly this.</p>
-  <p>LLM payoff: this is why warmup must be read together with bias correction — it saves the GPU hours you would spend blowing up and restarting in the first few thousand steps.</p>
-</section>
-<p>Unroll the recursion to see how big the bias is (where \(\mathbb{E}[\cdot]\) denotes mathematical expectation):</p>
 \[ m_t = (1-\beta_1)\sum_{i=1}^{t}\beta_1^{\,t-i}\,g_i
    \qquad\Longrightarrow\qquad
    \mathbb{E}[m_t] = \big(1-\beta_1^{\,t}\big)\,\mathbb{E}[g] \]
 <p>
-  So the expectation of \(m_t\) differs from the true gradient by a factor \((1-\beta_1^t)\); divide by it for an unbiased estimate:
-  \(\hat m_t = m_t/(1-\beta_1^t)\). As \(t\) grows, \(\beta_1^t \to 0\) and the correction fades automatically —
-  so bias correction <strong>only affects the first few thousand steps</strong>, but that is exactly when loss is most likely to explode.
-  The \(v\) correction works the same way, with \(1-\beta_2^t\).
+  Dividing by \(1-\beta_1^t\) (and \(1-\beta_2^t\) for \(v_t\)) removes that zero-start drag immediately:
 </p>
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Scalar check: correcting both numerator and denominator</h4>
+  <p>
+    Take \(g_1 = 5\), \(\beta_1 = 0.9\), and \(m_0 = 0\). Raw momentum gives \(m_1 = 0.9 \times 0 + 0.1 \times 5 = 0.5\); dividing by \(1 - 0.9 = 0.1\) restores \(\hat m_1 = 5\) exactly.
+  </p>
+  <p>
+    Why correct <em>both</em> \(m_t\) and \(v_t\)? Because AdamW's step uses the ratio \(\hat m_t / \sqrt{\hat v_t}\). Without correction, the ratio is distorted by \((1-\beta_1^t)/\sqrt{1-\beta_2^t}\): at \(t=1\), that makes the step \(0.1/\sqrt{0.05} \approx 0.45\times\) (over \(2\times\) too small) when \(\beta_2 = 0.95\), or \(0.1/\sqrt{0.001} \approx 3.16\times\) <em>too large</em> when \(\beta_2 = 0.999\). With LLM defaults (\(\beta_1 = 0.9, \beta_2 = 0.95\)), \(0.95^{100} \approx 0.006\), so bias correction fades away within the first <strong>~50–100 steps</strong> (it only lingers for thousands of steps when \(\beta_2 = 0.999\)).
+  </p>
+</section>
 
-<h4>2.2 Why LLMs use \(\beta_2 = 0.95\) while vision models often use 0.999</h4>
+<h4>2.2 Why LLMs use \(\beta_2 = 0.95\) instead of vision's \(0.999\)</h4>
 <p>
-  \(\beta_2\) sets the memory length of the "moving average of squared gradients," with characteristic time about \(1/(1-\beta_2)\) steps:
+  The decay rate \(\beta_2\) sets the effective memory window of the squared-gradient average—roughly \({1/(1-\beta_2)}\) steps:
 </p>
 <table class="tbl small">
-  <thead><tr><th>\(\beta_2\)</th><th>Memory length</th><th>Consequence</th></tr></thead>
+  <thead><tr><th>\(\beta_2\)</th><th>Effective memory</th><th>Behavior during pretraining</th></tr></thead>
   <tbody>
-    <tr><td>0.999</td><td>about 1000 steps</td><td>Slow to react to changes in gradient scale; lags in LLM training with long sequences and heterogeneous gradients</td></tr>
-    <tr><td><strong>0.95</strong></td><td>about 20 steps</td><td>Tracks gradient-scale changes quickly; the common value since GPT-3</td></tr>
+    <tr><td>0.999</td><td>\(\approx 1{,}000\) steps</td><td>Reacts sluggishly when gradient scales shift across heterogeneous long-context text</td></tr>
+    <tr><td><strong>0.95</strong></td><td>\(\approx 20\) steps</td><td>Adapts quickly to sudden gradient spikes; the standard LLM default since GPT-3</td></tr>
   </tbody>
 </table>
-<p>
-  The GPT-3 paper's recipe is \(\beta_1 = 0.9\), \(\beta_2 = 0.95\), \(\epsilon = 10^{-8}\),
-  with gradient clipping (norm 1.0) and weight decay 0.1. Those numbers were reused by many open models,
-  so you will see them in almost every LLM training script.
-</p>
 
-<h4>2.3 Gradient accumulation: simulating a large batch with small VRAM</h4>
-<p>When VRAM is short, instead of one big-batch forward, do several small ones, accumulate gradients, then update:</p>
+<h4>2.3 Gradient accumulation: simulating a large batch within tight VRAM</h4>
+<p>When a 256-sequence global batch will not fit in GPU memory, run \(N_{\text{accum}}\) smaller micro-batches, sum their gradients, and step once:</p>
 \[ B_{\text{global}} = B_{\text{micro}} \times N_{\text{accum}} \times N_{\text{DP}} \]
 <p>
-  For example "micro-batch 4 × accumulation 8 × data parallelism 8 cards = global batch 256".
-  <strong>Why is it almost equivalent to truly using batch 256?</strong> Because loss is an average per token and gradients are linear:
-  computing gradients for 8 small batches then summing (dividing by total tokens) gives the same gradient as one big batch.
+  For example: micro-batch \(4 \times 8\) accumulation steps \(\times 8\) data-parallel GPUs \(=\) global batch \(256\). Because per-token loss averages linearly, summing gradients across 8 micro-batches per GPU and averaging across 8 data-parallel GPUs (dividing by total valid tokens) mathematically matches one giant 256-sequence batch—including taking the <strong>exact same number of optimizer steps</strong> per epoch.
 </p>
-<p><strong>But three details make it "almost" and not "completely" equivalent:</strong></p>
+<p><strong>Three subtle details keep it "almost" rather than bit-for-bit identical to a true 256-sequence batch:</strong></p>
 <ol>
-  <li><strong>Dropout masks differ</strong>: each micro-batch samples independently; a big batch samples once.</li>
-  <li><strong>Fewer optimizer steps</strong>: for the same amount of data, parameter updates drop by a factor of \(N_{\text{accum}}\).
-      If the learning rate is not adjusted accordingly, the convergence trajectory differs.</li>
-  <li><strong>Normalization method</strong>: if your loss is summed per sample rather than averaged per token, accumulation changes the effective learning rate.
-      Per-token averaging is standard in LLM training, so this is usually fine; models with BatchNorm break here
-      (Transformers use LayerNorm/RMSNorm, so they are safe).</li>
+  <li><strong>Unequal valid-token counts across micro-batches:</strong> if sequences contain padding, averaging each micro-batch's mean loss gives shorter micro-batches undue weight; divide the summed loss by total non-padding tokens across the full accumulation window instead.</li>
+  <li><strong>Batch-level normalization:</strong> BatchNorm computes statistics per micro-batch and breaks under accumulation. Transformers use token-wise LayerNorm/RMSNorm, so they are unaffected.</li>
+  <li><strong>Floating-point accumulation order:</strong> summing gradients in chunks changes floating-point rounding slightly (and shifts RNG draw order if dropout is enabled, though modern LLM pretraining typically disables dropout).</li>
 </ol>
+<p class="cm">Note: compared against <em>unaccumulated</em> micro-batches (batch 32 instead of 256), raising the global batch size by \(N_{\text{accum}}\) cuts the number of optimizer steps per epoch by \(N_{\text{accum}}\), so you usually scale the learning rate up accordingly.</p>
 
-<h4>2.4 Who is who in mixed precision</h4>
+<h4>2.4 Resident training VRAM accounting (16 bytes per parameter)</h4>
 <table class="tbl small">
-  <thead><tr><th>Object</th><th>Precision</th><th>Bytes per parameter</th><th>Why</th></tr></thead>
+  <thead><tr><th>Resident object</th><th>Precision</th><th>Bytes / param</th><th>Why this precision</th></tr></thead>
   <tbody>
-    <tr><td>Forward/backward weights, gradients</td><td>bf16</td><td>2 / 2</td><td>Matrix multiply is fastest this way</td></tr>
-    <tr><td>Optimizer states (\(m\), \(v\))</td><td>fp32</td><td>8</td><td>Accumulators need precision or updates jitter</td></tr>
-    <tr><td>fp32 master weight copy</td><td>fp32</td><td>4</td><td>Updates happen in fp32 so small steps are not eaten by bf16 rounding</td></tr>
-    <tr><td><strong>Total</strong></td><td></td><td><strong>2 + 2 + 8 + 4 = 16</strong></td><td>That is where "training VRAM = 16 bytes/parameter" comes from</td></tr>
+    <tr><td>Forward/backward weights &amp; gradients</td><td>bf16</td><td>2 + 2</td><td>Fastest Tensor Core matrix multiplies (see Section 4 for why bf16 beats fp16)</td></tr>
+    <tr><td>AdamW optimizer states (\(m, v\))</td><td>fp32</td><td>8</td><td>Running moments need 32-bit precision or updates jitter</td></tr>
+    <tr><td>Master weight copy</td><td>fp32</td><td>4</td><td>Small updates vanish under bf16 rounding unless accumulated in fp32</td></tr>
+    <tr><td><strong>Static total</strong></td><td></td><td><strong>16 bytes</strong></td><td>Static training VRAM before activations arrive</td></tr>
   </tbody>
 </table>
 <p>
-  Note: the table covers "resident parameters"; activations are a separate live quantity, of order \(B \cdot T \cdot L \cdot d\) times bytes per element,
-  growing linearly with batch, sequence length, layers, and width — in long-context training activations are the VRAM killer; see Module 08's KV cache accounting.
-</p>
-<p>
-  <strong>loss scaling is only needed with fp16</strong>: fp16 has just 5 exponent bits, smallest normal number about \(6\times10^{-5}\),
-  so small gradients underflow to zero. The trick is to scale loss up by \(2^{k}\) and divide back after backward.
-  bf16 has the same exponent bits as fp32 (8), plenty of dynamic range, so none of this is needed —
-  that is why it has almost completely replaced fp16 in LLM training.
-  <strong>Real-world case</strong>: in Meta's public 2022 logbook for <strong>OPT-175B</strong> (trained primarily in fp16), engineers had to manually intervene on dozens of NaN crashes and restarts; later runs like <strong>Llama 3</strong> and <strong>Qwen 2.5</strong> moved to bf16 for rock-solid stability, and <strong>DeepSeek-V3</strong> pushed matrix multiplies further to block-scaled fp8.
+  Activations are stored separately on top of those 16 bytes/parameter and scale dynamically as \({O(B \cdot S \cdot L \cdot d)}\) (batch size \(B\), sequence length \(S\), layers \(L\), hidden width \(d\), assuming FlashAttention)—making long-context activations the main VRAM pressure during training.
 </p>
 
-<h3>3. Learning-rate curves: warmup + cosine</h3>
+<h3>3. Learning-rate schedules: Cosine Decay and WSD</h3>
+<p class="bridge">
+  Even with AdamW and gradient clipping, holding one fixed learning rate from step 1 to step 150,000 fails: start too hot and random weights explode; finish too hot and the model bounces around the valley floor.
+</p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">💡</span>Notation bridge: the cosine-annealing piecewise function</h4>
+  <h4><span class="ic">💡</span>Notation bridge: the warmup + cosine curve</h4>
   <ul>
-    <li><strong>\(t\) and \(T\)</strong>: \(t\) is the current training step, \(T\) the planned total steps (say 100,000);</li>
-    <li><strong>\(t_{\text{warm}}\)</strong>: warmup steps, usually 1%–2% of total (say the first 2,000);</li>
-    <li><strong>\(\eta_{\max}\) and \(\eta_{\min}\)</strong>: peak maximum learning rate (say \(3 \times 10^{-4}\)) and annealed floor minimum (usually 10% of peak, e.g. \(3 \times 10^{-5}\));</li>
-    <li><strong>Why \(\frac{1}{2}(1 + \cos(\dots))\)</strong>: cosine is 1 at \(\theta = 0\), so \(\frac{1}{2}(1+1) = 1\) starts smoothly at the peak; at \(\theta = \pi\) it is \(-1\), so \(\frac{1}{2}(1-1) = 0\) lands smoothly at the floor — the whole curve is a smooth S-shaped gentle decline.</li>
+    <li><strong>\(t\) and \(T_{\text{steps}}\)</strong>: current step \(t\) and planned total steps \(T_{\text{steps}}\) (say 100,000);</li>
+    <li><strong>\(t_{\text{warm}}\)</strong>: linear warmup steps, typically 0.5%–2% of the run (say the first 2,000 steps);</li>
+    <li><strong>\(\eta_{\max}\) and \(\eta_{\min}\)</strong>: peak learning rate (e.g., \(3 \times 10^{-4}\)) and final floor (commonly 10% of peak, e.g., \(3 \times 10^{-5}\));</li>
+    <li><strong>Why \(\frac{1}{2}(1 + \cos(\dots))\)</strong>: at phase \(\phi = 0\), \(\frac{1}{2}(1+1) = 1\) leaves the peak smoothly; at \(\phi = \pi\), \(\frac{1}{2}(1-1) = 0\) lands gently on the floor, tracing a smooth S-curve.</li>
   </ul>
 </section>
 
 \[
 \eta(t) = \begin{cases}
-\eta_{\max}\cdot \dfrac{t}{t_{\text{warm}}} & t < t_{\text{warm}} \\
-\eta_{\min} + \tfrac{1}{2}(\eta_{\max}-\eta_{\min})\left(1+\cos\left(\pi \dfrac{t-t_{\text{warm}}}{T-t_{\text{warm}}}\right)\right) & t \ge t_{\text{warm}}
+\eta_{\max}\cdot \dfrac{t}{t_{\text{warm}}} & 1 \le t \lt t_{\text{warm}} \\
+\eta_{\min} + \tfrac{1}{2}(\eta_{\max}-\eta_{\min})\!\left(1+\cos\!\left(\pi \dfrac{t-t_{\text{warm}}}{T_{\text{steps}}-t_{\text{warm}}}\right)\right) & t_{\text{warm}} \le t \le T_{\text{steps}} \\
+\eta_{\min} & t \gt T_{\text{steps}}
 \end{cases}
 \]
 <ul>
-  <li><strong>Why warmup</strong>: early gradient directions are unreliable and the optimizer's second-moment estimates are inaccurate; a large learning rate right away diverges. Typical warmup is 0.5%–2% of total steps.</li>
-  <li><strong>Why cosine</strong>: small steps at the end let the model settle into a flatter region, making downstream fine-tuning steadier.</li>
-  <li><strong>Learning rate vs other hyperparameters</strong>: when batch size doubles, learning rate usually scales proportionally or by square root; peak learning rate scales roughly as \(1/\sqrt{d}\) with model width.</li>
+  <li><strong>Why warmup:</strong> early gradients from random weights are chaotic and AdamW's second-moment estimate is still warming up; ramping \(\eta(t)\) linearly from \(0\) prevents early divergence (and causes the gentle opening slope on early loss plots).</li>
+  <li><strong>Why decay:</strong> shrinking steps near the end lets parameters settle into a flatter, better-generalizing basin.</li>
+  <li><strong>Width &amp; batch scaling:</strong> doubling global batch size typically scales peak LR up (around \(\sqrt{2}\times\) for AdamW versus up to \(2\times\) for SGD below the critical batch size); under Maximal Update Parameterization (\(\mu\text{P}\), Yang et al. 2022), AdamW's hidden-layer peak LR scales as \(1/d\) with model hidden width \(d\)—wider models take smaller steps.</li>
 </ul>
 
-
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Modern alternative: Warmup–Stable–Decay (WSD)</h4>
+  <p>
+    Cosine decay has one frustrating flaw: you must commit to the exact horizon \(T_{\text{steps}}\) before step 1. Stop early and the LR is still too high; decide to train longer and the curve breaks. Modern frontier runs (MiniCPM, DeepSeek-V3, Qwen, OLMo 2) increasingly adopt <strong>WSD</strong>: ramp up linearly during warmup, hold \(\eta(t) = \eta_{\max}\) <strong>completely flat</strong> through the main corpus, and branch off into a rapid decay phase (often 10%–20% of steps, paired with Section 1's high-quality <strong>mid-training / annealing</strong> mix) whenever you want a finished checkpoint—while the main stable run can keep training indefinitely.
+  </p>
+</section>
 
 <section class="blk blk-warn">
-  <h4><span class="ic">⚠</span>Three typical explosions and how to handle them</h4>
+  <h4><span class="ic">⚠</span>Three classic training explosions and how to fix them</h4>
   <ol>
-    <li><strong>Loss spike</strong>: suddenly jumps from 2.1 to 3.5 and does not come back.
-         Handle: roll back to a checkpoint a few steps before the spike → skip that data → lower learning rate → strengthen gradient clipping.
-         <em>Do not tough it out</em>; the model usually does not recover by itself.</li>
-    <li><strong>Gradient explosion / NaN</strong>: usually fp16 overflow or learning rate too large. Switching to bf16 (same dynamic range as fp32) usually fixes it directly.</li>
-    <li><strong>Loss not dropping</strong>: check in probability order — labels offset? learning rate too small/large? warmup too long? weight initialization abnormal? tokenization correct (decode a few samples and look)?</li>
+    <li><strong>Loss spike:</strong> loss jumps from 2.1 to 3.6 and refuses to return.
+      <em>Fix:</em> roll back to a checkpoint shortly before the spike → skip the offending batch → lower the learning rate slightly → tighten gradient clipping (lower \(c\)). <em>Do not tough it out</em>; unrecovered spikes usually scar later layers permanently.</li>
+    <li><strong>Gradient explosion / <code>NaN</code>:</strong> most commonly fp16 overflow or excessive peak LR. Switching to bf16 (same exponent range as fp32) usually cures precision crashes outright; frontier runs also prevent logit blowups up front with <strong>QK-Norm</strong> (Module 04) and output/router <strong>z-loss</strong>.</li>
+    <li><strong>Loss stuck flat:</strong> check in order of likelihood—missing next-token label shift? learning rate off by \(10\times\)? warmup too long? broken weight initialization? corrupted tokenization (decode a few packed training windows and read them)?</li>
   </ol>
 </section>
 
-<h3>4. Mixed precision: why bf16 rather than fp16</h3>
+<h3>4. Mixed precision: why bf16 replaced fp16</h3>
+<p class="bridge">
+  Full 32-bit floating point (fp32) eats twice the memory bandwidth of 16-bit math, yet classic 16-bit (fp16) overflows constantly—which is why modern clusters bet everything on bfloat16 (bf16).
+</p>
+<p>
+  <span class="t" data-tterm="bfloat16 (bf16)" data-d="Brain Floating Point 16-bit format: keeps fp32's full 8-bit exponent range while trimming the mantissa to 7 bits, preventing overflow without loss scaling.">bfloat16 (bf16)</span> trades fine decimal precision—which noisy neural gradients barely notice—for fp32's massive 8-bit exponent range, eliminating overflow headaches:
+</p>
 <table class="tbl small">
-  <thead><tr><th>Format</th><th>Bits</th><th>Exponent / mantissa</th><th>Behavior in LLM training</th></tr></thead>
+  <thead><tr><th>Format</th><th>Bits</th><th>Sign / Exp / Mantissa</th><th>Behavior in LLM training</th></tr></thead>
   <tbody>
-    <tr><td>fp32</td><td>32</td><td>8 / 23</td><td>Baseline, high VRAM and bandwidth cost</td></tr>
-    <tr><td>fp16</td><td>16</td><td>5 / 10</td><td>Needs loss scaling, easy to overflow/underflow</td></tr>
-    <tr><td><strong>bf16</strong></td><td>16</td><td>8 / 7</td><td>Same dynamic range as fp32, almost no special handling → <strong>default choice</strong></td></tr>
-    <tr><td>fp8</td><td>8</td><td>4–5 / 2–3</td><td>On H100 and newer can halve bandwidth again; needs per-tensor scaling</td></tr>
+    <tr><td>fp32</td><td>32</td><td>1 / 8 / 23</td><td>Baseline; high VRAM and bandwidth cost</td></tr>
+    <tr><td>fp16</td><td>16</td><td>1 / 5 / 10</td><td>Tiny range (smallest normal \(\approx 6.1\times 10^{-5}\), max \(\approx 65{,}504\)); easily overflows/underflows</td></tr>
+    <tr><td><strong>bf16</strong></td><td>16</td><td>1 / 8 / 7</td><td>Exact same exponent range as fp32, no loss scaling needed → <strong>default choice</strong></td></tr>
+    <tr><td>fp8</td><td>8</td><td>1 / 4 / 3 (E4M3) or 1 / 5 / 2 (E5M2)</td><td>Halves bandwidth again on H100/H800+; needs per-tensor or block-wise scaling</td></tr>
   </tbody>
 </table>
-<p>Standard recipe: <strong>weights, gradients, activations in bf16; optimizer states and master weights in fp32</strong>. Loss is computed in fp32.</p>
+<p>
+  <strong>Loss scaling is only needed with fp16:</strong> because fp16 underflows small gradients below \(\sim 6\times 10^{-5}\) straight to zero, fp16 runs must multiply the loss by a dynamic scale \(2^k\) before backpropagation and divide gradients back down before stepping. Even then, overflow crashes haunt giant runs: in Meta's candid 2022 logbook for <strong>OPT-175B</strong> (trained mostly in fp16), engineers had to intervene manually on dozens of <code>NaN</code> crashes and restarts. Switching to <strong>bf16</strong> (with fp32 master weights, optimizer states, and loss computation) made runs like Llama 3 and Qwen 2.5 dramatically calmer.
+</p>
 
-<h3>5. Scaling laws: how much data and compute to use</h3>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild (2024–2026): DeepSeek-V3's native fp8 run—and Blackwell fp4</h4>
+  <p>
+    For years, fp8 was considered too fragile for end-to-end frontier pretraining because a single outlier activation could overflow 8-bit dynamic range and crash the run.
+    In late 2024, <strong>DeepSeek-V3</strong> broke that barrier—pretraining a 671B-parameter Mixture-of-Experts model (37B active) across <strong>14.8 trillion tokens</strong> for roughly <strong>$5.33M in pretraining</strong> (2.664M H800 GPU-hours; 2.788M total / $5.576M including context extension and post-training, at $2/hr).
+    Instead of one coarse scaling factor per tensor, DeepSeek applied <strong>fine-grained tile-wise and block-wise fp8 scaling</strong> (\(1 \times 128\) activation tiles and \(128 \times 128\) weight blocks) and periodically accumulated matrix-multiply partial sums in fp32.
+    The payoff was dramatic: nearly double the matrix throughput over bf16, finishing 14.8T tokens with <strong>zero irrecoverable loss spikes and zero checkpoint rollbacks</strong>.
+    On Blackwell-generation GPUs (2025–2026), research has pushed further to native microscaled <strong>fp4 (NVFP4 / MXFP4)</strong> using stochastic rounding on gradients and Random Hadamard Transforms to keep sensitive layers stable across multi-trillion-token runs (arXiv:2509.25149).
+  </p>
+</section>
+
+<h3>5. Scaling laws: how big a model and how much data?</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know where bf16 and fp32 each belong.
-  <strong>What this section adds:</strong> given a compute budget, how to split it between parameters and data.
-  <strong>How to read it:</strong> memorize \(D \approx 20N\) first, then see why modern models deliberately "overtrain"; the Lagrange derivation is in the collapsible block, skippable on the first pass.
+  With the training loop and mixed precision settled, the million-dollar strategic question arrives: given a fixed compute budget \(C\), should you train a giant model briefly or a smaller model on far more data?
+</p>
+<p>
+  Before 2022, labs routinely trained massive models on too few tokens, leaving accuracy on the table. DeepMind's <span class="t" data-tterm="Chinchilla scaling law" data-d="The empirical rule that compute-optimal pretraining scales parameters N and training tokens D equally, at roughly D = 20N tokens per parameter.">Chinchilla scaling law</span> (Hoffmann et al., NeurIPS 2022, across 400+ runs) found the compute-optimal split: <em>for every doubling of model size \(N\), double the training tokens \(D\)</em>. Paired with Module 04's compute rule \(C \approx 6ND\), Chinchilla's empirical ratio \(D_{\text{opt}} \approx 20N\) (Chinchilla itself was 70B parameters trained on 1.4T tokens) becomes an immediate sizing tool:
 </p>
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Optimal parameter ratio and the physical origin of 6ND</h4>
+  <h4><span class="ic">∑</span>Sizing a run from compute budget \(C\)</h4>
+  \[ D_{\text{opt}} \approx 20N \;\Longrightarrow\; C \approx 6N(20N) = 120N^2 \;\Longrightarrow\; N_{\text{opt}} \approx \sqrt{\frac{C}{120}} \]
   <p>
-    <strong>Why is total training compute \(C \approx 6ND\)?</strong><br />
-    For each token in the forward pass, each parameter does 1 multiply and 1 add, costing <strong>\(2ND\) FLOPs</strong>; the backward pass computes gradients for weights and gradients w.r.t. previous-layer activations, twice the forward, i.e. <strong>\(4ND\) FLOPs</strong>. Adding them, one full iteration is exactly \(2ND + 4ND = \mathbf{6ND}\) FLOPs.
+    <strong>Worked example:</strong> suppose your compute budget is \(C = 10^{22}\) FLOPs. Then \(N_{\text{opt}} \approx \sqrt{10^{22}/120} \approx {9.13 \times 10^9}\) (about 9.13B parameters) and \(D_{\text{opt}} \approx 20 N_{\text{opt}} \approx {1.83 \times 10^{11}}\) (about 183B tokens). Check: \(6 \times {9.13\times 10^9} \times {1.83\times 10^{11}} \approx {1.00 \times 10^{22}}\) ✓.
   </p>
-  <p>Chinchilla's core result: under a fixed compute budget, optimal parameter count and data size satisfy</p>
-  \[ N_{\text{opt}} \approx \frac{D}{20} \qquad\Longleftrightarrow\qquad D_{\text{opt}} \approx 20\,N \]
-  <p>That means a 7B model needs about 140B tokens to be "compute-optimal." But <strong>modern models universally go far beyond this ratio</strong>:</p>
+</section>
+
+<div class="acc" data-t="Optional · Second pass: the Lagrange derivation of Chinchilla's equal-scaling rule" data-badge="Optional">
+  <div class="acc-body">
+    <p>Model empirical validation loss as a power law in parameter count \(N\) and token count \(D\), subject to the compute constraint \(6ND = C\):</p>
+    \[ L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}, \qquad \text{subject to } 6ND = C \]
+    <p>Form the Lagrangian with multiplier \(\mu\) (distinct from weight decay \(\lambda\)), \(\mathcal{J}(N, D, \mu) = E + A N^{-\alpha} + B D^{-\beta} + \mu(6ND - C)\), and set both partial derivatives to zero:</p>
+    \[ \frac{\partial \mathcal{J}}{\partial N} = -\alpha A N^{-\alpha - 1} + 6\mu D = 0, \qquad \frac{\partial \mathcal{J}}{\partial D} = -\beta B D^{-\beta - 1} + 6\mu N = 0 \]
+    <p>Multiplying the first equation by \(N\) and the second by \(D\) gives \(\alpha A N^{-\alpha} = \beta B D^{-\beta} = 6\mu ND = \mu C\). Solving yields \(N_{\text{opt}} \propto C^{\frac{\beta}{\alpha+\beta}}\) and \(D_{\text{opt}} \propto C^{\frac{\alpha}{\alpha+\beta}}\). Hoffmann et al. (2022) fitted \(\alpha = 0.34, \beta = 0.28\) parametrically (exponents \(0.45\) and \(0.55\)), while their direct isoFLOP fits—and Besiroglu et al.'s (2024) re-fit (\(\alpha \approx 0.35, \beta \approx 0.37\))—placed both exponents right near \(0.50\): \(N_{\text{opt}}\) and \(D_{\text{opt}}\) grow together as \(\propto \sqrt{C}\), giving an empirical ratio \(D_{\text{opt}}/N_{\text{opt}} \approx 20\) across frontier scales.</p>
+  </div>
+</div>
+
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild (2024–2025): why Llama 3 and Qwen3 broke Chinchilla by 100×–225×</h4>
+  <p>
+    Chinchilla optimizes <em>one-time training compute</em>, not <em>lifetime total cost</em>. Once a model serves trillions of live tokens in production, inference cost dwarfs pretraining cost—making a smaller, heavily overtrained model vastly cheaper to run.
+  </p>
   <table class="tbl small">
-    <thead><tr><th>Model</th><th>Parameters</th><th>Training tokens</th><th>D/N</th><th>Why overtrain</th></tr></thead>
+    <thead><tr><th>Regime</th><th>Parameters \(N\)</th><th>Training tokens \(D\)</th><th>\(D/N\) ratio</th><th>Economic objective</th></tr></thead>
     <tbody>
-      <tr><td>Chinchilla optimal</td><td>—</td><td>—</td><td>≈ 20</td><td>Least training compute</td></tr>
-      <tr><td>Llama-3-8B</td><td>8 B</td><td>≈ 15 T</td><td>≈ 1875</td><td>Inference cost far exceeds training cost; better to spend more at training time</td></tr>
+      <tr><td>Chinchilla optimal</td><td>70B</td><td>1.4T</td><td>\(\approx 20\)</td><td>Minimum pretraining FLOPs</td></tr>
+      <tr><td>Llama 3 8B (2024)</td><td>8B</td><td>\(\approx 15\text{T}\)</td><td>\(\approx 1{,}875\)</td><td>Minimum lifetime serving cost at massive download/traffic scale</td></tr>
+      <tr><td>Qwen3-8B (2025)</td><td>8B</td><td>\(\approx 36\text{T}\)</td><td>\(\approx 4{,}500\)</td><td>Maximum quality-per-serving-dollar across 119 languages</td></tr>
     </tbody>
   </table>
   <p>
-    The overtraining trade-off can be computed: training compute \(C_{\text{train}} \approx 6ND\) is a one-time cost,
-    while inference cost is proportional to usage. When a model will be called over \(10^{12}\) times, making \(N\) smaller and \(D\) bigger is almost always worth it.
-    <strong>This line of reasoning is worth writing into your application materials — it shows the ability to "use calculus to make engineering decisions."</strong>
+    Meta fed every Llama 3 size (8B, 70B, 405B) over <strong>15 trillion tokens</strong>—with validation loss dropping smoothly on a log-token scale and no collapse—and Alibaba's <strong>Qwen3</strong> (arXiv:2505.09388) pushed further to <strong>36 trillion tokens</strong> across a three-stage curriculum (general web → STEM/code/reasoning mid-training → 32K long-context extension). We connect this directly to serving cost per million tokens in Module 08.
   </p>
 </section>
 
-<p><strong>Conclusion first, derivation later</strong>: under budget \(C = 6ND\), the optimal ratio is \(D \approx 20N\) (7B with about 140B tokens).
-The Lagrange multiplier \(\lambda\) is just an accounting tool here: it folds the constraint \(ND = K\) into the objective so you can differentiate w.r.t. \(N\) and \(D\) separately to find the extremum; after eliminating \(\lambda\), what remains is the ratio formula.
-Remember that conclusion and the budget math in 5.1; the full derivation below is optional, skippable on the first pass.
-LLM payoff: back out \(N_{\text{opt}} \approx \sqrt{C/120}\) from a budget and you know at a glance how many cards to request.</p>
+<h4>5.1 MFU: turning wall-clock speed into hardware efficiency</h4>
+<p>
+  On a real cluster you measure throughput (<code>tokens/s</code>), not FLOPs directly. <span class="t" data-tterm="MFU" data-d="Model FLOPs Utilization: the ratio of achieved useful FLOP/s to the hardware's theoretical peak, typically 35%–48% in dense LLM pretraining.">Model FLOPs Utilization (MFU)</span> tells you what fraction of your hardware's advertised peak speed actually reaches useful math instead of stalling on memory or network transfers:
+</p>
+\[ \text{MFU} \;=\; \frac{6\,N \times (\text{tokens/s})}{\text{cluster peak FLOP/s}} \]
+<p>
+  (Use per-GPU <code>tokens/s</code> with per-GPU peak FLOP/s, or cluster-wide <code>tokens/s</code> with total cluster peak FLOP/s.)
+  For example, a dense 7B model logging 12,000 tokens/s on a single A100 would imply \(6 \times {7\times 10^9} \times {1.2\times 10^4} \approx {5.0\times 10^{14}}\) FLOP/s—exceeding an A100's \({3.12\times 10^{14}}\) FLOP/s bf16 peak. Whenever your MFU exceeds 100%, you just caught a bug: you forgot to divide cluster-wide throughput by GPU count, used total instead of <em>active</em> parameters for an MoE model, or misread the chip's peak spec. Realistic dense pretraining sits at <strong>35%–48% MFU</strong>; above 60%, check your math first.
+</p>
 
-<div class="acc" data-t="Optional · Second pass: the Lagrange derivation of Chinchilla's optimal ratio" data-badge="Optional">
+<h4>5.2 Three data choices that set the ceiling</h4>
+<ol>
+  <li><strong>Near-deduplication:</strong> strip repeated web boilerplate with MinHash/SimHash so compute buys new concepts rather than verbatim memorization.</li>
+  <li><strong>Quality filtering:</strong> heuristic checks plus classifier scoring routinely beat jumping to a larger model—<em>data quality sets the ceiling; architecture only helps you reach it</em>.</li>
+  <li><strong>Epoch count:</strong> pretraining stays around 1–4 epochs (beyond that, returns drop sharply and memorization climbs); fine-tuning is stricter at 1–3 epochs.</li>
+</ol>
+
+<h3>6. Budget estimation: from FLOPs to GPU-hours and dollars</h3>
+<p class="bridge">
+  Dividing total required FLOPs by achieved hardware throughput (peak FLOP/s \(\times\) MFU) turns scaling laws directly into a cluster invoice.
+</p>
+\[
+\text{GPU-hours} \;=\; \frac{C}{\text{peak FLOP/s} \times \text{MFU} \times 3600}
+\]
+<p>
+  Example: training a 7B model on \(D = 10^{12}\) tokens needs \(C = 6ND \approx 4.2\times 10^{22}\) FLOPs. On A100 GPUs (bf16 peak \(3.12\times 10^{14}\) FLOP/s) running at 40% MFU:
+</p>
+\[
+\frac{4.2\times 10^{22}}{3.12\times 10^{14}\times 0.4 \times 3600} \approx 9.35\times 10^{4}\ \text{GPU-hours}
+\]
+<p>
+  At an illustrative 2024–2025 cloud rate of $2/GPU-hour, that single run costs roughly <strong>$187,000–$190,000</strong>. That back-of-the-envelope calculation is the most practical budget reality in this book: individuals fine-tune or adapt open weights rather than pretraining 7B models from scratch.
+</p>
+
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>Transferring the pretraining mindset to smaller projects</h4>
+  <p>
+    Even if you never pretrain a 7B model yourself, the exact same <strong>two-stage "general prior → targeted adaptation"</strong> discipline transfers directly to small domain-specific ML projects (medical analysis, scientific modeling, or specialized code): start from a strong pretrained baseline, then adapt on clean domain data. And the golden rule never changes—<em>every stage needs a frozen validation set and reproducible logs</em> so you can prove where each gain came from.
+  </p>
+</section>
+
+<div class="acc" data-t="Optional · Deep dive: domain adaptation and continued pretraining" data-badge="Optional">
   <div class="acc-body">
-
+    <p>When a general pretrained model must master a specialized vertical (medical records, legal contracts, or internal software codebases), three escalating tools exist:</p>
+    <ol>
+      <li><strong>Prompting + Retrieval-Augmented Generation (RAG):</strong> zero weight changes, lowest cost, ideal for fast-changing facts.</li>
+      <li><strong>Continued pretraining:</strong> train an extra few hundred million to few billion domain tokens at a reduced learning rate, mixed with general replay data to prevent <em>catastrophic forgetting</em>.</li>
+      <li><strong>Supervised Fine-Tuning (SFT) + Preference Alignment (DPO/RL):</strong> teach the model <em>how</em> to behave on request (Module 07).</li>
+    </ol>
+    <p>Decision rule: <em>ask whether knowledge is missing or behavior is missing</em>. Missing knowledge → RAG or continued pretraining; missing behavior → SFT/RL.</p>
   </div>
 </div>
 
-<h4>5.1 The paper's own words and "how to use it"</h4>
-<p>
-  The Chinchilla paper (Hoffmann et al., NeurIPS 2022, trained over 400 models) says in its abstract:
-  <em>"for compute-optimal training, the model size and the number of training tokens should be scaled equally:
-  for every doubling of model size the number of training tokens should also be doubled."</em>
-  — double model size, double training tokens. Its own Chinchilla is 70B parameters and 1.4T tokens,
-  ratio ≈ 20, which is where "\(D_{\text{opt}} \approx 20N\)" comes from.
-</p>
-<p><strong>Turning it into a usable tool:</strong> combine \(C \approx 6ND\) with \(D = 20N\) to get</p>
-\[ D = 20N \;\Longrightarrow\; C \approx 6N(20N) = 120N^2
-   \;\Longrightarrow\; N_{\text{opt}} \approx \sqrt{C/120} \]
-<p>
-  For example, with compute budget \(C = 10^{22}\) FLOPs, \(N \approx \sqrt{10^{22}/120} \approx 9.1\times10^{9}\) (about 9B parameters),
-  with \(D \approx 1.8\times10^{11}\) (about 180B tokens). Check: \(6 \times 9.1\times10^{9} \times 1.8\times10^{11} \approx 10^{22}\) ✓.
-  <strong>Those two numbers are the answer to "given this compute, how big a model and how much data."</strong>
-</p>
-<p>
-  But remember this is <em>training-compute optimal</em>, not <em>total-cost optimal</em>. When a model is inferred repeatedly,
-  shrinking \(N\) and growing \(D\) makes inference cheaper — exactly why Llama-3-8B uses about 15T tokens (\(D/N \approx 1900\)),
-  far beyond the Chinchilla ratio. That trade-off becomes clearer in the cost framework of Module 23 (compute physics and economics).
-</p>
-
-<h4>5.2 MFU: converting "how fast it runs" into "how much compute you used"</h4>
-<p>In practice all you measure is elapsed time, not FLOPs. Invert it to get model FLOPs utilization:</p>
-\[ \text{MFU} \;=\; \frac{6\,N\,D / t}{\text{peak FLOPs/s}} \]
-<p>
-  Practical trick: training logs usually include <code>tokens/s</code>, so real compute per second \(= 6 \times N \times (\text{tokens/s})\).
-  For example a 7B model at 12,000 tokens/s gives \(6\times7\times10^{9}\times1.2\times10^{4} \approx 5.0\times10^{14}\) FLOP/s;
-  if hardware bf16 peak is \(3.1\times10^{14}\) (A100), this exceeds peak — meaning the model is MoE
-  or you used faster hardware, and you need to recalculate using <em>active parameter count</em>. This self-check — "if you compute over 100% you used the wrong parameters" —
-  is MFU's most valuable feature.
-</p>
-  <p>Empirical ranges: 35%–48% for dense-model pretraining, lower for fine-tuning and inference; above 60% first suspect a bad number.</p>
-
-<h4>5.3 The three data-side things that really decide the ceiling</h4>
-<ol>
-  <li><strong>Near-deduplication</strong>: use MinHash/SimHash-style methods to remove duplicate documents. Duplicates make the model memorize rather than generalize,
-       and waste limited compute on the same content. In practice a substantial share of data can be removed.</li>
-  <li><strong>Quality filtering</strong>: heuristics for length, symbol ratio, repetition rate, plus a classifier score.
-       The gain here usually exceeds switching to a bigger model — <em>data quality is the ceiling; the model is just the way to approach it</em>.</li>
-  <li><strong>Number of epochs</strong>: pretraining usually runs 1–4 epochs. Beyond that gains collapse and memorization worsens.
-       For fine-tuning the rule is stricter: 1–3 epochs; more and it starts reciting the training set.</li>
-</ol>
-
-<h3>6. Budget estimation: from FLOPs to GPU-hours</h3>
+<h3>7. Beyond AdamW: Muon and the Newton–Schulz intuition</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you now know how much data and compute to give a model.
-  <strong>What this section adds:</strong> convert compute into real money — machine time and budget.
-  <strong>How to read it:</strong> there is only one key variable, MFU; everything else is multiplication and division; treat it as "the discount rate on paper peak."
-</p>
-\[
-\text{GPU-hours} \;=\; \frac{C}{\text{peak FLOPs/s} \times \text{MFU} \times 3600}
-\]
-<p>
-  where <span class="t" data-tterm="MFU" data-d="Model FLOPs Utilization: the fraction of hardware peak actually achieved, commonly 35%–50% for LLM pretraining.">MFU</span>
-  is model FLOPs utilization. Example: \(N=7\times10^{9}\), \(D=10^{12}\), so
-  \(C = 6ND \approx 4.2\times10^{22}\) FLOPs.
-  One A100 (bf16 peak about \(3.1\times10^{14}\) FLOP/s) at 40% MFU:
-</p>
-\[
-\frac{4.2\times10^{22}}{3.1\times10^{14}\times0.4\times3600} \approx 9.4\times10^{4}\ \text{GPU-hours}
-\]
-<p>At $2/hour that is about $190,000. <strong>That is why an individual cannot pretrain a 7B model — the most important budget conclusion in this course.</strong></p>
-
-
-
-<section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Relationship to future projects of this kind (know how to transfer it after learning)</h4>
-  <p>
-    You are not doing pretraining now, but after this section you know that for a crossfade-style project later you can <strong>carry over the "pretrain → fine-tune" two-stage paradigm</strong>:
-    first give a baseline with an analytical model (like the knowledge from pretraining), then fit the residual with a small amount of data (like fine-tuning).
-    The discipline is the same: <em>every stage must have an independent validation set and reproducible logs</em>,
-    otherwise you cannot answer "where did the improvement come from" — and that is exactly the first thing a Cambridge interview will press you on.
-  </p>
-</section>
-
-<h3>7. Beyond AdamW: the Muon orthogonalized optimizer and the Newton–Schulz intuition</h3>
-<p class="bridge">
-  <strong>Connecting back:</strong> we covered how AdamW maintains a first moment and second variance for each parameter separately.
-  <strong>What this section adds:</strong> raise your gaze from "single numbers" to "whole weight matrices" and see why the frontier is moving to Muon.
-  <strong>How to read it:</strong> grab the core contrast "AdamW per-coordinate speed limits vs Muon whole-matrix singular-value flattening," then follow a 2×2 hand calculation — it will click instantly.
+  AdamW tunes every weight entry in isolation, blind to the geometry of the matrix as a whole. Frontier runs increasingly replace AdamW on 2D hidden weights with an optimizer that equalizes step sizes across every geometric direction of a weight matrix (while 1D norms/biases, embeddings, and the LM head remain on AdamW).
 </p>
 <p>
-  <strong>Real-world anchor</strong>: during 2024–2025, Keller Jordan used <span class="t" data-tterm="Muon" data-d="MomentUm Orthogonalized by Newton-Schulz: a matrix-level optimizer that orthogonalizes 2D weight momentum (flattening all singular values to 1).">Muon</span> in the <strong>NanoGPT Speedrun</strong> to cut GPT-2 (124M) training steps roughly in half; then Moonshot AI scaled Muon end to end on the trillion-parameter MoE <strong>Kimi K2</strong>, showing matrix-level optimizers can reach the same validation loss with fewer FLOPs at large scale.
+  In 2024–2025, Keller Jordan introduced <span class="t" data-tterm="Muon" data-d="MomentUm Orthogonalized by Newton-Schulz: a matrix-level optimizer that orthogonalizes 2D weight momentum so all nonzero singular directions take equal-sized steps.">Muon</span> (MomentUm Orthogonalized by Newton–Schulz) in the <strong>NanoGPT Speedrun</strong>, cutting GPT-2 (124M) training steps roughly in half; Moonshot AI then scaled Muon to a trillion-parameter MoE in <strong>Kimi K2</strong>, reaching target validation loss in fewer FLOPs at frontier scale while cutting optimizer-state VRAM in half.
 </p>
+
 <section class="blk blk-q">
-  <h4><span class="ic">◆</span>Aha moment: why does AdamW waste most of the learning budget on "one or two lanes"?</h4>
+  <h4><span class="ic">◆</span>Aha moment: why AdamW wastes most of its budget on two lanes of a 100-lane highway</h4>
   <p>
-    Picture a weight matrix \(W \in \mathbb{R}^{m \times n}\) as a <strong>100-lane superhighway</strong>.
-    The momentum matrix \(M\) from backprop is usually severely "lopsided" — after SVD \(M = U \Sigma V^\top\), the largest 1–2 singular values (the loudest gradient directions) can be hundreds of times bigger than the other 98.
-    <strong>AdamW only looks at individual elements \(M_{ij}\) — like setting a speed limit at each toll booth while completely unaware that the whole matrix's geometric direction is dominated by a few principal singular directions</strong>: 98 quiet but critical semantic lanes barely move, while 2 hot lanes oscillate back and forth.
+    <strong>2D geometry intuition (ellipses before SVD):</strong> any \(2\times 2\) matrix stretches a unit circle into an ellipse, and the semi-axis lengths are its <strong>singular values</strong> (\(\sigma_i\)). Now picture a real Transformer weight matrix \(W \in \mathbb{R}^{m\times n}\) as a <strong>100-lane superhighway</strong>. Its momentum matrix \(M\)—factored by singular value decomposition as \(M = U\Sigma V^\top\)—is usually wildly lopsided: 1 or 2 loud directions have singular values 100× larger than the other 98 quiet semantic lanes.
   </p>
   <p>
-    <strong>Further-Maths geometric intuition (ellipses before SVD)</strong>: if you haven't studied singular value decomposition (SVD) yet, picture a 2D linear transformation — any \(2\times 2\) matrix stretches the unit circle into an ellipse, and the semi-axis lengths are its "singular values." When a momentum matrix stretches one axis 100× and another 1×, training gets lopsided.
-    <strong>Muon's move</strong> is simply vector normalization \(\mathbf{v}/\|\mathbf{v}\|\) lifted to a whole matrix: pull the ellipse back into a unit circle so every direction takes the exact same step size (written as the polar factor \(\mathrm{Orth}(M) = UV^\top\)).
+    <strong>AdamW only sees individual entries \(M_{ij}\)</strong>—like setting speed limits at individual toll booths without noticing the highway's geometry, leaving 98 quiet lanes crawling while 2 hot lanes bounce back and forth. <strong>Muon's move</strong> lifts vector normalization (\(\mathbf{v}/\|\mathbf{v}\|\)) to an entire matrix: replace the lopsided singular-value matrix \(\Sigma\) with the identity \(\mathbf{I}\) (forming the polar factor \(\mathrm{Orth}(M) = UV^\top\)), snapping the stretched ellipse back into a circle so every direction advances equally.
   </p>
 </section>
 
-<div class="acc" data-t="Optional · Deep dive: why not SVD? Newton–Schulz 5-step matrix polynomial by hand" data-badge="Optional">
+<div class="acc" data-t="Optional · Deep dive: Newton–Schulz in 5 iterations by hand" data-badge="Optional">
   <div class="acc-body">
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Why not SVD? Newton–Schulz in 5 steps of pure matrix multiplication</h4>
+  <h4><span class="ic">∑</span>Why not exact SVD? Newton–Schulz in 5 iterations (15 bf16 GEMMs)</h4>
   <p>
-    An exact SVD is too slow on GPUs (lots of communication, hard to saturate Tensor Cores). Muon uses a matrix polynomial with only odd powers, needing just <strong>5 pure <code>bf16</code> matrix multiplies</strong> to push all singular values toward 1:
+    Exact SVD is slow and hard to saturate on GPU Tensor Cores. Instead, Muon normalizes \(M\) by its Frobenius norm \(\|M\|_F = \sqrt{\sum_{i,j} M_{ij}^2}\) and applies an odd-power matrix polynomial for <strong>5 iterations</strong> (3 matrix multiplies per step: \(A = X_k X_k^\top\), \(A^2\), and \((bA + cA^2)X_k\), for 15 pure bf16 GEMMs total; tall matrices with \(m \gt n\) are transposed first so the Gram matrix stays \(\min(m,n) \times \min(m,n)\)):
   </p>
   \[ X_0 = \frac{M}{\|M\|_F}, \qquad X_{k+1} = a X_k + b (X_k X_k^\top) X_k + c (X_k X_k^\top)^2 X_k \]
   <p>
-    with classic coefficients \(a = 3.4445,\; b = -4.7750,\; c = 2.0315\) (simply applying to normalized singular values \(0 < \sigma \le 1\) the scalar function \(f(\sigma) = a\sigma + b\sigma^3 + c\sigma^5\)).
+    Using Keller Jordan's fast coefficients \(a = 3.4445,\; b = -4.7750,\; c = 2.0315\), every normalized singular value \(0 \lt \sigma \le 1\) passes through the scalar map \(f(\sigma) = a\sigma + b\sigma^3 + c\sigma^5\).
   </p>
-  <p><strong>Minimal 2×2 hand check</strong>: let a layer's momentum matrix be diagonal \(M = \mathrm{diag}(10, 0.1)\), condition number as high as \(100\):</p>
+  <p><strong>Minimal \(2\times 2\) hand check:</strong> take \(M = \mathrm{diag}(10,\, 0.1)\), whose <strong>condition number</strong> (\(\sigma_{\max}/\sigma_{\min}\)) is a steep \(100\):</p>
   <ol>
-    <li><strong>Frobenius normalization</strong>: \(\|M\|_F = \sqrt{10^2 + 0.1^2} \approx 10.0005\), so initial singular values \(\sigma_1^{(0)} \approx 1.000,\; \sigma_2^{(0)} \approx 0.010\).</li>
-    <li><strong>Iteration 1</strong>: weak direction amplified \(3.44\)× (\(\sigma_2^{(1)} \approx 3.4445 \times 0.010 = 0.0344\)), while strong direction pushed back to \(3.4445 - 4.7750 + 2.0315 = 0.701\); condition number drops from \(100\) to \(20.4\) in one step!</li>
-    <li><strong>After iteration 5</strong>: weak direction lifted to \(\approx 0.88\), strong direction settles at \(\approx 0.96\), update steps nearly fully equalized (and only 5 GEMMs total, under 1% extra training FLOPs).</li>
+    <li><strong>Frobenius normalization:</strong> \(\|M\|_F = \sqrt{10^2 + 0.1^2} \approx 10.0005\), giving \(\sigma_1^{(0)} \approx 1.000\) and \(\sigma_2^{(0)} \approx 0.010\).</li>
+    <li><strong>Iteration 1:</strong> the weak axis jumps \(3.44\times\) to \(\sigma_2^{(1)} \approx 0.0344\), while the strong axis drops to \(3.4445 - 4.7750 + 2.0315 = 0.701\); condition number plunges from \(100\) to \(20.4\) in one pass.</li>
+    <li><strong>After iteration 5:</strong> iterating \(f\) four more times (\(\sigma_1\): \(0.701 \to 1.114 \to 0.721 \to 1.090 \to \mathbf{0.6965}\); \(\sigma_2\): \(0.0344 \to 0.118 \to 0.400 \to 1.093 \to \mathbf{0.6989}\)) lands <em>both</em> singular values at \(\approx 0.70\). Jordan's fast coefficients intentionally oscillate inside \([0.7, 1.1]\) rather than converging tightly to \(1.0\), yet the condition number collapses from \(100\) down to <strong>\(1.003\)</strong>—equalizing both directions for under 1% extra training FLOPs.</li>
   </ol>
 </section>
   </div>
 </div>
 
 <table class="tbl small">
-  <thead><tr><th>Optimizer</th><th>Preconditioning granularity</th><th>Extra VRAM (per parameter)</th><th>Core geometric intuition</th><th>Real-world representative</th></tr></thead>
+  <thead><tr><th>Optimizer</th><th>Preconditioning scope</th><th>State VRAM (per param)</th><th>Core geometric intuition</th><th>Real-world example</th></tr></thead>
   <tbody>
-    <tr><td><strong>AdamW</strong></td><td>Per scalar element (diagonal approximation)</td><td>8 bytes (\(m, v\))</td><td>Each coordinate scaled independently by historical squared gradients</td><td>GPT-3, Llama-3, Qwen-2.5</td></tr>
-    <tr><td><strong>Shampoo / SOAP</strong></td><td>Left/right Kronecker second-order curvature matrices</td><td>Higher (must store covariance roots)</td><td>Approximates local curvature of full second-order Newton's method</td><td>Google internal large-scale pretraining benchmark</td></tr>
-    <tr><td><strong>Muon</strong></td><td>Whole-matrix orthogonalization of 2D hidden-layer weights</td><td>4 bytes (only first moment, half the VRAM!)</td><td>5-step Newton–Schulz flattens all singular values, removing direction lopsidedness</td><td>NanoGPT Speedrun, Moonshot Kimi K2 (1T MoE)</td></tr>
+    <tr><td><strong>AdamW</strong></td><td>Per scalar entry (diagonal)</td><td>8 bytes (\(m, v\))</td><td>Scales each coordinate independently by its squared-gradient history</td><td>GPT-3, Llama 3, Qwen 2.5/3</td></tr>
+    <tr><td><strong>Shampoo / SOAP</strong></td><td>Factored row/column curvature matrices</td><td>Higher (stores curvature factors)</td><td>Approximates second-order Newton curvature along rows and columns</td><td>Large-scale research pretraining</td></tr>
+    <tr><td><strong>Muon</strong></td><td>Whole-matrix orthogonalization (2D weights; 1D/emb use AdamW)</td><td>4 bytes (fp32 \(m\) only; half of AdamW)</td><td>5 Newton–Schulz iterations equalize all singular directions</td><td>NanoGPT Speedrun, Moonshot Kimi K2 (1T MoE)</td></tr>
   </tbody>
 </table>
 
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild (2025): scaling Muon to 1T parameters in Moonlight &amp; Kimi K2—and QK-Clip</h4>
+  <p>
+    Moving Muon from a 124M speedrun to frontier scale in Moonshot AI's <strong>Moonlight</strong> (Feb 2025, arXiv:2502.16982) and <strong>Kimi K2</strong> (July 2025, a 1T-total / 32B-active MoE trained on 15.5T tokens, arXiv:2507.20534) was not plug-and-play.
+    Engineers first added decoupled weight decay and per-matrix update-RMS alignment (\(0.2\sqrt{\max(m, n)}\)) so AdamW hyperparameters transferred cleanly.
+    Then a trillion-scale instability struck: Muon's equalized updates let Query and Key weight norms grow in lockstep, exploding raw attention logits mid-run.
+    Moonshot's fix—<strong>QK-Clip</strong> (forming <strong>MuonClip</strong>)—monitors each head's maximum attention logit after every step and scales down its Query and Key weights whenever logits cross a ceiling, letting Kimi K2 finish 15.5 trillion tokens with zero loss spikes.
+  </p>
+</section>
+
 <h3>8. Grokking, double descent, and implicit bias: why overparameterization generalizes</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> we have been calculating how to push training loss down.
-  <strong>What this section adds:</strong> answer deep learning's most fascinating theoretical mystery — with more parameters than data, why doesn't the model become a rote lookup table?
-  <strong>How to read it:</strong> treat "double descent" and "grokking" as two sides of one coin: both are stories of <strong>low-complexity circuits quietly pushed by weight decay to beat memorizing circuits</strong>.
+  Classical statistics warns that having far more parameters than data points guarantees catastrophic overfitting—yet modern LLMs shatter that rule. Double descent and grokking explain why.
 </p>
 <p>
-  <strong>Real-world anchor</strong>: classic statistics textbooks draw a famous <strong>U-shaped bias-variance curve</strong> — more parameters and complexity make test error fall then rise (overfitting). Real large models shatter that U curve:
+  Traditional textbooks draw a <strong>U-shaped bias-variance curve</strong>: as parameters increase, test error falls, hits a sweet spot, then rises into overfitting. Deep neural networks break that picture in two dramatic ways:
 </p>
 <ul>
-  <li><strong>Deep double descent (Belkin 2019 / OpenAI Nakkiran 2020)</strong>: on ResNets and Transformers, as parameter count \(N\) crosses the "just memorized all training samples" interpolation threshold, test error does spike; but keep scaling parameters 10×, 100× and test error <strong>turns around and falls a second time, below the traditional optimum</strong>!</li>
-  <li><strong>Grokking (OpenAI Power et al. 2022)</strong>: teach a small Transformer modular addition \((a + b) \bmod 97\). At step 1,000, training accuracy is 100% while validation accuracy is a pitiful 0% (pure memorization). An ordinary engineer would stop here — but keep running to step 100,000 and validation accuracy <strong>jumps vertically from 0% to 99%+</strong> in a very short window; the model suddenly "gets it"!</li>
+  <li><strong>Deep double descent (Belkin et al. 2019; Nakkiran et al. 2020):</strong> as parameter count \(N\) hits the "just barely memorized every training example" interpolation threshold, test error does spike—but keep scaling \(N\) by \(10\times\) or \(100\times\) and test error <strong>turns around and falls a second time, often below the classic minimum</strong>.</li>
+  <li><strong>Grokking (Power et al., OpenAI 2022):</strong> train a small Transformer on modular addition \((a + b) \bmod 97\). By step 1,000, training accuracy is 100% while validation accuracy sits at 0% (pure memorization). Most engineers would pull the plug—yet keep training toward step 100,000 and validation accuracy <strong>shoots vertically from 0% to 99%+</strong> in a narrow window as the network suddenly "gets it."</li>
 </ul>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Aha moment: Neel Nanda dissects grokking — how does "weight decay" force out a real algorithmic circuit?</h4>
+  <h4><span class="ic">✓</span>Aha moment: Neel Nanda dissects grokking—how weight decay forces out an algorithm</h4>
   <p>
-    Imagine memorizing 500 trigonometry problems before an exam. Two solutions both get 100% on the workbook:
+    Imagine mastering 500 trigonometry problems before an exam. Two internal strategies both score 100% on the practice sheet:
   </p>
   <ul>
-    <li><strong>Circuit A (rote lookup table)</strong>: memorize all 500 answers. Fastest to learn, but your head must hold massive fragments — in a network that means <strong>huge weight norm \(\|W\|_2^2\)</strong>;</li>
-    <li><strong>Circuit B (genuinely understand the formula)</strong>: encode \((a+b)\bmod p\) as phase addition on a circle using Fourier rotation angles \(\cos(\omega(a+b))\). Slower to learn, but extremely compact — <strong>tiny weight norm \(\|W\|_2^2\)</strong>.</li>
+    <li><strong>Circuit A (rote lookup table):</strong> memorize all 500 answers. Fast to learn, but clumsy and bloated—in a neural network, that requires a <strong>huge weight norm \(\|W\|_F^2\)</strong>.</li>
+    <li><strong>Circuit B (real algorithm):</strong> encode \((a+b) \bmod p\) (here \(p = 97\)) as angle addition around a circle via Fourier waves \(\cos(\omega(a+b))\). Slower to discover, but sleek—a <strong>tiny weight norm \(\|W\|_F^2\)</strong>.</li>
   </ul>
   <p>
-    Now look at the total objective: \(\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{CE}} + \frac{\lambda}{2}\|W\|_2^2\).
+    Now picture the total objective as \(\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{CE}} + \frac{\lambda}{2}\|W\|_F^2\) (modeling weight decay intuitively as an L2 norm penalty—exact for SGD, and the same shrinking pressure in AdamW):
   </p>
   <ol>
-    <li><strong>Phase 1 (memorization)</strong>: \(\mathcal{L}_{\text{CE}}\) dominates completely; the easy-to-find "lookup circuit A" wins first, driving training loss nearly to 0;</li>
-    <li><strong>Phase 2 (undercurrent cleanup)</strong>: once \(\mathcal{L}_{\text{CE}} \approx 0\), cross-entropy gradients vanish, but <strong>weight decay \(\frac{\lambda}{2}\|W\|_2^2\) keeps quietly taxing every step</strong>! The bloated lookup circuit A pays a huge norm tax daily and is forced to shrink bit by bit;</li>
-    <li><strong>Phase 3 (grokking phase transition)</strong>: the lean Fourier "general algorithm circuit B," paying almost no tax and cheapest to keep alive, suddenly takes over — test accuracy takes off vertically!</li>
+    <li><strong>Phase 1 (memorization):</strong> \(\mathcal{L}_{\text{CE}}\) dominates; the easy lookup circuit A wins first and drives training loss near zero.</li>
+    <li><strong>Phase 2 (silent tax):</strong> once \(\mathcal{L}_{\text{CE}} \approx 0\), data gradients vanish, but <strong>weight decay keeps taxing large weights every single step</strong>. Bloated circuit A bleeds weight norm continuously.</li>
+    <li><strong>Phase 3 (grokking transition):</strong> the lean Fourier circuit B pays almost no norm tax and takes over—validation accuracy jumps straight to 99%+.</li>
   </ol>
   <p>
-    <strong>That is the ultimate intuition for overparameterization and implicit bias</strong>: massive parameters are not for "memorizing more answers," but for giving the optimizer a wide enough high-dimensional map to more easily find the path that <strong>both fits the training data and has the smallest weight norm (the simplest algorithmic structure)</strong>.
+    <strong>The deep lesson of overparameterization:</strong> extra parameters are not there to memorize more facts—they give the optimizer a roomy landscape in which gradient descent plus weight decay can smoothly find the <strong>simplest, lowest-norm circuit</strong> that explains the data.
   </p>
 </section>
 
 <table class="tbl small">
-  <thead><tr><th>Phenomenon</th><th>When it happens</th><th>Intuitive explanation</th><th>Implication for LLM pretraining</th></tr></thead>
+  <thead><tr><th>Regime</th><th>When it happens</th><th>Intuition</th><th>Takeaway for LLM pretraining</th></tr></thead>
   <tbody>
-    <tr><td><strong>Classic overfitting (left of U)</strong></td><td>Parameters just near the data's degrees of freedom (interpolation threshold)</td><td>Only one distorted high-norm solution barely threads all training points, causing violent oscillation</td><td>The most dangerous thing is not "too big" but "exactly at critical capacity"</td></tr>
-    <tr><td><strong>Modern overparameterized region (second descent)</strong></td><td>\(N \gg\) critical capacity, with SGD/AdamW + weight decay</td><td>The solution space has many zero-error solutions; the optimizer's implicit bias picks the smallest-norm, smoothest one</td><td>Even if a large model can memorize the corpus, it still learns strongly generalizing representations</td></tr>
-    <tr><td><strong>Grokking</strong></td><td>Continue training after loss reaches zero + nonzero weight decay</td><td>The "low-norm generalizing circuit" slowly replaces the "high-norm memorizing circuit" under weight-decay competition</td><td>Stalled validation loss is not necessarily the end; regularization strength and step count together decide the generalization phase transition</td></tr>
+    <tr><td><strong>Classic overfitting (right branch / peak of the classic U)</strong></td><td>Parameters sit right at the interpolation threshold</td><td>Only one contorted high-norm solution barely threads every training point</td><td>The danger zone is "barely big enough to memorize," not "too big"</td></tr>
+    <tr><td><strong>Overparameterized region (second descent)</strong></td><td>\(N \gg\) interpolation threshold, with AdamW + weight decay</td><td>Many zero-error solutions exist; implicit bias selects a smooth, low-norm one</td><td>Huge models can fit massive corpora while still generalizing strongly</td></tr>
+    <tr><td><strong>Grokking</strong></td><td>Continued training past zero train loss with nonzero weight decay</td><td>Weight decay slowly starves the high-norm lookup circuit in favor of a compact algorithm</td><td>Flat validation loss is not always the end; regularization and step count govern phase transitions</td></tr>
   </tbody>
 </table>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">\(N=1.3\times10^{9}\), \(D=2.6\times10^{10}\) (i.e. D/N = 20), training compute \(C\) is about?</p>
+  <p class="q">For \(N = 1.3\times 10^{9}\) parameters and \(D = 2.6\times 10^{10}\) tokens (\(D/N = 20\)), total pretraining compute \(C\) is closest to:</p>
   <ul class="opts">
-    <li>\(2.0\times10^{19}\) FLOPs</li>
-    <li data-ok>\(2.0\times10^{20}\) FLOPs</li>
-    <li>\(2.0\times10^{21}\) FLOPs</li>
-    <li>Cannot be estimated</li>
+    <li>\(2.0\times 10^{19}\) FLOPs</li>
+    <li data-ok>\(2.0\times 10^{20}\) FLOPs</li>
+    <li>\(2.0\times 10^{21}\) FLOPs</li>
+    <li>\(2.0\times 10^{22}\) FLOPs</li>
   </ul>
   <p class="why">
-    \(C \approx 6ND = 6 \times 1.3\times10^{9} \times 2.6\times10^{10} \approx 2.0\times10^{20}\) FLOPs.
-    On one A100 (\(3.1\times10^{14}\) FLOP/s) at 40% MFU, about \(2.0\times10^{20}/(1.24\times10^{14}) \approx 1.6\times10^{6}\) seconds ≈ <strong>18 days on one card</strong>.
+    \(C \approx 6ND = 6 \times 1.3\times 10^{9} \times 2.6\times 10^{10} = 2.028\times 10^{20} \approx 2.0\times 10^{20}\) FLOPs.
+    On one A100 (\(3.12\times 10^{14}\) FLOP/s) at 40% MFU, that takes \(2.028\times 10^{20}/(1.248\times 10^{14}) \approx 1.63\times 10^{6}\) seconds \(\approx\) <strong>19 days on one GPU</strong>.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">During training, loss suddenly jumps from 2.1 to 3.6 and still has not come back after several steps. The most reasonable action is?</p>
+  <p class="q">Midway through pretraining, loss suddenly jumps from 2.1 to 3.6 and stays elevated for several steps. What is the standard response?</p>
   <ul class="opts">
-    <li>Wait; it usually recovers by itself</li>
-    <li>Immediately raise learning rate 10× to escape a local minimum</li>
-    <li data-ok>Roll back to the checkpoint before the spike, skip that data, lower the learning rate, and strengthen gradient clipping</li>
-    <li>Reinitialize the model and train from scratch</li>
+    <li>Keep running unchanged because adaptive optimizers heal spikes automatically</li>
+    <li>Raise the learning rate \(10\times\) briefly to jump out of the bad loss basin</li>
+    <li>Reset all weights to random initialization and restart training from step 0</li>
+    <li data-ok>Roll back to a prior checkpoint, skip the batch, cut LR, tighten clipping</li>
   </ul>
   <p class="why">
-    A loss spike is usually triggered by one abnormal batch (dirty data, extreme length); parameters have already headed into a bad region.
-    The standard procedure is "roll back + skip + lower LR" — the engineering reason <strong>checkpoints must be saved frequently</strong>.
+    An unrecovered loss spike usually means one bad batch pushed weights into a damaged region. Rolling back to a recent checkpoint, skipping the offending data, reducing LR slightly, and tightening gradient clipping (lowering \(c\)) is the standard engineering rescue—and why frequent checkpointing is non-negotiable.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">Regarding "overtraining" (data far beyond D/N = 20), which statement is correct?</p>
+  <p class="q">How does Warmup–Stable–Decay (WSD) solve cosine decay's fixed-horizon limitation?</p>
   <ul class="opts">
-    <li>It is wasteful because it does not follow Chinchilla optimality</li>
-    <li data-ok>When a model will be called for inference at high volume, spending more training compute for a smaller/cheaper-to-serve model is worth it</li>
-    <li>It only works for MoE</li>
-    <li>It makes the model worse</li>
+    <li data-ok>It holds peak LR flat and branches into rapid decay whenever a checkpoint is needed</li>
+    <li>It decays LR linearly from step 1 so no separate warmup phase is ever required</li>
+    <li>It restarts a new cosine schedule from zero every time training extends past plan</li>
+    <li>It freezes the learning rate permanently at the warmup floor across all checkpoints</li>
   </ul>
   <p class="why">
-    Chinchilla optimality is optimal <strong>under fixed training compute</strong>. Once inference cost enters total cost, the optimum shifts toward "smaller model + more data."
-    Llama-3-8B's ~15T tokens, far beyond the Chinchilla ratio, is exactly this logic.
+    Cosine decay locks total steps \(T_{\text{steps}}\) before step 1. WSD stays at a flat plateau \(\eta_{\max}\) through the main run and forks off a short high-signal annealing/decay branch whenever you want to ship a checkpoint, while the main run can continue scaling.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">In Adam with \(\beta_1 = 0.9\), \(m_0 = 0\), first-step gradient \(g_1 = 5\). What are \(m_1\) and bias-corrected \(\hat m_1\)?</p>
+  <p class="q">Why did bf16 replace fp16 as the default 16-bit format for LLM pretraining?</p>
   <ul class="opts">
-    <li>\(m_1 = 5\), \(\hat m_1 = 5\): initial momentum is the gradient itself</li>
-    <li>\(m_1 = 4.5\), \(\hat m_1 = 45\): \((1-\beta_1)\) was multiplied as \(\beta_1\) and divided again</li>
-    <li data-ok>\(m_1 = 0.5\), \(\hat m_1 = 5\): \(m_1 = 0.1 \times 5\), then divide by \((1-0.9) = 0.1\) to restore</li>
-    <li>\(m_1 = 0.5\), \(\hat m_1 = 0.5\): bias correction affects \(v\) but not \(m\)</li>
+    <li>Its extra mantissa bits stop small gradient updates from rounding to zero</li>
+    <li>Its 10-bit mantissa preserves small gradients better than fp16's 7-bit one</li>
+    <li>Its hardware loss scaler multiplies small gradients automatically each step</li>
+    <li data-ok>Its 8-bit exponent matches fp32 range, preventing overflow without scaling</li>
   </ul>
   <p class="why">
-    \(m_1 = 0.9 \times 0 + 0.1 \times 5 = 0.5\), only 10% of the true gradient;
-    \(\hat m_1 = 0.5/0.1 = 5\) is exactly unbiased. Option 1 forgot the zero initial value's drag;
-    option 2 flipped the coefficient; option 4 is wrong because both \(m\) and \(v\) need correction.
-    Without correction early on, effective step size shrinks an order of magnitude; the flat loss during warmup mostly comes from that.
-  </p>
-</div>
-
-<div class="quiz quiz-blank" data-ans="160" data-tol="5">
-  <div class="qlabel">Fill in · Work it out</div>
-  <p class="q">In standard FP16 mixed-precision pretraining (AdamW maintains FP32 master weights, first moment, and second variance), each learnable parameter consumes about 16 bytes of static VRAM. If you train a miniGPT model with \(N = 10\text{M}\) (10 million) parameters on 16GB VRAM, about how many MB of static VRAM do model parameters plus optimizer state occupy? (Enter an integer, e.g. 160)</p>
-  <div class="blank-wrap">
-    <input type="text" class="blank-input" placeholder="Enter static VRAM in MB and click submit to check..." />
-    <button class="blank-btn">Submit</button>
-    <span class="blank-feedback"></span>
-  </div>
-  <p class="why">
-    From \(M_{\text{static}} \approx 16 \times N\) bytes, \(16 \times 10^7 \text{ bytes} = 1.6 \times 10^8 \text{ bytes} \approx 160\text{ MB}\). On a T4 with 16GB VRAM that is only about 1%.
+    fp16 has only a 5-bit exponent (max \(\approx 65{,}504\), smallest normal \(\approx 6.1\times 10^{-5}\)) and constantly overflows or underflows without dynamic loss scaling. bf16 trades mantissa bits for fp32's full 8-bit exponent range, eliminating loss scaling and precision crashes.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">Compared with AdamW, Muon uses 5 Newton–Schulz iterations to approximately orthogonalize a 2D weight momentum matrix \(M\) (\(U V^\top\)). What is the core mathematical effect?</p>
+  <p class="q">In AdamW with \(\beta_1 = 0.9\), \(m_0 = 0\), and first-step gradient \(g_1 = 8\), what are the raw momentum \(m_1\) and bias-corrected \(\hat m_1\)?</p>
   <ul class="opts">
-    <li>Clipping all weight matrix elements to \(\{-1, +1\}\)</li>
-    <li data-ok>Pulling the momentum matrix's nonzero singular values to the same magnitude (\(\approx 1\)), preventing a few large singular directions from dominating the update step so weak orthogonal signal directions advance equally</li>
-    <li>Completely removing gradient clipping so learning rate can be 100</li>
-    <li>Replacing backpropagation with exact SVD, avoiding matrix multiplication</li>
+    <li>\(m_1 = 8,\; \hat m_1 = 8\) (momentum initializes equal to first gradient)</li>
+    <li>\(m_1 = 7.2,\; \hat m_1 = 72\) (multiplying by \(\beta_1\), dividing by \(1-\beta_1\))</li>
+    <li data-ok>\(m_1 = 0.8,\; \hat m_1 = 8\) (from \(0.1 \times 8\), restored by dividing by \(0.1\))</li>
+    <li>\(m_1 = 0.8,\; \hat m_1 = 0.8\) (bias correction applies to \(v_t\) only)</li>
   </ul>
   <p class="why">
-    AdamW only normalizes per coordinate and cannot correct a matrix's overall singular-value lopsidedness; Muon approximates \(U V^\top\) with 5 pure matrix-multiply odd-polynomial iterations, driving the momentum condition number toward 1 while also dropping the second-variance state (half the VRAM), achieving significant speedups in NanoGPT Speedrun and Kimi K2.
+    \(m_1 = 0.9 \times 0 + 0.1 \times 8 = 0.8\), which is \(10\times\) smaller than \(g_1\) due to zero initialization; dividing by \(1 - \beta_1^1 = 0.1\) restores \(\hat m_1 = 8\) exactly. Both \(m_t\) and \(v_t\) are bias-corrected so early step ratios are not distorted.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 6</div>
-  <p class="q">In OpenAI's modular-addition grokking experiment, training accuracy has long been 100% and cross-entropy nearly zero. What force keeps pushing the model toward eventual generalization?</p>
+  <p class="q">Why do frontier labs routinely "overtrain" models far past Chinchilla's \(D/N \approx 20\) ratio?</p>
   <ul class="opts">
-    <li>Test-set gradients quietly leak into backpropagation</li>
-    <li>Learning rate is manually raised to 100× its initial value late in training</li>
-    <li data-ok>Weight decay keeps penalizing the high-norm "rote lookup circuit," forcing the model to switch to a lower-norm, more compact "generalizing algorithm circuit"</li>
-    <li>The model automatically deletes 90% of its neurons late in training</li>
+    <li data-ok>Extra training compute for a smaller model pays back via cheaper serving</li>
+    <li>Chinchilla's compute rule only applies to models under 1B parameters</li>
+    <li>Overtraining past \(20N\) is required to stabilize Mixture-of-Experts routing</li>
+    <li>Validation loss cannot decrease further unless \(D/N\) exceeds \(1{,}000\)</li>
   </ul>
   <p class="why">
-    When training cross-entropy approaches zero, the main remaining driver in total loss is weight decay \(\frac{\lambda}{2}\|W\|_2^2\). Rote lookup needs a huge weight norm, while a true modular-addition Fourier algorithm circuit has a tiny norm, so weight decay slowly clears the memorizing circuit and triggers the generalization phase transition.
+    Chinchilla minimizes <em>training compute alone</em>. Once massive inference traffic enters total cost, shifting compute into more tokens for a smaller model (such as Llama 3 8B on 15T tokens or Qwen3-8B on 36T tokens) pays back many times over in cheaper serving.
   </p>
 </div>
 
-<div class="acc" data-t="Deep dive: domain adaptation and 'continued pretraining'" data-badge="Optional">
-  <div class="acc-body">
-    <p>If you want a model to master a vertical domain (say audio DSP terms, MIDI semantics), there are three increasingly strong options:</p>
-    <ol>
-      <li><strong>Prompt engineering + retrieval (RAG)</strong>: no weight changes, lowest cost, suited to knowledge-type needs.</li>
-      <li><strong>Continued pretraining</strong>: train another few hundred million to a few billion tokens on domain corpus at a smaller learning rate.
-           Suited to domains with very different vocabulary and register (law, medicine, codebases). Risk is <em>catastrophic forgetting</em>, so mix in general data.</li>
-      <li><strong>Instruction fine-tuning + preference optimization</strong>: teach the model to use domain knowledge <em>on request</em> (Module 07).</li>
-    </ol>
-    <p>Decision rule: <em>first ask "knowledge missing" or "behavior missing"</em>. Missing knowledge → retrieval or continued pretraining; missing behavior → SFT/DPO.</p>
+<div class="quiz">
+  <div class="qlabel">Self-test · 7</div>
+  <p class="q">What is the core mathematical effect of Muon's 5 Newton–Schulz iterations on a 2D weight momentum matrix \(M\)?</p>
+  <ul class="opts">
+    <li>Clamping every scalar matrix entry independently into \(\{-1, +1\}\)</li>
+    <li data-ok>Equalizing nonzero singular values so quiet directions advance equally</li>
+    <li>Removing weight decay so hidden-layer weight norms can grow unboundedly</li>
+    <li>Replacing backpropagation with exact full-rank SVD on every mini-batch</li>
+  </ul>
+  <p class="why">
+    AdamW scales scalar entries independently and cannot fix lopsided matrix singular values. Muon uses 5 Newton–Schulz iterations (15 bf16 GEMMs) to approximate the polar factor \(UV^\top\), collapsing the momentum condition number toward 1 while also dropping AdamW's second-moment buffer (halving optimizer-state VRAM).
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">Self-test · 8</div>
+  <p class="q">In OpenAI's modular-addition grokking experiment, training loss is already near zero while validation accuracy is still 0%. What drives the eventual sudden jump to 99%+ validation accuracy?</p>
+  <ul class="opts">
+    <li>Validation labels gradually leak into later mini-batches during training</li>
+    <li>The learning rate is spiked \(100\times\) late in training to jolt weights</li>
+    <li data-ok>Weight decay starves the high-norm lookup table until a compact circuit wins</li>
+    <li>Attention heads automatically prune \(90\%\) of weights after step 10,000</li>
+  </ul>
+  <p class="why">
+    Once training cross-entropy approaches zero, weight decay remains active every step. Memorizing answers requires a large weight norm, whereas the true modular-addition Fourier circuit is compact with a tiny norm—so weight decay gradually starves the lookup circuit and triggers the generalization phase transition.
+  </p>
+</div>
+
+<div class="quiz quiz-blank" data-ans="400" data-tol="5">
+  <div class="qlabel">Fill in · Work it out</div>
+  <p class="q">In standard bf16 mixed-precision pretraining with fp32 AdamW states, each parameter consumes roughly 16 bytes of static VRAM. For a small model with \(N = 25\text{M}\) (25 million) parameters, how many decimal MB (\(1\text{ MB} = 10^6\text{ bytes}\)) of static VRAM do weights, gradients, and optimizer states occupy? (Round to the nearest whole number)</p>
+  <div class="blank-wrap">
+    <input type="text" class="blank-input" placeholder="Enter static VRAM in MB..." />
+    <button class="blank-btn">Submit</button>
+    <span class="blank-feedback"></span>
   </div>
+  <p class="why">
+    \(M_{\text{static}} \approx 16 \times N = 16 \times 25 \times 10^6\text{ bytes} = 400 \times 10^6\text{ bytes} = 400\text{ MB}\) (only ~2.5% of a 16 GB GPU, leaving almost all VRAM free for activations).
+  </p>
 </div>
 `
 

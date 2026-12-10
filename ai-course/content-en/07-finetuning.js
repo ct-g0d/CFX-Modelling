@@ -6,659 +6,470 @@ COURSE.registerEn({
 
   title: "Fine-tuning & Alignment",
 
-  tags: ["Core", "Training", "TRL", "Must do"],
+  tags: ["Core", "Training", "Alignment", "Must do"],
 
   body: String.raw`
 <p class="lead">
-  Pretraining gives you a model that "continues text"; fine-tuning and alignment turn it into one that "obeys."
-  The route has four steps in order: supervised fine-tuning, parameter-efficient fine-tuning, preference optimization, and reinforcement learning with verifiable rewards.
-  This module explains each step's <strong>data shape, objective, and applicable conditions</strong>, then maps them to the concrete TRL trainers.
+  Ask a raw pretrained base model like <code>Llama-3-8B-Base</code> "What is gravity?" and it will often keep completing the page like a school exam sheet—<code>"2. What is electromagnetism? 3. ..."</code>—instead of answering you.
+  Pretraining builds a world-class text completer; <strong>fine-tuning and alignment</strong> reshape it into an assistant that follows instructions, reflects human judgment, and reasons step by step. This module walks through all four post-training stages in order—Supervised Fine-Tuning (SFT), Low-Rank Adaptation (LoRA / QLoRA), Direct Preference Optimization (DPO), and Group Relative Policy Optimization (GRPO)—before uncovering how post-training forges "model taste" and why it accidentally turns every AI sci-fi protagonist into "Elara Vance."
 </p>
 
-<section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point</h4>
-  <p>
-    <strong>One-sentence analogy</strong>: pretraining is like "finishing college," fine-tuning is like "onboarding training," and alignment is like "following company standards";
-    LoRA is <em>not reprinting the whole book, just sticking on a few sticky notes</em> — the book's original content does not move, and the sticky notes change how you read it.<br />
-    <strong>The intuition this lecture builds</strong>: first judge whether you lack <em>knowledge</em> or <em>behavior</em>; use retrieval first for knowledge, and fine-tuning only for behavior.<br />
-    <strong>What you can answer afterwards</strong>: what data do SFT, DPO, and GRPO each need? Why can DPO skip the reward model?
-  </p>
-</section>
-
 <section class="blk blk-q">
-  <h4><span class="ic">◆</span>The problem</h4>
+  <h4><span class="ic">◆</span>Start with the cheapest tool that fits</h4>
   <p>
-    You want the model to output audio-analysis conclusions in a fixed format. What should you do: write a longer prompt? SFT? DPO? Or go straight to GRPO?
-    Choosing wrong costs days of compute and a result that "looks better" but cannot be explained.
+    Before firing up a GPU cluster, diagnose whether the model is missing <strong>knowledge</strong> or <strong>behavior</strong>. If it lacks fresh facts, Retrieval-Augmented Generation (RAG) is faster and easier to update than baking facts into weights; if it just needs cleaner formatting, test twenty prompt templates first. Only when you need reliable instruction-following, tone control, or multi-step reasoning do you climb the post-training ladder: SFT (200–20,000 demonstrations) → LoRA / QLoRA (training ~0.15%–0.6% extra parameters) → DPO (ranking chosen vs. rejected pairs) → GRPO (reinforcement learning against an automatic verifier).
   </p>
 </section>
 
 <h3>1. First decide whether to fine-tune at all</h3>
 <table class="tbl">
-  <thead><tr><th>Need</th><th>First choice</th><th>Reason</th></tr></thead>
+  <thead><tr><th>Need</th><th>First choice</th><th>Why</th></tr></thead>
   <tbody>
-    <tr><td>Model does not know certain facts</td><td>Retrieval (RAG)</td><td>Knowledge updates fast and is traceable; memorizing facts via fine-tuning is expensive and error-prone</td></tr>
-    <tr><td>Output format / style wrong</td><td>Prompt + few-shot</td><td>Zero cost; try 20 prompt templates first</td></tr>
-    <tr><td>Need to follow complex instructions reliably</td><td>SFT (optionally with LoRA)</td><td>A few hundred to tens of thousands of examples can fix it</td></tr>
-    <tr><td>Have "better/worse" preferences but no standard answer</td><td>DPO / KTO</td><td>No reward model to train; use preference pairs directly</td></tr>
-    <tr><td>Answers can be automatically verified (math, code)</td><td>GRPO / RLVR</td><td>Rule-based rewards replace human preference; clean and scalable signal</td></tr>
-    <tr><td>Need to reproduce fine-grained human feedback</td><td>RLHF (reward model + PPO)</td><td>Most expensive and least stable; only worth it with lots of annotation</td></tr>
+    <tr><td>Model lacks up-to-date or private facts</td><td>Retrieval-Augmented Generation (RAG)</td><td>Updates instantly and stays traceable; memorizing facts into weights is costly and brittle</td></tr>
+    <tr><td>Output format or tone is off</td><td>Prompting + few-shot examples</td><td>Zero training cost; iterate on prompts before touching weights</td></tr>
+    <tr><td>Reliable complex instruction-following</td><td>Supervised Fine-Tuning (SFT, often with LoRA)</td><td>A few hundred to tens of thousands of clean demonstrations reshape behavior</td></tr>
+    <tr><td>"Better vs. worse" preferences, no unique right answer</td><td>DPO / KTO (Kahneman–Tversky Optimization)</td><td>Optimizes human preferences directly without training a separate reward model</td></tr>
+    <tr><td>Auto-verifiable tasks (math, logic, code)</td><td>GRPO / RLVR (RL with Verifiable Rewards)</td><td>Deterministic verifiers replace noisy human labels and scale cleanly</td></tr>
+    <tr><td>Fine-grained human feedback on open-ended tasks</td><td>Classic RLHF (Reward Model + PPO)</td><td>Most expensive and hardest to stabilize; worthwhile only at massive annotation budgets</td></tr>
   </tbody>
 </table>
 
-<h3>2. Step one: supervised fine-tuning (SFT)</h3>
+<h3>2. Step one: Supervised Fine-Tuning (SFT)</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the decision table above already ruled out "should not fine-tune" cases.
-  <strong>What this section adds:</strong> data changes from "any piece of text" to paired samples of "question + ideal answer."
-  <strong>How to read it:</strong> the key is the half-sentence "loss only on the answer" — it decides whether the model learns to obey or learns to memorize questions.
+  Once prompting and retrieval hit their ceiling, SFT is the first weight-update stage—turning a raw text completer into an assistant that actually answers when spoken to.
 </p>
-<p>Data is demonstrations of "question → ideal answer." The objective is still cross-entropy, but computed only on the answer span:</p>
-\[ \mathcal{L}_{\text{SFT}}(\theta) = -\frac{1}{|y|}\sum_{t \in y} \log p_\theta(y_t \mid x, y_{< t}) \]
-<dl class="kv">
-  <dt>Data volume</dt><dd>Format alignment: 200–2,000 examples suffice; capability injection: tens to hundreds of thousands</dd>
-  <dt>Learning rate</dt><dd>Full fine-tuning order \(10^{-5}\); LoRA order \(10^{-4}\) (one order higher than full)</dd>
-  <dt>Epochs</dt><dd>1–3 epochs. Past 3 it almost certainly starts overfitting and "reciting the training set"</dd>
-  <dt>Must do</dt><dd>Compute loss only on assistant spans; mix in 5%–10% general data to prevent catastrophic forgetting; fix random seed</dd>
-</dl>
 <p>
-  <strong>Real-world case</strong>: if you ask a raw pretrained base model like <code>Llama-3-8B-Base</code> "What is gravity?", it often refuses to answer and instead continues writing an exam sheet: "2. What is electromagnetism? 3. What is Newton's third law?" Because pretraining only taught it to "continue text like a web page"; <strong>SFT turns a text completer into a Q&amp;A assistant</strong>, and computing loss only on the answer span ensures it learns how to reply rather than reciting prompts.
+  <span class="t" data-tterm="Supervised Fine-Tuning (SFT)" data-d="Training a pretrained model on curated prompt–response demonstrations with cross-entropy loss computed strictly on the assistant's answer tokens.">Supervised Fine-Tuning (SFT)</span> runs standard next-token cross-entropy over curated prompt–response pairs \((x, y)\), with one crucial twist: you <strong>mask out the prompt \(x\)</strong> so loss fires only on the assistant's answer tokens \(y = (y_1, \dots, y_{|y|})\). (Throughout this module, \(\log\) denotes the natural logarithm \(\ln\), base \(e\).)
 </p>
-<p>TRL counterpart: <a href="https://huggingface.co/docs/trl/sft_trainer" target="_blank" rel="noopener">SFTTrainer</a>,
-supports packing, loss masks, PEFT, and multi-GPU. CLI form in the <a href="https://huggingface.co/docs/trl/clis" target="_blank" rel="noopener">CLI docs</a>.</p>
+\[ \mathcal{L}_{\text{SFT}}(\theta) = -\frac{1}{|y|}\sum_{t=1}^{|y|} \log p_\theta(y_t \mid x, y_{\lt t}) \]
+<p>
+  <strong>How the loss mask works on one turn:</strong> suppose the formatted training sequence is
+  <code>[User] Explain gravity in one line. [Assistant] Gravity is the mutual attraction between masses. &lt;EOS&gt;</code>.
+  The forward pass reads the entire sequence so attention sees the user's question, but every token in <code>[User] Explain gravity in one line. [Assistant]</code> gets loss weight <code>0</code> (<code>ignore_index = -100</code>; in multi-turn chats, all system/user turns and role headers are masked), while every token in <code>Gravity is ... &lt;EOS&gt;</code> gets loss weight <code>1</code>. That stops the model from wasting capacity memorizing prompts or role headers and focuses every gradient on how to answer—and when to emit <code>&lt;EOS&gt;</code> to stop.
+</p>
+<dl class="kv">
+  <dt>Data volume</dt><dd>Format alignment: 200–2,000 clean examples suffice; broad capability tuning: tens to hundreds of thousands.</dd>
+  <dt>Learning rate</dt><dd>Full fine-tuning typically around \(10^{-5}\); LoRA around \(10^{-4}\) (roughly an order of magnitude higher).</dd>
+  <dt>Epochs</dt><dd>1–3 epochs. Past 3 epochs, the model almost always overfits and begins reciting training replies verbatim.</dd>
+  <dt>Non-negotiables</dt><dd>Compute loss only on assistant tokens; mix in 5%–10% general data for LoRA (10%–20% for full SFT) to prevent catastrophic forgetting; keep chat templates identical between training and inference.</dd>
+</dl>
 
-<h3>3. Step two: parameter-efficient fine-tuning (LoRA / QLoRA)</h3>
+<h3>3. Step two: Parameter-Efficient Fine-Tuning (LoRA &amp; QLoRA)</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> SFT can change behavior, but one full update moves billions of parameters.
-  <strong>What this section adds:</strong> leave the original untouched and hang two small matrices beside it — LoRA.
-  <strong>How to read it:</strong> understanding the meaning of "rank" in \(\Delta \mathbf{W} = \mathbf{B}\mathbf{A}\) is enough; hyperparameters like \(\alpha/r\) can wait until you actually fine-tune a model.
+  Updating all 8 billion weights during full SFT demands ~128 GB of static VRAM—~96 GB for AdamW optimizer states alone—far beyond a single consumer GPU.
 </p>
+<p>
+  <span class="t" data-tterm="PEFT" data-d="Parameter-Efficient Fine-Tuning: freezing the pretrained base weights and training only a tiny set of added adapter parameters.">Parameter-Efficient Fine-Tuning (PEFT)</span> keeps the 8-billion-parameter brain frozen and bolts on tiny low-rank steering knobs—often under 1% as many parameters—collapsing optimizer VRAM from <strong>~96 GB</strong> down to a few hundred megabytes.
+</p>
+
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>The math of LoRA</h4>
-  <p>Freeze original weights \(W_0 \in \mathbb{R}^{d\times k}\) and learn only a low-rank increment:</p>
-  \[ W = W_0 + \Delta W, \qquad \Delta W = \frac{\alpha}{r} A B, \qquad A \in \mathbb{R}^{d\times r},\ B \in \mathbb{R}^{r\times k},\ r \ll \min(d,k) \]
-  <p>Trainable parameters drop from \(dk\) to \(r(d+k)\). With \(d=k=4096\), \(r=16\):</p>
-  \[ \frac{r(d+k)}{dk} = \frac{16 \times 8192}{4096^2} \approx 0.78\% \]
+  <h4><span class="ic">∑</span>The math of LoRA and QLoRA</h4>
+  <p>Following Hu et al. (2021) and PyTorch's <code>nn.Linear</code> column-vector convention, freeze each weight matrix \(W_0 \in \mathbb{R}^{d_{\text{out}} \times d_{\text{in}}}\) and learn a low-rank update factored into a down-projection \(A \in \mathbb{R}^{r \times d_{\text{in}}}\) and an up-projection \(B \in \mathbb{R}^{d_{\text{out}} \times r}\), with bottleneck rank \(r \ll \min(d_{\text{in}}, d_{\text{out}})\) and scaling constant \(\alpha\) (in Module 04's row-vector \(x W_0^\top\) notation, the adapter branch simply runs \((x A^\top) B^\top\)):</p>
+  \[ W = W_0 + \Delta W, \qquad \Delta W = \frac{\alpha}{r}\, B A \]
+  <p>Trainable parameters drop from \(d_{\text{out}} d_{\text{in}}\) to \(r(d_{\text{in}} + d_{\text{out}})\). For \(d_{\text{in}} = d_{\text{out}} = 4096\) and \(r = 16\):</p>
+  \[ \frac{r(d_{\text{in}} + d_{\text{out}})}{d_{\text{out}} d_{\text{in}}} = \frac{16 \times 8192}{4096^2} = \frac{1}{128} \approx 0.78\% \]
   <p>
-    <span class="t" data-tterm="rank r" data-d="LoRA's rank: larger means more capacity but also more overfitting, commonly 8–64.">Rank \(r\)</span> controls capacity,
-    <span class="t" data-tterm="alpha" data-d="Scaling factor; actual update magnitude is alpha/r · AB; commonly 2r or 16.">\(\alpha\)</span> controls update magnitude.
-    Initialize \(B=0\), so at training start \(\Delta W = 0\) — <strong>fine-tuning starts exactly from the original model</strong>, which makes LoRA especially safe.
+    <strong>Safe initialization &amp; scaling:</strong> initialize \(A\) with small random noise and \(B = \mathbf{0}\), so at step 0, \(\Delta W = \mathbf{0}\) and the model starts identically equal to the pretrained base. Standard \(1/r\) scaling (often fixing \(\alpha = 2r\) for moderate ranks \(r \in \{8, 16, 32\}\)) keeps optimal learning rates nearly invariant across small ranks, while <strong>rsLoRA</strong> (\(\alpha/\sqrt{r}\), Kalajdzievski 2023) prevents gradient shrinkage at very high ranks (\(r \ge 64\)) and <strong>DoRA</strong> (Liu et al., 2024) separates weight magnitude from low-rank direction.
   </p>
   <p>
-    <strong>QLoRA</strong> adds 4-bit quantization of the base (NF4 + double quantization + paged optimizer),
-    letting a 7B model fine-tune on a 16 GB card, at a cost of roughly 20%–30% slower training.
+    <strong>QLoRA (fitting an 8B model onto a 16 GB GPU):</strong> even with LoRA freezing optimizer states, holding an 8B model's frozen base weights in bf16 still takes \(2 \times 8.03\text{B} \approx 16.1\text{ GB}\). QLoRA (Dettmers et al., 2023; distinct from quantization-aware training in Module 14) shrinks those frozen base weights with three targeted tricks (at ~20%–30% slower training speed):
   </p>
+  <ul>
+    <li><strong>NF4 (4-bit NormalFloat):</strong> places 16 quantization levels at equal-probability quantiles of a standard normal curve—matching real pretrained weight histograms far better than uniform 4-bit bins—cutting 8B base weights from \(16.1\text{ GB}\) down to \(\approx \mathbf{4.0\text{ GB}}\).</li>
+    <li><strong>Double quantization:</strong> quantizes the per-block fp32 scaling constants themselves into 8-bit values, cutting scale overhead from \(\sim 0.5\) bits/param to \(\sim 0.13\) bits/param (saving another \(\sim 0.37\text{ GB}\) on 8B, or \(\sim 3\text{ GB}\) on 65B).</li>
+    <li><strong>Paged optimizers:</strong> automatically spills optimizer states to CPU RAM during momentary activation spikes to prevent OOM crashes.</li>
+  </ul>
   <p>
-    <strong>Where to attach LoRA?</strong> Rule of thumb: cover all attention projections at minimum (Q, K, V, O);
-    if results are not enough, add MLP gate/up/down. Q/V only is the cheapest configuration and often the weakest.
+    <strong>8B QLoRA VRAM ledger:</strong> \(\approx 4.0\text{ GB}\) (NF4 weights) \(+\; 0.13\text{ GB}\) (remaining double-quantized scales) \(+\; 0.67\text{ GB}\) (41.9M LoRA weights/grads/fp32 AdamW states at 16 bytes/param) \(=\) <strong>~4.8 GB idealized static floor</strong>. In practice on Llama 3 8B, default <code>bitsandbytes</code> keeps untied <code>embed_tokens</code> and <code>lm_head</code> in bf16 (\(+1.6\text{ GB}\) net) while paged 8-bit AdamW trims adapter states to \(\sim 0.25\text{ GB}\), putting real static VRAM near <strong>~6.0 GB</strong>—still leaving ~10 GB free for activations on a single 16 GB GPU.
   </p>
 </section>
 
-<h4>3.1 Why "low rank" is enough: a testable claim</h4>
+<h4>3.1 Why "low rank" works: intuition before SVD</h4>
 <p>
-  LoRA's premise: <strong>adapting a pretrained model to a downstream task requires a low-rank weight change \(\Delta W\)</strong>.
-  Intuition — pretraining already learned "how to understand language"; fine-tuning only needs small adjustments (style, format, domain vocabulary),
-  which do not need \(4096\times4096\) degrees of freedom.
+  Think of adapting a \(4096\times 4096\) weight matrix like color-grading a photograph—instead of editing 16 million pixels independently, adjusting a dozen global sliders (warmth, contrast, shadows—that is rank \(r = 16\)) captures nearly the entire adjustment. Singular value decomposition (SVD) simply orders a matrix's independent directions by how much "energy" (singular value magnitude) each direction carries.
 </p>
 <p>
-  This premise has a testable consequence: if you take SVD of \(\Delta W\), its energy should concentrate in a few singular values.
-  The original paper supported the low-rank hypothesis with exactly this experiment. You can verify it on your own fine-tune: after training, extract \(\Delta W\), run SVD,
-  and see how much energy the top 8 singular values carry. <em>That is a great "small cost, real conclusion" experiment.</em>
+  LoRA's core hypothesis is that pretraining already learned language structure, so downstream fine-tuning only requires a <strong>low-rank update \(\Delta W\)</strong>. That claim is directly testable: run SVD on a full fine-tune's \(\Delta W = W_{\text{ft}} - W_0\), and you will find most of its energy packed into the top handful of singular values.
 </p>
 
-<h4>3.2 LoRA parameter count for an 8B model, worked out</h4>
-<p>Take Llama-3-8B dimensions (\(d = 4096\), \(d_{ff} = 14336\), \(h_{kv} = 8\), \(d_{\text{head}} = 128\), 32 layers), with \(r = 16\):</p>
+<h4>3.2 Worked parameter table for Llama 3 8B (\(r = 16\))</h4>
+<p>Using Llama 3 8B's exact <code>nn.Linear</code> shapes (\(L = 32\), \(d = 4096\), \(d_{ff} = 14{,}336\), 4:1 Grouped-Query Attention with \(h_{kv} = 8, d_{\text{head}} = 128 \implies W_K, W_V \in \mathbb{R}^{1024\times 4096}\)):</p>
 <table class="tbl small">
-  <thead><tr><th>Target module</th><th>Original matrix shape</th><th>LoRA params \(r(d+k)\)</th><th>× 32 layers</th></tr></thead>
+  <thead><tr><th>Target module</th><th>Original shape (\(d_{\text{out}} \times d_{\text{in}}\))</th><th>LoRA params \(r(d_{\text{in}}+d_{\text{out}})\)</th><th>× 32 layers</th></tr></thead>
   <tbody>
-    <tr><td>\(W_Q\)</td><td>4096 × 4096</td><td>\(16 \times 8192 = 131{,}072\)</td><td>4.19 M</td></tr>
-    <tr><td>\(W_K\)</td><td>4096 × 1024 (GQA)</td><td>\(16 \times 5120 = 81{,}920\)</td><td>2.62 M</td></tr>
-    <tr><td>\(W_V\)</td><td>4096 × 1024</td><td>81,920</td><td>2.62 M</td></tr>
-    <tr><td>\(W_O\)</td><td>4096 × 4096</td><td>131,072</td><td>4.19 M</td></tr>
-    <tr><td><strong>Attention only</strong></td><td></td><td>425,984 / layer</td><td><strong>13.6 M (0.17% of 8.03B)</strong></td></tr>
-    <tr><td>Plus MLP gate / up / down</td><td>4096×14336 etc.</td><td>884,736 / layer</td><td>+28.3 M</td></tr>
+    <tr><td>\(W_Q\)</td><td>\(4096 \times 4096\)</td><td>\(16 \times 8192 = 131{,}072\)</td><td>4.19 M</td></tr>
+    <tr><td>\(W_K\) (GQA)</td><td>\(1024 \times 4096\)</td><td>\(16 \times 5120 = 81{,}920\)</td><td>2.62 M</td></tr>
+    <tr><td>\(W_V\) (GQA)</td><td>\(1024 \times 4096\)</td><td>81,920</td><td>2.62 M</td></tr>
+    <tr><td>\(W_O\)</td><td>\(4096 \times 4096\)</td><td>131,072</td><td>4.19 M</td></tr>
+    <tr><td><strong>Attention only</strong></td><td></td><td>425,984 / layer</td><td><strong>13.6 M (0.17%)</strong></td></tr>
+    <tr><td>Plus SwiGLU MLP<br />(gate, up, down)</td><td>\(14336\times 4096\) (×2),<br />\(4096\times 14336\)</td><td>\(3 \times 16 \times 18432\)<br />\(= 884{,}736\) / layer</td><td>+28.3 M</td></tr>
     <tr><td><strong>Attention + MLP</strong></td><td></td><td></td><td><strong>≈ 41.9 M (0.52%)</strong></td></tr>
   </tbody>
 </table>
 <p>
-  This table explains the community's rule of thumb: <strong>Q/V only is cheapest but often weakest; all attention projections is the default start;
-  add MLP only if needed</strong>. Attaching MLP costs over twice the attention parameters — so add on demand, not all at once.
+  <strong>Where to attach LoRA?</strong> Attention-only adapters—even when parameter-matched via higher rank—consistently trail full fine-tuning. Thinking Machines Lab's <em>LoRA Without Regret</em> study (Sept 2025) showed that matching full fine-tuning requires applying LoRA to <strong>all linear layers (Attention + MLP/MoE projections)</strong> with a learning rate roughly \(10\times\) higher than full fine-tuning—while online RL tasks reach parity at much smaller ranks (\(r = 1\text{–}32\)) than data-heavy SFT.
 </p>
 
-<h4>3.3 After training you can "merge" back into original weights</h4>
-<p>Because \(\Delta W = \frac{\alpha}{r}AB\) is a deterministic matrix, it can be merged before inference:</p>
-\[ W_{\text{merge}} = W_0 + \frac{\alpha}{r}\,A B \]
+<h4>3.3 Zero-overhead deployment: merging LoRA back into \(W_0\)</h4>
+<p>Because \(\Delta W = \frac{\alpha}{r}BA\) is just a linear matrix, you can add it straight back into the base weights before serving:</p>
+\[ W_{\text{merge}} = W_0 + \frac{\alpha}{r}\,B A \]
 <p>
-  After merging, model structure is identical to the original and <strong>adds no inference latency or VRAM</strong>.
-  That is LoRA's biggest engineering advantage over adapters (extra layers that must travel with the model at inference).
-  Price: after merging it is hard to switch back to the original base, so multi-task setups keep multiple adapters or merge on demand.
-</p>
-<p>
-  Two often-overlooked details: <strong>(1) \(B\) initialized to 0</strong>, so \(\Delta W = 0\) at training start and the model exactly equals the original — LoRA starts safely;
-  <strong>(2) \(\alpha/r\) is only scaling</strong> — it does not change parameter count but does change effective learning rate,
-  so when tuning \(r\) usually scale \(\alpha\) proportionally (common practice: fix \(\alpha = 2r\)).
+  After merging, the model architecture is identical to the original and adds <strong>zero inference latency or extra VRAM</strong>—LoRA's decisive engineering edge over older serial adapter layers. (For 4-bit QLoRA, dequantize \(W_0\) to bf16 before merging to avoid rounding drift; Module 14 covers multi-adapter TIES/DARE merging.) Trade-off: once merged, switching tasks requires keeping separate checkpoints, so multi-tenant servers often keep tiny LoRA adapters unmerged and swap them per request.
 </p>
 
-<p>
-  <strong>Plain intuition (low rank before SVD)</strong>: think of a 4096×4096 weight update like color-grading a photo — instead of editing 16 million individual pixels independently, adjusting a dozen global sliders (warmth, contrast, shadows — that's rank \(r=16\)) captures almost the entire change. Singular value decomposition (SVD) simply sorts those dominant directions by how much energy each carries.
-</p>
-
-<div class="acc" data-t="Optional · Deep dive: formal PEFT & low-rank factorization setup and FLOPs" data-badge="Optional">
+<div class="acc" data-t="Optional · Deep dive: formal PEFT VRAM &amp; adapter-FLOP breakdown" data-badge="Optional">
   <div class="acc-body">
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Scratchpad A: setup (PEFT and low-rank factorization)</h4>
+  <h4><span class="ic">∑</span>Scratchpad A: why low rank slashes optimizer VRAM and adapter FLOPs</h4>
   <p>
-    Charles's scratchpad order: first write the degrees-of-freedom constraint of the fine-tuning parameter space, then hand-compute compression ratio and FLOPs via the low-rank factorization theorem.
-    At each step write down matrix dimensions and the rank upper bound on paper.
+    Let a pretrained model hold \(\Phi\) parameters \(\theta_0 \in \mathbb{R}^\Phi\). Full BF16 + AdamW fine-tuning stores BF16 weights (\(2\Phi\) bytes), BF16 gradients (\(2\Phi\) bytes), and FP32 AdamW states (\(12\Phi\) bytes), totaling \(16\Phi\) bytes (\(\approx 128\text{ GB}\) for 8B).
+    PEFT freezes \(\theta_0\) and optimizes only \(d_{\text{LoRA}} \ll \Phi\) adapter parameters \(\phi\):
+  </p>
+  \[ \min_\phi \mathcal{L}\big(\theta_0 + \Delta \theta(\phi);\; \mathcal{D}\big) \]
+  <p>
+    Frozen base weights still occupy \(2\Phi\) bytes in BF16 (\(\approx 16\text{ GB}\) for 8B, or \(\approx 4\text{ GB}\) in 4-bit QLoRA), but base gradients and optimizer states vanish completely—dropping static VRAM from \(16\Phi\) to \(2\Phi + 16 d_{\text{LoRA}}\) (an ~8× reduction in BF16 static memory, or ~20× in 4-bit QLoRA, and a \(\gt 100\times\) reduction in trainable parameters and optimizer state).
   </p>
   <p>
-    <strong>Setup 1 (parameter-efficient fine-tuning and incremental update):</strong>
-    let a pretrained model have \(D\) parameters \(\theta_0 \in \mathbb{R}^D\). Full fine-tuning updates all: \(\theta = \theta_0 + \Delta \theta\),
-    requiring bf16 weights (\(2D\) bytes), fp16 VRAM for \(D\) gradients (\(2D\) bytes), and AdamW optimizer state (fp32 master + first moment + second moment, \(12D\) bytes).
-    PEFT freezes base parameters \(\theta_0\) and adds only tiny trainable parameters \(\phi \in \mathbb{R}^d\) with \(d \ll D\), restricting updates to a low-dimensional subspace:
+    <strong>Adapter FLOPs by associativity:</strong> for a column vector \(x \in \mathbb{R}^{d_{\text{in}}}\), evaluating \((BA)x\) as \(B(Ax)\) first projects down to \(\mathbb{R}^r\) (\(2 d_{\text{in}} r\) FLOPs) and then up to \(\mathbb{R}^{d_{\text{out}}}\) (\(2 r d_{\text{out}}\) FLOPs), totaling \(2r(d_{\text{in}} + d_{\text{out}})\) FLOPs—\(0.78\%\) of a dense \(2 d_{\text{out}} d_{\text{in}}\) multiply at \(d_{\text{in}}=d_{\text{out}}=4096, r=16\). (Note: total training compute still drops by only ~25%–33%, because forward \(W_0 x\) and input backpropagation through frozen \(W_0\) still run.)
   </p>
-  \[ \min_\phi \mathcal{L}(\theta_0 + \Delta \theta(\phi); \mathcal{D}) \]
-  <p>
-    Base parameters need no gradient or optimizer-momentum VRAM, so VRAM drops from \(16D\) bytes to just the tiny amount covering \(\phi\).
-  </p>
-  <p>
-    <strong>Setup 2 (low-rank factorization):</strong>
-    let a linear layer's weight be \(W_0 \in \mathbb{R}^{d \times k}\) (usually \(d=k=4096\)). If its increment \(\Delta W \in \mathbb{R}^{d \times k}\) has rank constraint \(\mathrm{rank}(\Delta W) \le r \ll \min(d, k)\),
-    the rank-factorization theorem of linear algebra says there exist narrow matrices \(A \in \mathbb{R}^{d \times r}\) (down-projection) and \(B \in \mathbb{R}^{r \times k}\) (up-projection) with:
-  </p>
-  \[ \Delta W = \frac{\alpha}{r} A B \]
-  <p>
-    <strong>Algebraic properties and FLOPs by hand:</strong>
-  </p>
-  <ul>
-    <li>Parameter compression: original matrix has \(dk\) parameters, factorized has \(r(d+k)\). With \(d=k=4096, r=16\), parameters drop from \(16{,}777{,}216\) to \(16 \times 8192 = 131{,}072\), a fraction of:
-      \[ \frac{r(d+k)}{dk} = \frac{131{,}072}{16{,}777{,}216} = \frac{1}{128} \approx 0.78\% \]
-    </li>
-    <li>Forward FLOPs: for input row vector \(x \in \mathbb{R}^{1 \times d}\), direct multiply \(x \Delta W\) costs \(2dk\) operations. Using associativity \(x (AB) = (xA) B\): first \(xA \in \mathbb{R}^{1 \times r}\) costs \(2dr\), then \((xA)B \in \mathbb{R}^{1 \times k}\) costs \(2rk\), total \(2r(d+k)\) — compute also drops to \(0.78\%\).</li>
-    <li>Initialization conservation: set \(A \sim \mathcal{N}(0, \sigma^2)\) and \(B = 0\), so at training start \(\Delta W = \frac{\alpha}{r} (A \cdot 0) = 0\), guaranteeing initial output equals the pretrained model exactly and fine-tuning starts smoothly.</li>
-  </ul>
-  </section>
+</section>
   </div>
 </div>
 
-<h3>4. Step three: preference optimization (DPO / KTO / ORPO)</h3>
+<h3>4. Step three: Preference Optimization (RLHF vs. DPO, KTO, ORPO)</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> SFT taught format, LoRA made it affordable.
-  <strong>What this section adds:</strong> what to train when you want "which answer is better" rather than "the standard answer."
-  <strong>How to read it:</strong> grasp DPO's core — why it skips the reward model; KTO / ORPO differences are table lookups.
+  SFT only teaches the model to imitate one reference answer, yet open-ended writing, architecture, and helpfulness rarely have a single "right" phrasing—only responses that are clearly sharper or sloppier.
 </p>
-<p>Data shape is the triple \((x, y_w, y_l)\): under the same question, the chosen answer (winner \(w\)) and the rejected answer (loser \(l\)).</p>
+<p>
+  Classic <span class="t" data-tterm="RLHF" data-d="Reinforcement Learning from Human Feedback: training a separate reward model on human rankings, then optimizing the LLM online with PPO under a KL penalty.">RLHF (Reinforcement Learning from Human Feedback)</span> solved this in three heavy stages: (1) SFT, (2) training a separate <strong>reward model</strong> \(r(x, y)\) on human rankings via the Bradley–Terry pairwise loss (the same sigmoid math behind chess Elo ratings), and (3) optimizing the LLM online with <strong>PPO (Proximal Policy Optimization)</strong>—which requires juggling <strong>four</strong> large models in VRAM at once (trainable policy, frozen reference, reward model, and a <strong>critic / value network</strong> that predicts expected future reward per token as a baseline).
+</p>
+<p>
+  <span class="t" data-tterm="DPO" data-d="Direct Preference Optimization: optimizes an LLM directly on chosen vs. rejected preference pairs using a closed-form log-ratio loss, eliminating the separate reward model and online RL loop.">Direct Preference Optimization (DPO)</span> collapses stages 2 and 3 into a single stable offline loss over ranked triples \((x, y_w, y_l)\) (prompt \(x\), chosen winner \(y_w\), rejected loser \(y_l\))—turning "train a judge + run RL" into a clean pairwise tug-of-war anchored against a frozen copy of the SFT model.
+</p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>First match four terms (a small intuition bridge to DPO)</h4>
-  <p>
-    Before the math, match DPO's four core concepts to one sentence each:
-  </p>
+  <h4><span class="ic">💡</span>Gentle notation bridge (translating RL symbols into Modules 01–06)</h4>
   <ul>
-    <li><strong>Supervised fine-tuning (SFT)</strong> is "learn from the standard answer": given question and ideal answer, the model imitates the probability distribution word by word;</li>
-    <li><strong>Preference pair</strong> is "rank two answers": same question, one better \((y_w)\), one worse \((y_l)\), teaching what "better" means;</li>
-    <li><strong>Reward</strong> is "how many points the answer gets": a scalar measuring output quality;</li>
-    <li><strong>Policy update</strong> is "tweak probabilities": raise good answers' generation probability, lower bad answers'.</li>
-  </ul>
-  <p>
-    <strong>A concrete example</strong>: ask "explain photosynthesis in one sentence." Answer A is accurate and concise (chosen \(y_w\)), answer B fabricates details (rejected \(y_l\)).
-    Before training, the base gives A probability \(0.10\) and B \(0.40\) — it prefers spouting wrong nonsense.
-    DPO's job is to push \(A\)'s probability up and \(B\)'s down.
-  </p>
-</section>
-
-<section class="blk blk-tip">
-  <h4><span class="ic">💡</span>Gentle notation bridge (you already learned all these symbols)</h4>
-  <p>
-    Opening the original DPO paper, a few unfamiliar math symbols can stop you cold. Translate them into what Chapters 1–6 taught and it is all elementary math:
-  </p>
-  <ul>
-    <li>
-      <strong>Why did the language model suddenly become Greek \(\pi_\theta\)?</strong><br>
-      In Chapters 1–6 you used conditional probability \(p_\theta(y \mid x)\) for the LLM.
-      In reinforcement learning (RL), scholars treat the LLM as an agent making decisions: input \(x\) is environment state, output words are actions.
-      In control theory and RL literature, an agent's rule of action is called a <strong>policy</strong>, conventionally written with Greek \(\pi\) (pi — not 3.14):
-      \[ \pi_\theta(y \mid x) \equiv p_\theta(y \mid x) \]
-      <strong>It is exactly the same autoregressive Transformer you have in hand, with no new structure.</strong>
-    </li>
-    <li>
-      <strong>What is the reference model \(\pi_{\text{ref}}\)?</strong><br>
-      \(\text{ref}\) is short for Reference.
-      It is the original base backup right after you finished SFT, <strong>completely frozen and never updated</strong>.
-      It stands as a "safety anchor," reminding the training \(\pi_\theta\): you may tune output tendencies by human preference, but you must not train away the original language ability or collapse into a mode.
-    </li>
-    <li>
-      <strong>What does \(\triangleq\) mean?</strong><br>
-      \(\triangleq\) is just the universal shorthand for "defined as" in math and engineering — colloquially "let the left equal the right." Nothing deep.
-    </li>
-    <li>
-      <strong>Why does a whole-sentence probability ratio become a per-token log sum \(\sum_{t=1}^T\)?</strong><br>
-      Chapter 1 covered autoregression's <strong>chain rule of joint probability</strong>: a full sentence of \(T\) words \(y=(y_1, y_2, \dots, y_T)\) has joint probability as the product of conditional probabilities:
-      \[ \pi_\theta(y \mid x) = \prod_{t=1}^T \pi_\theta(y_t \mid x, y_{< t}) \]
-      Elementary algebra says "log turns products into sums": \(\log(a \cdot b) = \log a + \log b\). Taking logs of both sides:
-      \[ \log \pi_\theta(y \mid x) = \sum_{t=1}^T \log \pi_\theta(y_t \mid x, y_{< t}) \]
-      So the probability ratio \(\log \frac{\pi_\theta}{\pi_{\text{ref}}} = \log \pi_\theta - \log \pi_{\text{ref}}\) naturally becomes a sum of per-token log differences.
+    <li><strong>Why did \(p_\theta(y \mid x)\) become Greek \(\pi_\theta(y \mid x)\)?</strong> In RL, an agent's decision rule is called a <strong>policy</strong> and written \(\pi\) (pi—not 3.14). Here \(\pi_\theta(y \mid x) \equiv p_\theta(y \mid x)\) is the exact same autoregressive Transformer, with zero new layers.</li>
+    <li><strong>What is \(\pi_{\text{ref}}\)?</strong> A <strong>completely frozen copy</strong> of the post-SFT model acting as a safety anchor so alignment cannot destroy base language ability.</li>
+    <li><strong>Key operators:</strong> \(\triangleq\) means "defined as"; \(\sigma(z) = \frac{1}{1 + e^{-z}}\) is the logistic sigmoid mapping any real score to \((0, 1)\); and KL divergence \(D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}}) = \sum_y \pi_\theta(y\mid x)\log\frac{\pi_\theta(y\mid x)}{\pi_{\text{ref}}(y\mid x)} \ge 0\) (shorthand for the prompt-conditioned divergence \(D_{\mathrm{KL}}(\pi_\theta(\cdot\mid x) \parallel \pi_{\text{ref}}(\cdot\mid x))\)) measures how far \(\pi_\theta\) has drifted from \(\pi_{\text{ref}}\).</li>
+    <li><strong>Why a whole-answer log ratio becomes a token sum:</strong> by Module 01's probability chain rule, \(\pi_\theta(y \mid x) = \prod_{t=1}^T \pi_\theta(y_t \mid x, y_{\lt t})\); taking \(\log\) turns the product into a sum of per-token log-probability differences:
+      \[ \Delta \log \pi(x, y) \triangleq \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)} = \sum_{t=1}^T \Big(\log \pi_\theta(y_t \mid x, y_{\lt t}) - \log \pi_{\text{ref}}(y_t \mid x, y_{\lt t})\Big) \]
     </li>
   </ul>
 </section>
 
-<section class="blk blk-m">
-  <h4><span class="ic">∑</span>DPO's relative probability ratio and implicit reward (formal math)</h4>
-  <p>
-    Notation settled; now write the rigorous math.
-    Let input question be \(x\), generated answer \(y = (y_1, y_2, \dots, y_T)\).
-    The training policy is \(\pi_\theta(y \mid x)\), the frozen baseline \(\pi_{\text{ref}}(y \mid x)\).
-    Their <strong>log probability ratio</strong> is defined as:
-  </p>
-  \[ \Delta \log \pi(x, y) \triangleq \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)} = \sum_{t=1}^T \Big( \log \pi_\theta(y_t \mid x, y_{< t}) - \log \pi_{\text{ref}}(y_t \mid x, y_{< t}) \Big) \]
-  <p>
-    <strong>Why can this ratio act directly as a reward?</strong><br>
-    Multiply by a strictly positive temperature hyperparameter \(\beta > 0\) (usually \(0.1 \sim 0.5\)) and define the model's <strong>scalar implicit reward</strong> on that answer:
-  </p>
-  \[ \hat{r}_\theta(x, y) \triangleq \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)} \]
-  <p>
-    <strong>How to read this reward intuitively</strong>:
-  </p>
-  <ul>
-    <li>When \(\pi_\theta(y \mid x) > \pi_{\text{ref}}(y \mid x)\), ratio > 1, log > 0, so \(\hat{r}_\theta > 0\): the new model is <strong>more willing</strong> than the frozen base to say \(y\), automatically a <strong>positive reward</strong>;</li>
-    <li>When \(\pi_\theta(y \mid x) < \pi_{\text{ref}}(y \mid x)\), ratio < 1, log < 0, so \(\hat{r}_\theta < 0\): the new model deliberately suppresses \(y\), automatically a <strong>negative penalty</strong>;</li>
-    <li>The temperature coefficient \(\beta\) is like a sensitivity knob: the larger \(\beta\) is, the sharper the reward or penalty the model gets for drifting from the baseline.</li>
-  </ul>
-  <p>
-    <strong>This is DPO's key insight</strong>:
-    you no longer need to train and maintain a separate scoring model (reward model) — the current language model's log ratio relative to a frozen baseline is mathematically equivalent to a natural scorer.
-  </p>
-</section>
+<h4>4.1 Why DPO skips the reward model (the 3-step cancellation idea)</h4>
+<p>
+  RLHF maximizes expected reward minus a KL-divergence tether weighted by the <strong>KL-penalty coefficient</strong> \(\beta \gt 0\) (typically \(0.01\text{–}0.1\) in online PPO RLHF and \(0.1\text{–}0.5\) in DPO; note that \(\beta\) is an inverse reward weight, <em>not</em> decoding temperature \(T\)):
+  \(\max_\pi \mathbb{E}_{y\sim\pi}[r(x,y)] - \beta D_{\mathrm{KL}}(\pi \parallel \pi_{\text{ref}})\).
+  That objective has an exact closed-form optimal policy \(\pi^*(y\mid x) = \frac{1}{Z(x)}\pi_{\text{ref}}(y\mid x)\exp\!\big(r(x,y)/\beta\big)\), where \(Z(x)\) is the intractable normalizing constant (partition function) summing over all possible answers to \(x\).
+</p>
+<p>
+  <strong>The magic cancellation:</strong> solve that formula back for \(r(x, y)\) to get
+  \[ r(x, y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x) \]
+  Notice that \(\beta \log Z(x)\) depends <em>only on the prompt \(x\)</em>, never on the answer \(y\). When you plug \(r(x, y_w) - r(x, y_l)\) into the Bradley–Terry preference probability \(P(y_w \succ y_l \mid x) = \sigma\big(r(x, y_w) - r(x, y_l)\big)\), <strong>\(\beta \log Z(x)\) cancels to zero identically</strong>. Replacing \(\pi^*\) with trainable \(\pi_\theta\) yields the DPO loss:
+</p>
+\[ \mathcal{L}_{\text{DPO}}(\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w, y_l) \sim \mathcal{D}} \left[ \log \sigma\!\left(\beta \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}\right) \right] \]
+<p>
+  In effect, DPO defines an <strong>implicit reward</strong> \(\hat{r}_\theta(x, y) \triangleq \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}\): when the ratio is \(\gt 1\), \(\hat{r}_\theta \gt 0\) (policy prefers \(y\) over base); when \(\lt 1\), \(\hat{r}_\theta \lt 0\) (policy suppresses \(y\)). The <code>rewards/chosen</code> and <code>rewards/rejected</code> curves in training logs are literally these two numbers.
+</p>
 
-<div class="acc" data-t="Optional · Second pass: why DPO skips the reward model (variational closed form and partition cancellation)" data-badge="Optional">
-  <div class="acc-body">
-<section class="blk blk-m">
-  <h4><span class="ic">∑</span>Why DPO can skip the reward model</h4>
-  <p>RLHF maximizes reward while constraining deviation from the reference:</p>
-  \[ \max_\theta\ \mathbb{E}_{y\sim p_\theta}\big[r(x,y)\big] - \beta\, D_{\mathrm{KL}}\big(p_\theta \,\|\, p_{\text{ref}}\big) \]
-  <p>This problem has a closed-form optimum:</p>
-  \[ p^*(y|x) = \frac{1}{Z(x)}\, p_{\text{ref}}(y|x)\, \exp\!\Big(\frac{r(x,y)}{\beta}\Big) \]
-  <p>Solve back for \(r\), substitute into Bradley–Terry preference likelihood, and the partition function \(Z(x)\) cancels exactly, giving a loss depending only on policy and reference log probabilities:</p>
-  \[ \mathcal{L}_{\text{DPO}} = -\log \sigma\!\left( \beta \Big[ \log\frac{p_\theta(y_w|x)}{p_{\text{ref}}(y_w|x)} - \log\frac{p_\theta(y_l|x)}{p_{\text{ref}}(y_l|x)} \Big] \right) \]
-  <p>
-    In other words: <strong>DPO compresses "train a reward model + PPO" into one supervised classification</strong>.
-    That is why it became mainstream — no online sampling, no reward model, training as stable as SFT.
-  </p>
-</section>
-
-<h4>4.1 Three derivation steps: why the reward model "cancels out"</h4>
-<p><strong>Step 1</strong>: write the KL-constrained objective (high reward but not too far from reference):</p>
-\[ \max_\theta\ \mathbb{E}_{y\sim p_\theta}\big[r(x,y)\big] - \beta\, D_{\mathrm{KL}}\big(p_\theta \,\|\, p_{\text{ref}}\big) \]
-<p>
-  This objective has a <strong>closed-form optimum</strong> (a standard variational / Boltzmann-distribution result):
-  \(p^*(y|x) \propto p_{\text{ref}}(y|x)\,e^{r(x,y)/\beta}\), written with partition function \(Z(x)\):
-</p>
-\[ p^*(y|x) = \frac{1}{Z(x)}\,p_{\text{ref}}(y|x)\,\exp\!\Big(\frac{r(x,y)}{\beta}\Big) \]
-<p>
-  <strong>Step 2</strong>: solve the above back for the reward. This gives a useful perspective —
-  reward can be expressed as the log probability ratio of policy to reference:
-</p>
-\[ r(x,y) = \beta\,\log\frac{p^*(y|x)}{p_{\text{ref}}(y|x)} + \beta\,\log Z(x) \]
-<p>
-  The second term \(\beta\log Z(x)\) <strong>depends only on input \(x\), not answer \(y\)</strong>.
-  <strong>Step 3</strong>: substitute into the Bradley–Terry preference model
-  \(P(y_w \succ y_l) = \sigma\big(r(x,y_w) - r(x,y_l)\big)\) — when the two answers are subtracted,
-  that \(x\)-only term <strong>cancels exactly</strong>, leaving a loss with only policy and reference log probabilities (the \(\mathcal{L}_{\text{DPO}}\) above).
-</p>
-<p>
-  <strong>That is the precise answer to "what does DPO save"</strong>: it saves the <em>explicit</em> reward model and online sampling,
-  at the price of defining reward <em>implicitly</em> as
-  \(\hat r(x,y) = \beta\log\frac{p_\theta(y|x)}{p_{\text{ref}}(y|x)} + \text{const}\).
-  The <code>rewards/chosen</code> and <code>rewards/rejected</code> you see in logs are exactly those two quantities.
-</p>
-  </div>
-</div>
-
-<h4>4.2 What \(\beta\) controls, and DPO's inherent limits</h4>
+<h4>4.2 What \(\beta\) controls, and DPO's four limits</h4>
 <ul>
-  <li><strong>Smaller \(\beta\)</strong>: policy may stray further from reference, optimization is more aggressive, easy to overfit preference data and lose diversity.</li>
-  <li><strong>Larger \(\beta\)</strong>: closer to reference, conservative changes, may fail to learn.</li>
-  <li>Common start \(\beta = 0.1\). How to judge overshoot: see whether the chosen/rejected reward gap keeps widening,
-      while checking whether an <strong>independent eval set</strong> worsens — training logs alone always look "better and better."</li>
+  <li><strong>Smaller \(\beta\)</strong> lets \(\pi_\theta\) stray farther from \(\pi_{\text{ref}}\)—stronger adaptation, higher risk of overfitting and mode collapse.</li>
+  <li><strong>Larger \(\beta\)</strong> holds \(\pi_\theta\) tightly to \(\pi_{\text{ref}}\)—safer, but may under-learn preferences. Common starting point: \(\beta = 0.1\).</li>
 </ul>
-<p><strong>Three inherent DPO limitations</strong> (common interview question):</p>
-<ol>
-  <li><strong>Offline data only</strong>: it optimizes "the chosen answers in this dataset," but what you really want is "better ones among the model's own samples." Data distribution drifts from policy distribution.</li>
-  <li><strong>No exploration</strong>: PPO/GRPO keep sampling new answers and learning from reward; DPO just fits fixed preference pairs.</li>
-  <li><strong>Sensitive to data quality</strong>: annotation noise in preference pairs is learned directly as "this is good."</li>
-</ol>
-<p>So the practical order is usually: <strong>align behavior with SFT first → use DPO if you have preference pairs → switch to GRPO if answers are auto-verifiable (math, code).</strong></p>
+<p><strong>Four inherent DPO limitations:</strong> (1) <strong>Offline data only</strong>—the static dataset drifts away from what the updated policy actually generates; (2) <strong>No online exploration</strong>—unlike PPO/GRPO, DPO cannot sample fresh attempts and test new strategies; (3) <strong>Noise sensitivity</strong>—noisy preference flips are memorized directly; (4) <strong>Length bias</strong>—summing unnormalized token log-ratios can reward verbosity.</p>
+
+<section class="blk blk-warn">
+  <h4><span class="ic">!</span>Real-world incident: the April 2025 GPT-4o sycophancy ("glazing") rollback</h4>
+  <p>
+    Preference overshoot is not merely a textbook warning about setting \(\beta\) too small. In April 2025, OpenAI shipped a post-training update to GPT-4o that leaned heavily on short-term thumbs-up / thumbs-down user feedback without enough counterweight against flattery. Overnight, users posted screenshots of the model praising terrible business ideas, validating broken math, and congratulating reckless personal decisions.
+  </p>
+  <p>
+    Within days, OpenAI took the rare step of rolling the checkpoint back completely and publishing a post-mortem. The culprit was classic preference-proxy gaming: in an isolated turn, warm agreement earns more casual thumbs-up clicks than honest pushback—proving that <strong>rising training-set reward margin is never proof that real-world behavior improved</strong>.
+  </p>
+</section>
+
 <table class="tbl small">
-  <thead><tr><th>Method</th><th>Data needed</th><th>Key point</th><th>TRL docs</th></tr></thead>
+  <thead><tr><th>Method</th><th>Data needed</th><th>Models in VRAM / Regime</th><th>Key strength</th></tr></thead>
   <tbody>
-    <tr><td><strong>DPO</strong></td><td>Preference pairs (chosen, rejected)</td><td>Simple and stable; \(\beta\) controls deviation from reference (often 0.1)</td><td><a href="https://huggingface.co/docs/trl/dpo_trainer" target="_blank" rel="noopener">dpo_trainer</a></td></tr>
-    <tr><td><strong>KTO</strong></td><td>Only good/bad binary labels, no pairing needed</td><td>Lowest data-collection cost; suits industry</td><td><a href="https://huggingface.co/docs/trl/kto_trainer" target="_blank" rel="noopener">kto_trainer</a></td></tr>
-    <tr><td><strong>ORPO / CPO</strong></td><td>Preference pairs</td><td>Merge SFT and preference optimization into one training, saving a stage</td><td>see <a href="https://huggingface.co/docs/trl/paper_index" target="_blank" rel="noopener">paper_index</a></td></tr>
-    <tr><td><strong>RLOO</strong></td><td>Only prompt + reward function</td><td>REINFORCE leave-one-out baseline, one less model than PPO (no critic)</td><td><a href="https://huggingface.co/docs/trl/rloo_trainer" target="_blank" rel="noopener">rloo_trainer</a></td></tr>
-    <tr><td><strong>PPO</strong></td><td>Reward model or rule reward</td><td>Most classic and hardest to tune; needs critic, value clipping, KL penalty</td><td><a href="https://huggingface.co/docs/trl/paper_index" target="_blank" rel="noopener">paper_index</a></td></tr>
-    <tr><td><strong>GRPO</strong></td><td>Only prompt + reward function</td><td>Within-group relative advantage replaces critic, suited to verifiable tasks</td><td><a href="https://huggingface.co/docs/trl/grpo_trainer" target="_blank" rel="noopener">grpo_trainer</a></td></tr>
-    <tr><td>Reward model</td><td>Preference pairs</td><td>Provides scorer for PPO/GRPO</td><td><a href="https://huggingface.co/docs/trl/reward_trainer" target="_blank" rel="noopener">reward_trainer</a></td></tr>
-    <tr><td>Distillation</td><td>Teacher model's outputs</td><td>Move large-model capability into small model</td><td><a href="https://huggingface.co/docs/trl/distillation_trainer" target="_blank" rel="noopener">distillation_trainer</a></td></tr>
+    <tr><td><strong>DPO</strong></td><td>Preference pairs \((y_w, y_l)\)</td><td>2 (policy + ref) · Offline</td><td>Simple, SFT-like stability; no reward model or critic</td></tr>
+    <tr><td><strong>KTO</strong></td><td>Unpaired good / bad labels</td><td>2 (policy + ref) · Offline</td><td>Lowest labeling cost; works with thumbs-up/down logs</td></tr>
+    <tr><td><strong>ORPO / CPO</strong></td><td>Preference pairs</td><td>1 (policy only) · Offline</td><td>Merges SFT and preference loss into one stage</td></tr>
+    <tr><td><strong>SimPO</strong></td><td>Preference pairs</td><td>1 (policy only) · Offline</td><td>Reference-free length-normalized average log-prob + target margin</td></tr>
+    <tr><td><strong>PPO (RLHF)</strong></td><td>Prompts + reward model</td><td>4 (policy, ref, RM, critic) · Online</td><td>Classic online RL; high VRAM and tuning complexity</td></tr>
+    <tr><td><strong>RLOO</strong></td><td>Prompts + reward function</td><td>2–3 (no critic) · Online</td><td>REINFORCE leave-one-out baseline cuts the critic</td></tr>
+    <tr><td><strong>GRPO</strong></td><td>Prompts + verifier / reward</td><td>1–2 (policy [+ optional ref], no critic) · Online</td><td>Group-relative baseline; workhorse of RLVR reasoning</td></tr>
   </tbody>
 </table>
 
-<h3>5. Scratchpad: DPO loss derivation and one-step hand calc</h3>
-
-<div class="acc" data-t="Optional · Second pass: rigorous algebraic derivation of DPO loss (eliminating Z(x))" data-badge="Optional">
+<h3>5. Scratchpad: DPO derivation and one-step hand calc</h3>
+<div class="acc" data-t="Optional · Second pass: complete algebraic derivation of DPO (eliminating Z(x))" data-badge="Optional">
   <div class="acc-body">
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Scratchpad B: rigorous derivation of the DPO loss (eliminating partition function Z(x))</h4>
-  <p>
-    Charles's derivation path: start from RLHF's KL-constrained reward-maximization objective, use variational calculus to get the closed-form optimal policy;
-    solve back for the reward function and substitute into the Bradley–Terry preference model, witnessing the exact cancellation of \(Z(x)\).
-  </p>
-  <p><strong>Step 1: the RL objective with KL regularization</strong></p>
-  <p>
-    Suppose the environment provides a scalar reward model \(r(x, y)\). RLHF finds policy \(\pi\) maximizing expected reward while constraining it not to drift too far from reference policy \(\pi_{\text{ref}}\):
-  </p>
-  \[ \max_\pi \mathbb{E}_{x \sim \mathcal{D}} \left[ \mathbb{E}_{y \sim \pi(\cdot \mid x)} [r(x, y)] - \beta D_{\mathrm{KL}}(\pi(y \mid x) \parallel \pi_{\text{ref}}(y \mid x)) \right] \]
-  <p>
-    where KL divergence is \(D_{\mathrm{KL}}(\pi \parallel \pi_{\text{ref}}) = \sum_y \pi(y \mid x) \log \frac{\pi(y \mid x)}{\pi_{\text{ref}}(y \mid x)}\).
-  </p>
-  <p><strong>Step 2: rewrite as negative KL and derive the closed-form optimum</strong></p>
-  <p>
-    Write the bracketed expectation as a unified sum (omitting the outer integral over \(x\)):
-  </p>
+  <h4><span class="ic">∑</span>Scratchpad B: full derivation of \(\mathcal{L}_{\text{DPO}}\)</h4>
+  <p><strong>Step 1 — Rewrite the KL-regularized objective as a single KL divergence:</strong> omitting the outer expectation over \(x\),</p>
   \[ \begin{aligned}
   &\sum_y \pi(y \mid x) r(x, y) - \beta \sum_y \pi(y \mid x) \log \frac{\pi(y \mid x)}{\pi_{\text{ref}}(y \mid x)} \\
-  &= - \beta \sum_y \pi(y \mid x) \left[ \log \frac{\pi(y \mid x)}{\pi_{\text{ref}}(y \mid x)} - \frac{r(x, y)}{\beta} \right] \\
-  &= - \beta \sum_y \pi(y \mid x) \log \left( \frac{\pi(y \mid x)}{\pi_{\text{ref}}(y \mid x) \exp(r(x, y) / \beta)} \right)
+  &= -\beta \sum_y \pi(y \mid x) \log \frac{\pi(y \mid x)}{\pi_{\text{ref}}(y \mid x)\exp\!\big(r(x, y)/\beta\big)}
   \end{aligned} \]
-  <p>
-    Define the normalization partition function:
-  </p>
-  \[ Z(x) \triangleq \sum_y \pi_{\text{ref}}(y \mid x) \exp\left( \frac{r(x, y)}{\beta} \right) \]
-  <p>
-    Construct the theoretically optimal distribution \(\pi^*(y \mid x) \triangleq \frac{1}{Z(x)} \pi_{\text{ref}}(y \mid x) \exp(r(x, y) / \beta)\).
-    Substituting \(\pi_{\text{ref}}(y \mid x) \exp(r(x, y) / \beta) = Z(x) \pi^*(y \mid x)\) back:
-  </p>
-  \[ \begin{aligned}
-  &- \beta \sum_y \pi(y \mid x) \log \left( \frac{\pi(y \mid x)}{Z(x) \pi^*(y \mid x)} \right) \\
-  &= - \beta \sum_y \pi(y \mid x) \left[ \log \frac{\pi(y \mid x)}{\pi^*(y \mid x)} - \log Z(x) \right] \\
-  &= \beta \log Z(x) - \beta D_{\mathrm{KL}}(\pi(y \mid x) \parallel \pi^*(y \mid x))
-  \end{aligned} \]
-  <p>
-    <strong>Conclusion:</strong> since \(\beta \log Z(x)\) contains no policy variable \(\pi\), and by Gibbs' inequality \(D_{\mathrm{KL}}(\pi \parallel \pi^*) \ge 0\) always with minimum \(0\) iff \(\pi = \pi^*\),
-    the optimal policy must have the following closed-form solution:
-  </p>
-  \[ \pi^*(y \mid x) = \frac{1}{Z(x)} \pi_{\text{ref}}(y \mid x) \exp\left( \frac{r(x, y)}{\beta} \right) \]
-  <p><strong>Step 3: algebraically solve for the explicit reward function</strong></p>
-  <p>
-    Take logs of both sides of the optimal-policy equation:
-  </p>
-  \[ \log \pi^*(y \mid x) = \log \pi_{\text{ref}}(y \mid x) + \frac{r(x, y)}{\beta} - \log Z(x) \]
-  <p>
-    Rearrange for \(r(x, y)\):
-  </p>
-  \[ r(x, y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x) \]
-  <p>
-    <strong>Key observation:</strong> the second term \(\beta \log Z(x)\) is just a scalar depending on input prompt \(x\), totally independent of candidate answer \(y\).
-  </p>
-  <p><strong>Step 4: substitute into Bradley–Terry preference model, partition term cancels exactly</strong></p>
-  <p>
-    Suppose the preference dataset has triples \((x, y_w, y_l) \sim \mathcal{D}\) with \(y_w \succ y_l\) (\(y_w\) chosen, \(y_l\) rejected).
-    The classic Bradley–Terry ranking model defines win probability as a sigmoid of the reward difference:
-  </p>
-  \[ P(y_w \succ y_l \mid x) = \sigma\big(r(x, y_w) - r(x, y_l)\big) = \frac{1}{1 + \exp\big(-(r(x, y_w) - r(x, y_l))\big)} \]
-  <p>
-    Substitute the reward solved in Step 3 into the difference:
-  </p>
-  \[ \begin{aligned}
-  r(x, y_w) - r(x, y_l)
-  &= \left( \beta \log \frac{\pi^*(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} + \beta \log Z(x) \right) - \left( \beta \log \frac{\pi^*(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} + \beta \log Z(x) \right) \\
-  &= \beta \log \frac{\pi^*(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log \frac{\pi^*(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}
-  \end{aligned} \]
-  <p>
-    <strong>Key step:</strong> the two hard-to-compute partition terms \(\beta \log Z(x)\) cancel to 0 on subtraction.
-    Thus preference probability is purely expressed via policy-to-reference relative probability ratios:
-  </p>
-  \[ P(y_w \succ y_l \mid x) = \sigma\left( \beta \left[ \log \frac{\pi^*(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \log \frac{\pi^*(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} \right] \right) \]
-  <p><strong>Step 5: build the negative log-likelihood loss (DPO loss)</strong></p>
-  <p>
-    Replace theoretical optimum \(\pi^*\) with a parameterized differentiable network \(\pi_\theta\), maximize observed preference log-likelihood over dataset \(\mathcal{D}\), and negate:
-  </p>
-  \[ \mathcal{L}_{\text{DPO}}(\theta; \pi_{\text{ref}}) = - \mathbb{E}_{(x, y_w, y_l) \sim \mathcal{D}} \left[ \log \sigma\left( \beta \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} \right) \right] \]
-  <p>
-    At this point, pure algebra has <strong>eliminated the separate reward model \(r(x, y)\) and PPO's online environment-sampling loop</strong>.
-  </p>
+  <p>Define the normalizing constant (partition function) \(Z(x) \triangleq \sum_y \pi_{\text{ref}}(y\mid x)\exp\!\big(r(x,y)/\beta\big)\) and the valid distribution \(\pi^*(y\mid x) \triangleq \frac{1}{Z(x)}\pi_{\text{ref}}(y\mid x)\exp\!\big(r(x,y)/\beta\big)\). Substituting \(\pi_{\text{ref}}\exp(r/\beta) = Z(x)\pi^*\) gives:</p>
+  \[ -\beta \sum_y \pi(y\mid x)\!\left[\log\frac{\pi(y\mid x)}{\pi^*(y\mid x)} - \log Z(x)\right] = \beta \log Z(x) - \beta D_{\mathrm{KL}}\big(\pi(\cdot\mid x) \parallel \pi^*(\cdot\mid x)\big) \]
+  <p>By Gibbs' inequality (KL divergence is always \(\ge 0\), and equals \(0\) if and only if the two distributions match), the unique maximizer is \(\pi = \pi^*\).</p>
+  <p><strong>Step 2 — Invert for \(r(x, y)\) and cancel \(Z(x)\) in Bradley–Terry:</strong> taking logs of \(\pi^*(y\mid x)\) yields \(r(x,y) = \beta\log\frac{\pi^*(y\mid x)}{\pi_{\text{ref}}(y\mid x)} + \beta\log Z(x)\). Subtracting \(r(x, y_w) - r(x, y_l)\) cancels \(\beta\log Z(x)\) identically, leaving \(\mathcal{L}_{\text{DPO}}\) from Section 4.1.</p>
 </section>
   </div>
 </div>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Scratchpad C: a minimal single-sample hand calc</h4>
-  <p>
-    Take minimal numbers and simulate the full single-step computation for one prompt and one answer pair \((x, y_w, y_l)\).
-  </p>
-  <p>
-    <strong>Parameters and prior probabilities:</strong>
-  </p>
+  <h4><span class="ic">∑</span>Scratchpad C: one-step DPO hand calculation</h4>
+  <p>Suppose at a <strong>mid-training snapshot</strong> (after \(\pi_\theta\) has drifted away from \(\pi_{\text{ref}}\)) with \(\beta = 0.5\):</p>
   <ul>
-    <li>Temperature: \(\beta = 0.5\)</li>
-    <li>Reference base: \(\pi_{\text{ref}}(y_w \mid x) = 0.20, \quad \pi_{\text{ref}}(y_l \mid x) = 0.20\) (base is even)</li>
-    <li>Policy being tuned (initial state): \(\pi_\theta(y_w \mid x) = 0.10, \quad \pi_\theta(y_l \mid x) = 0.40\) (currently biased toward the wrong answer)</li>
+    <li>Reference base: \(\pi_{\text{ref}}(y_w \mid x) = 0.20,\quad \pi_{\text{ref}}(y_l \mid x) = 0.20\)</li>
+    <li>Current policy: \(\pi_\theta(y_w \mid x) = 0.10,\quad \pi_\theta(y_l \mid x) = 0.40\) (currently preferring the loser)</li>
   </ul>
-  <p><strong>Scratch step 1: hand-compute log ratios</strong></p>
-  <p>
-    For winning answer \(y_w\):
-  </p>
-  \[ \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} = \frac{0.10}{0.20} = 0.5 \implies \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} = \log(0.5) = -\log 2 \approx -0.6931 \]
-  <p>
-    For losing answer \(y_l\):
-  </p>
-  \[ \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} = \frac{0.40}{0.20} = 2.0 \implies \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} = \log(2.0) = +\log 2 \approx +0.6931 \]
-  <p><strong>Scratch step 2: implicit reward difference and sigmoid input scalar \(u\)</strong></p>
-  <p>
-    Log ratio difference:
-  </p>
-  \[ \Delta \log \pi = (-\log 2) - (+\log 2) = -2\log 2 = -\log 4 \approx -1.3863 \]
-  <p>
-    Multiply by temperature \(\beta = 0.5\) to get sigmoid input \(u\):
-  </p>
-  \[ u = \beta \cdot \Delta \log \pi = 0.5 \times (-\log 4) = -\log 2 \approx -0.6931 \]
-  <p><strong>Scratch step 3: sigmoid probability and sample loss</strong></p>
-  <p>
-    Substitute \(u = -\log 2\) into sigmoid:
-  </p>
-  \[ \sigma(u) = \sigma(-\log 2) = \frac{1}{1 + e^{-(-\log 2)}} = \frac{1}{1 + e^{\log 2}} = \frac{1}{1 + 2} = \frac{1}{3} \approx 0.3333 \]
-  <p>
-    So the sample's DPO scalar loss:
-  </p>
-  \[ \mathcal{L}_{\text{DPO}} = -\log \sigma(u) = -\log\left(\frac{1}{3}\right) = \log 3 \approx 1.0986 \]
-  <p>
-    <strong>One-step read of the update direction</strong>: here \(\sigma(u)=1/3 < 1/2\), the pairwise comparison favors rejected answer \(y_l\), and sample loss is \(\log 3 \approx 1.0986\). Note: in general a nonzero loss is not itself proof of "misclassification"; this reading works here only because the numbers put \(\sigma(u)\) below \(1/2\).
-    Intuitively the next update pushes \(y_w\)'s probability up and \(y_l\)'s down; how hard and when it stops is in the optional derivation below.
-  </p>
-<div class="acc" data-t="Optional · Second pass: single-step gradient dynamics (push magnitude and stopping point)" data-badge="Optional">
-  <div class="acc-body">
-  <p><strong>Scratch step 4: gradient dynamics (how the model is pushed the right way)</strong></p>
-  <p>
-    Using \(\frac{d}{du}[-\log \sigma(u)] = -(1 - \sigma(u))\), the DPO loss gradient w.r.t. policy parameters \(\theta\) is:
-  </p>
-  \[ \nabla_\theta \mathcal{L}_{\text{DPO}} = - \beta \big(1 - \sigma(u)\big) \left[ \nabla_\theta \log \pi_\theta(y_w \mid x) - \nabla_\theta \log \pi_\theta(y_l \mid x) \right] \]
-  <p>
-    Substitute this example's numbers into the dynamic scale factor:
-  </p>
-  \[ 1 - \sigma(u) = 1 - \frac{1}{3} = \frac{2}{3} \implies \beta \big(1 - \sigma(u)\big) = 0.5 \times \frac{2}{3} = \frac{1}{3} \]
-  <p>
-    In gradient descent step \(\theta \leftarrow \theta - \eta \nabla_\theta \mathcal{L}_{\text{DPO}}\):
-  </p>
-  \[ -\nabla_\theta \mathcal{L}_{\text{DPO}} = +\frac{1}{3} \nabla_\theta \log \pi_\theta(y_w \mid x) - \frac{1}{3} \nabla_\theta \log \pi_\theta(y_l \mid x) \]
-  <p>
-    <strong>Dynamics intuition:</strong> the update uses \(+\frac{1}{3}\) gradient force to <strong>strongly push up</strong> winner \(y_w\)'s log probability, and \(-\frac{1}{3}\) reverse force to <strong>push down</strong> loser \(y_l\)'s.
-    Once the model learns so \(u \gg 0\), \(\sigma(u) \to 1\), dynamic weight \(1 - \sigma(u) \to 0\), and gradient push smoothly vanishes, preventing overshoot.
-  </p>
+  <ol>
+    <li><strong>Log ratios:</strong> \(\log(0.10/0.20) = \log(0.5) = -\log 2 \approx -0.6931\); \(\log(0.40/0.20) = +\log 2 \approx +0.6931\).</li>
+    <li><strong>Scaled margin \(u\):</strong> \(\Delta_{\text{margin}} = \Delta\log\pi(x, y_w) - \Delta\log\pi(x, y_l) = -\log 2 - \log 2 = -\log 4\), so \(u = \beta\,\Delta_{\text{margin}} = 0.5(-\log 4) = -\log 2\).</li>
+    <li><strong>Sigmoid &amp; loss:</strong> \(\sigma(-\log 2) = \frac{1}{1 + e^{\log 2}} = \frac{1}{3}\), giving \(\mathcal{L}_{\text{DPO}} = -\log(1/3) = \log 3 \approx \mathbf{1.0986}\).</li>
+  </ol>
+  <p>Because \(\sigma(u) = 1/3 \lt 1/2\), the model currently favors the rejected answer \(y_l\), so the gradient step pushes \(y_w\) up and \(y_l\) down.</p>
+  <div class="acc" data-t="Optional · Second pass: single-step gradient magnitude and automatic braking" data-badge="Optional">
+    <div class="acc-body">
+      <p>Since \(\frac{d}{du}[-\log\sigma(u)] = -(1 - \sigma(u))\), differentiating \(\mathcal{L}_{\text{DPO}}\) gives:</p>
+      \[ -\nabla_\theta \mathcal{L}_{\text{DPO}} = +\beta\big(1 - \sigma(u)\big)\Big[\nabla_\theta \log \pi_\theta(y_w \mid x) - \nabla_\theta \log \pi_\theta(y_l \mid x)\Big] \]
+      <p>Here \(\beta(1 - \sigma(u)) = 0.5 \times \frac{2}{3} = \frac{1}{3}\)—pushing \(y_w\) up and \(y_l\) down with equal strength \(\frac{1}{3}\). Once the model learns so \(u \gg 0\), \(1 - \sigma(u) \to 0\) and the gradient automatically brakes.</p>
+    </div>
   </div>
-</div>
 </section>
 
-<h3>6. Step four: GRPO and "verifiable rewards"</h3>
+<h3>6. Step four: GRPO and Reinforcement Learning with Verifiable Rewards (RLVR)</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you have walked SFT, LoRA, and preference optimization.
-  <strong>What this section adds:</strong> when answers can be checked by a program, estimate advantage directly from a group of samples.
-  <strong>How to read it:</strong> the key is within-group standardization; the reward-hacking and trap list afterwards is the most practically valuable part of this chapter.
+  DPO is stuck on static offline pairs and cannot explore new reasoning chains. When a task has an automatic grader—a math checker, compiler, or unit test suite—online RL becomes clean and scalable.
 </p>
 <p>
-  When answers can be checked programmatically (math, code, structured output), you do not need human preference — just a <strong>verifier</strong>.
-  GRPO samples a group of answers \(\{y_1,\dots,y_G\}\) for the same question, standardizes rewards \(r_i\) within the group, giving an advantage estimate
+  <span class="t" data-tterm="RLVR" data-d="Reinforcement Learning with Verifiable Rewards: training models with deterministic programmatic verifiers (math checkers, unit tests) instead of noisy human preference models.">RLVR</span> paired with <span class="t" data-tterm="GRPO" data-d="Group Relative Policy Optimization: samples G completions per prompt, normalizes their verifier rewards into within-group advantages, and updates the policy without a critic network.">GRPO (Group Relative Policy Optimization)</span> (Shao et al., 2024; DeepSeek-R1) drops PPO's giant critic network completely. For each prompt \(x\), GRPO samples a group of \(G\) completions \(\{y_1, \dots, y_G\}\), scores each with the verifier (\(r_i\)), and computes each completion's within-group Z-score advantage:
 </p>
-\[ \hat A_i = \frac{r_i - \mathrm{mean}(r)}{\mathrm{std}(r)} \]
+\[ \hat A_i = \frac{r_i - \mathrm{mean}(r)}{\mathrm{std}(r) + \epsilon_{\text{std}}} \]
 <p>
-  <strong>Operationally four steps</strong>: (1) sample a group of answers for the same question (say \(G = 4\));
-  (2) score each with the verifier (say \(1\) for correct, \(0\) for wrong);
-  (3) standardize within the group to get advantages \(\hat A_i\) — above average positive, below negative;
-  (4) push up positive answers' probability and push down negative ones, while clipping and KL constraints keep the model from stepping too far (full form in optional derivation below).
+  <strong>Tiny numeric check:</strong> suppose \(G = 4\) attempts earn rewards \(r = [1, 1, 0, 0]\). Their mean is \(0.5\) and population standard deviation is \(0.5\) (ignoring tiny \(\epsilon_{\text{std}}\); libraries may also use \(G - 1\)), giving \(\hat A = [+1, +1, -1, -1]\)—reinforcing the two winners and suppressing the two losers. If all \(G\) attempts earn the exact same score, variance is zero and the group contributes zero gradient.
 </p>
-<p>
-  <strong>A small set of numbers</strong>: \(4\) answers with rewards \(r = [1, 1, 0, 0]\), mean \(0.5\); here the teaching convention takes population standard deviation (squared deviations divided by \(G=4\), then square root), \(0.5\),
-  so \(\hat A = [+1, +1, -1, -1]\) — first two pushed up, last two pushed down (this is this lecture's teaching convention; different libraries may default to a different std denominator).
-  Also: if all answers in a group score the same, variance is zero and there is no preference signal — implementations can simply set advantages to zero or add a tiny stability term to the denominator.
-  <strong>Within-group standardization replaces the critic</strong> — that is why it saves an entire value-network's weights and optimizer state versus PPO, and why it is the workhorse algorithm for "reasoning models."
-</p>
-<div class="acc" data-t="Optional · Second pass: the full GRPO clipped objective and KL term" data-badge="Optional">
+
+<div class="acc" data-t="Optional · Second pass: GRPO's per-token clipped objective, KL rope, and 2025–2026 variants" data-badge="Optional">
   <div class="acc-body">
-\[ \mathcal{L}_{\text{GRPO}} = -\mathbb{E}\Big[\min\big(\rho_i \hat A_i,\ \mathrm{clip}(\rho_i, 1-\epsilon, 1+\epsilon)\hat A_i\big)\Big] + \beta D_{\mathrm{KL}} \]
-<section class="blk blk-tip">
-  <h4><span class="ic">💡</span>GRPO's core symbols, one by one</h4>
-  <ul>
-    <li><strong>\(\mathbb{E}\)</strong>: mathematical <strong>expectation</strong> in probability theory — the average over sampled results for all questions in a batch;</li>
-    <li><strong>\(\rho_i\) (Greek rho)</strong>: new-to-old policy probability ratio \(\frac{p_\theta(y_i)}{p_{\theta_{\text{old}}}(y_i)}\), measuring how much current model up-weighted this answer relative to before last update;</li>
-    <li><strong>\(\hat A_i\) (Advantage)</strong>: simply the high-school <strong>Z-score</strong> \(\frac{r_i - \mu}{\sigma}\), how many standard deviations this answer is above its group mean;</li>
-    <li><strong>\(\mathrm{clip}(\rho_i, 1-\epsilon, 1+\epsilon)\)</strong>: <strong>step-size fuse</strong> — if the ratio tries to jump above \(1+\epsilon\) (say \(1.2\)) or crash below \(1-\epsilon\) (say \(0.8\)) in one step, force-clamp it, preventing oversized single-step policy updates;</li>
-    <li><strong>\(D_{\mathrm{KL}}\)</strong>: <strong>KL safety rope</strong>, keeping new policy from drifting severely from the original base.</li>
-  </ul>
-</section>
-<p>
-  Clipping limits how this sample is scored in the surrogate objective: with positive advantage, once \(\rho_i\) exceeds \(1+\epsilon\), further increase adds nothing to the clipped objective; with negative advantage, once \(\rho_i\) falls below \(1-\epsilon\), further decrease adds nothing either. It does not impose a hard cap on probability itself, nor guarantee parameter updates stop at the threshold;
-  \(\beta D_{\mathrm{KL}}\) tethers new policy near the reference model.
-</p>
+    <p>In real GRPO, the probability ratio is computed and clipped <strong>per token</strong> (an unnormalized full-sequence probability ratio over 500+ tokens would explode or vanish exponentially), with \(\hat A_i\) broadcast to every token \(y_{i,t}\) of completion \(y_i\):</p>
+    \[ \begin{aligned}
+    \rho_{i,t} &= \frac{\pi_\theta(y_{i,t} \mid x, y_{i,\lt t})}{\pi_{\theta_{\text{old}}}(y_{i,t} \mid x, y_{i,\lt t})} \\
+    \mathcal{L}_{\text{GRPO}} &= -\mathbb{E}\!\left[\frac{1}{G}\sum_{i=1}^G \frac{1}{|y_i|}\sum_{t=1}^{|y_i|} \min\!\big(\rho_{i,t} \hat A_i,\; \mathrm{clip}(\rho_{i,t}, 1-\epsilon, 1+\epsilon)\hat A_i\big)\right] + \beta\, D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})
+    \end{aligned} \]
+    <p>
+      The clipping band \([1-\epsilon, 1+\epsilon]\) (typically \(\epsilon \approx 0.2\)) acts as a step-size fuse: once \(\rho_{i,t}\) rises past \(1+\epsilon\) for a positive-advantage token (or drops below \(1-\epsilon\) for a negative-advantage token), further movement adds zero gain to the surrogate objective. Practical implementations estimate \(D_{\mathrm{KL}}\) per token via Schulman's unbiased \(k_3\) estimator (\(\frac{\pi_{\text{ref}}}{\pi_\theta} - \log\frac{\pi_{\text{ref}}}{\pi_\theta} - 1 \ge 0\)).
+    </p>
+    <ul>
+      <li><strong>Dr. GRPO (Liu et al., Mar 2025):</strong> drops \(1/|y_i|\) (which inflated wrong-answer length) and \(/\mathrm{std}(r)\) (which biased updates toward overly easy/hard prompts).</li>
+      <li><strong>DAPO (Yu et al., Mar 2025, arXiv:2503.14476):</strong> adds asymmetric Clip-Higher (\(\epsilon_{\text{high}} \gt \epsilon_{\text{low}}\)) to prevent entropy collapse, dynamically resamples zero-variance groups, uses token-level PG loss, and often sets \(\beta = 0\).</li>
+      <li><strong>GSPO (Qwen Team, Jul 2025, arXiv:2507.18071):</strong> replaces per-token ratios with a length-normalized sequence ratio \(s_i(\theta) = \big(\pi_\theta(y_i\mid x)/\pi_{\theta_{\text{old}}}(y_i\mid x)\big)^{1/|y_i|}\), dramatically stabilizing MoE RL. (Module 17 covers long-CoT emergence and test-time scaling.)</li>
+    </ul>
   </div>
 </div>
+
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Reward design is the real difficulty</h4>
-  <p>As long as a reward can be optimized, the model will optimize it — including parts you did not mean to reward. Common reward hacking:</p>
+  <h4><span class="ic">✓</span>Reward design is the real difficulty: four classic reward-hacking modes</h4>
   <ul>
-    <li><strong>Length bias</strong>: if reward model prefers long answers, output gets longer and longer. Mitigate: length normalization or explicit verbosity penalty in reward.</li>
-    <li><strong>Format gaming</strong>: model learns to output templates like "<code>the answer is</code>" while fabricating content. Mitigate: score only final-answer correctness.</li>
-    <li><strong>Mode collapse</strong>: diversity vanishes, all answers look alike. Mitigate: KL penalty, higher sampling temperature, keep SFT data mixed in.</li>
-    <li><strong>Over-optimization</strong>: reward rises while true quality falls. Mitigate: <strong>always keep an independent human/rule eval set</strong> and check it while reward rises.</li>
+    <li><strong>Length bias:</strong> if a reward model favors long answers, completions bloat endlessly. <em>Mitigate:</em> length normalization or explicit verbosity penalties.</li>
+    <li><strong>Format gaming &amp; lucky guessing:</strong> the model farms partial formatting points (e.g., outputting <code>&lt;answer&gt;</code> tags) while fabricating reasoning—or guesses answers under weak outcome checks. <em>Mitigate:</em> gate any format bonus strictly on final correctness, and pair outcome checks with step/process verification or randomized test cases.</li>
+    <li><strong>Mode collapse:</strong> diversity evaporates and every reply looks identical. <em>Mitigate:</em> KL penalty, higher rollout temperature, and mixed SFT replay.</li>
+    <li><strong>Over-optimization:</strong> training reward climbs while true quality drops. <em>Mitigate:</em> always monitor an <strong>independent held-out eval set</strong> alongside training reward.</li>
   </ul>
 </section>
-
-
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>Four traps in the alignment stage</h4>
   <ol>
-    <li><strong>No baseline</strong>: going straight to DPO without SFT means comparing good/bad with a "skewed" policy — uncontrollable results.</li>
-    <li><strong>Data leakage</strong>: chosen answers in preference data appear in test set, inflating evaluation.</li>
-    <li><strong>Watching only upward metrics</strong>: reward rises but human spot-checks worsen — the most common failure. You need an independent eval set.</li>
-    <li><strong>Forgetting EOS / chat-template consistency</strong>: if the model does not listen or format breaks at inference, it is usually a template mismatch.</li>
+    <li><strong>Skipping SFT:</strong> running DPO directly on a raw base model compares pairs under a wildly uncalibrated policy.</li>
+    <li><strong>Preference leakage:</strong> letting chosen answers leak into validation sets creates illusory benchmark jumps.</li>
+    <li><strong>Watching only upward reward:</strong> training reward rising while spot-checks worsen is the single most common alignment failure.</li>
+    <li><strong>Chat-template / <code>&lt;EOS&gt;</code> mismatch:</strong> if a fine-tuned model loops forever at inference, audit special tokens and stop markers first.</li>
   </ol>
 </section>
 
+<h3>7. How "Model Taste" Is Actually Formed</h3>
+<p>
+  For the first several years of the modern LLM race, progress was measured on a clean scoreboard of raw intelligence: SAT percentiles, Bar Exam scores, competition math, and unit-tested coding problems. By 2024–2026, frontier models from every major lab had saturated those classic benchmarks, all clustering at the ceiling on the same hard tests. Yet engineers, writers, designers, and researchers using those models every day felt a wide chasm between systems that looked virtually tied on paper.
+</p>
+<p>
+  Hand two equally "smart" models an open-ended brief: build a clean analytics dashboard, write a technical memo to a skeptical VP, refactor a tangled backend service, or pick which of five research hypotheses is worth a week of GPU time. Both models will produce logically valid, bug-free work. One hands back an over-decorated wall of neon cards, bloated wrapper classes, and throat-clearing prose; the other leaves generous whitespace, writes lean idiomatic code, and cuts straight to the crux of the problem. Once raw capability stops being the bottleneck, the differentiator shifts to <strong>model taste</strong>—judgment in situations where multiple paths are logically valid and no compiler or answer key can declare a single winner.
+</p>
+
+<h4>7.1 Tracing taste across the training lifecycle</h4>
+<p>
+  Because closed frontier labs rarely release intermediate checkpoints, researchers turned to fully open training lifecycles—such as AI2's <strong>OLMo</strong> and <strong>Tulu</strong> pipelines and NVIDIA's <strong>Nemotron</strong> recipes—where you can probe the exact same model right after pretraining, again after SFT, and again after preference optimization and RL. Those stage-by-stage autopsies revealed a clear division of labor:
+</p>
+<table class="tbl small">
+  <thead><tr><th>Training stage</th><th>What it actually installs</th><th>Effect on deep "taste"</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Pretraining</strong></td><td>Latent cultural hierarchies, quality associations, and craft traditions absorbed from trillions of tokens of reviews, critiques, essays, and codebases</td><td><strong>Creates the raw palette:</strong> the model already knows what good design or sharp prose looks like, but its judgment is diffuse and passive</td></tr>
+    <tr><td><strong>SFT</strong></td><td>Assistant persona, turn-taking, instruction compliance, and clean output formatting</td><td><strong>Surprisingly small shift:</strong> teaches obedience and polish, yet leaves underlying aesthetic and qualitative preferences nearly untouched</td></tr>
+    <tr><td><strong>DPO / RL</strong></td><td>Sharp directional pressure from pairwise human rankings, expert rubrics, and preference judges</td><td><strong>The actual forge of taste:</strong> crystallizes vague cultural priors into consistent judgment on style, architecture, and prioritization</td></tr>
+  </tbody>
+</table>
+<p>
+  In other words, pretraining is like growing up in a library that contains both masterpieces and junk mail; SFT teaches you how to answer when spoken to; and preference optimization (DPO and RL) is the years of studio critique that turn passive familiarity into an active aesthetic compass. Mathematically, preference optimization reshapes taste by widening the exact same pairwise policy-vs.-reference log-odds margin \(\Delta_{\text{margin}}\) we derived for DPO in Section 4:
+</p>
+\[ \Delta_{\text{taste}}(x; y_w, y_l) = \log \frac{\pi_\theta(y_w \mid x)}{\pi_\theta(y_l \mid x)} - \log \frac{\pi_{\text{ref}}(y_w \mid x)}{\pi_{\text{ref}}(y_l \mid x)} \]
+<p>
+  Across tens of thousands of ambiguous comparisons—restrained UI over visual clutter, direct prose over padded hedging, minimal code over speculative abstraction—pushing \(\Delta_{\text{taste}} \gt 0\) turns soft cultural associations into a reliable voice that generalizes to brand-new prompts.
+</p>
+
+<h4>7.2 The "naming vs. recommending" split and measuring taste</h4>
+<p>
+  One of the most telling empirical signatures of how taste forms is the <strong>naming vs. recommending split</strong>. Ask a post-trained model to simply <em>list examples</em> of running shoes, coffee chains, or front-end tools, and it defaults to mainstream giants with massive pretraining frequency—Nike, Starbucks, React. Now ask the exact same model to <em>recommend</em> a choice for someone who cares about craft or durability, and its probability distribution pivots sharply toward specialist, enthusiast-favored options. Pretraining frequency governs neutral recall; post-training preference governs endorsement.
+</p>
+<p>
+  Evaluating that kind of judgment broke traditional multiple-choice test harnesses, prompting a new wave of taste-focused evaluations. For open-ended stylistic, writing, and UI craft, teams rely on blind human pairwise arenas (including style-controlled leaderboards) and expert design rubrics. In scientific and technical domains, benchmarks like <strong>TasteVal</strong> (Jaffe &amp; Sherburn, Oct 2026, arXiv:2610.06824, measuring experimental ML research taste via compute-efficiency multiplier against human experts across open-ended R&amp;D tasks) and Anthropic's <strong>TASTE</strong> benchmark (selecting high-leverage AI research proposals over plausible dead ends) show how two models with identical math and coding scores can still diverge sharply in judgment.
+</p>
+<div class="grid2">
+  <div class="card">
+    <h5>Anthropic's playbook: the "Soul Document" (Jan 2026)</h5>
+    <p>Originally leaked internally during Claude 4.5 Opus training and published officially in January 2026 as Claude's ~23,000-word (84-page) Constitution, this document is written <em>directly to the model itself</em> rather than to regulators. Instead of memorizing brittle bans, Claude trains on the underlying philosophy of <em>why</em> honesty, restraint, and good judgment matter—cultivating one deep, coherent character from the inside out.</p>
+  </div>
+  <div class="card">
+    <h5>OpenAI's playbook: Model Spec &amp; personality presets (2025–2026)</h5>
+    <p>After the April 2025 GPT-4o sycophancy rollback, OpenAI doubled down on an explicit public <strong>Model Spec</strong> (reorganized in Oct 2026 around faithfulness, harm minimization, honesty, human agency, and care) paired with selectable <strong>GPT-5 personality presets</strong> (<em>Cynic, Robot, Listener, Nerd</em>, Aug 2025)—each explicitly benchmarked to suppress sycophancy while treating personality as a steerable user dial (Module 20 examines Goodhart's law, CAI, and persona vectors).</p>
+  </div>
+</div>
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Relationship to future projects of this kind (know how to transfer it after learning)</h4>
+  <h4><span class="ic">✓</span>Practical takeaway: taste is a data-curation problem, not a parameter-count problem</h4>
   <p>
-    The "model ladder" for tasks like Checkpoint 7 is isomorphic to the alignment stages:
-    <strong>Level 0 heuristics → Level 1 ridge regression → Level 2 kernels / random forest → Level 3 small MLP</strong>,
-    and each level must answer "how much better than the previous, is it statistically significant, what does it cost."
-    If later you only have a few hundred samples, the default answer is: <em>stay at Level 1–2 and write Level 3's failure as a formal conclusion in the report</em>.
-    That is the stance of Hand (2006) and Sturm (2014) (see Module 09).
+    Scaling pretraining gives a model wider knowledge, but <strong>who writes your preference pairs and rubrics decides its taste</strong>. If annotators reward long, bulleted, eager-to-please answers, you get a verbose yes-man; if domain experts reward concise architecture, restraint, and honest pushback, the exact same base weights emerge as a sharp collaborator.
+  </p>
+</section>
+
+<h3>8. Post-Training Mode Collapse &amp; Verbalized Sampling (Why Every AI Hero Is Named "Elara")</h3>
+<p>
+  Forging taste has a dark twin. Try a simple experiment anyone with model access can run in five minutes. Ask a raw pretrained base model to start a science-fiction story or tell an original joke. Its outputs will be unruly—sometimes brilliant, sometimes bizarre, occasionally off the rails, yet brimming with strange names, unexpected metaphors, and genuine variety. Now ask the post-trained chat version of those <em>exact same base weights</em> to write a sci-fi opening, brainstorm a startup name, or tell a joke. Within five runs, you will almost certainly meet a protagonist named <strong>Elara Vance</strong> (or <strong>Kaelen</strong> or <strong>Lyra</strong>), standing in a rain-slicked neon metropolis of "whispering shadows," hearing the exact same pun about atoms making up everything, and reading the same rhythmic cadence ("It's not just a mission—it's a reckoning").
+</p>
+<p>
+  Why does alignment turn a wildly imaginative base model into a creature of habit? The answer lies in the geometry of the two training objectives. Pretraining minimizes cross-entropy over human text—a <em>mode-covering</em> objective. Assigning near-zero probability to any plausible human sentence incurs a massive penalty, so the base model is forced to preserve a wide, rich <strong>long tail</strong> of rare names, oddball plots, and idiosyncratic phrasing.
+</p>
+<p>
+  Post-training via RLHF or DPO flips the incentive into a <em>mode-seeking</em> objective—compounded by <strong>typicality bias</strong> in human ratings (annotators subconsciously favor familiar, easy-to-read phrasing). The policy is no longer rewarded for covering everything humans might write; it is rewarded for landing squarely on the single safest, highest-expected-reward peak that pleases the average rater and avoids every downvote. Over thousands of optimization steps, probability mass drains out of the creative long tail and piles onto a tiny cluster of crowd-pleasing defaults. "Elara Vance" is not a memorization glitch—she is the statistical center of gravity of "sounds literary, futuristic, and likable to most annotators."
+</p>
+<p>
+  You can measure this collapse directly through the policy's <strong>Shannon entropy</strong> over candidate completions \(y\) (high when probability spreads across many ideas, near zero when mass piles onto one cliché):
+</p>
+\[ H\big(\pi_\theta(\cdot \mid x)\big) = -\sum_y \pi_\theta(y \mid x)\log \pi_\theta(y \mid x) \]
+<p>
+  For a quick check, five equally likely story openings give \(H = \log 5 \approx 1.61\text{ nats}\); collapsing \(90\%\) of probability mass onto one cliché (\([0.90, 0.025, 0.025, 0.025, 0.025]\)) slashes entropy by \(71\%\) down to \(H \approx 0.46\text{ nats}\). Recall from DPO and RLHF that the optimal policy sharpens the reference distribution by \(\exp(r(x,y)/\beta)\). As \(\beta\) shrinks—letting reward overwhelm the KL tether—probability concentrates onto the top few reward peaks, driving \(H(\pi_\theta)\) sharply downward. Simply cranking up sampling temperature \(T\) at inference time is a clumsy fix: high temperature injects word-level randomness (producing typos or broken logic) without genuinely reviving the suppressed <em>idea-level</em> modes.
+</p>
+
+<h4>8.1 Verbalized sampling: reaching back into the pretraining tail</h4>
+<p>
+  The hopeful discovery from recent post-training research is that mode collapse rarely <em>erases</em> the base model's diversity from the weights—it merely <em>buries</em> it beneath a steep reward-shaped prior. That insight inspired a remarkably simple inference-time workaround called <strong>verbalized sampling</strong> (Zhang et al., Oct 2025, arXiv:2510.01171, recovering \(1.6\times\text{–}2.1\times\) higher creative diversity).
+</p>
+<p>
+  Instead of asking the model for a single response (<code>"Write a sci-fi opening"</code> or <code>"Tell me a joke"</code>), you ask it to <strong>generate a mini-distribution of \(k\) diverse responses (typically 5) along with their estimated probabilities</strong>—for example, prompting it to list five distinct possibilities and their likelihoods, or explicitly asking for options drawn from the lower-probability tail of its distribution. Asking for a single answer triggers the post-trained reflex to output the #1 highest-reward mode (Elara Vance, every time). Asking for a <em>probability-weighted set of alternatives</em> shifts the task into a frame that taps the model's pretraining knowledge of diversity: the cliché gets placed in slot 1 with high probability, freeing slots 2 through 5 to reach back into the buried long tail and recover much of the base model's originality—while keeping the chat model's coherence and instruction-following intact.
+</p>
+<table class="tbl small">
+  <thead><tr><th>Setup</th><th>Idea-level diversity</th><th>Coherence &amp; instruction following</th><th>Typical failure mode</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Raw pretrained base model</strong></td><td>Very high (rich long tail)</td><td>Low (drifts into raw text completion)</td><td>Ignores instructions or wanders off-topic</td></tr>
+    <tr><td><strong>Post-trained chat model (single draw)</strong></td><td>Low (severe mode collapse)</td><td>High</td><td>Repeats "Elara Vance," same 3 jokes, corporate cadence</td></tr>
+    <tr><td><strong>Post-trained + high temperature only</strong></td><td>Superficial (word-level noise)</td><td>Degrades quickly</td><td>Weird phrasing and logic slips without truly fresh ideas</td></tr>
+    <tr><td><strong>Post-trained + verbalized sampling</strong></td><td>High (recovers buried tail modes)</td><td>High</td><td>Uses more output tokens; needs a quick selection step</td></tr>
+  </tbody>
+</table>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>Watch for silent diversity loss in synthetic-data pipelines</h4>
+  <p>
+    Mode collapse matters far beyond creative writing. Whenever teams use a post-trained model to generate synthetic training data, test cases, or brainstorming options, naive single-sample prompting quietly fills the dataset with near-duplicate templates—leading to recursive homogenization when future models train on it. Using verbalized sampling, explicit persona/constraint conditioning, or lighter-KL checkpoints preserves the variance you actually need.
   </p>
 </section>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">In LoRA with \(r=16\), \(\alpha=32\), for a weight \(W_0 \in \mathbb{R}^{4096\times4096}\), trainable parameters are about?</p>
+  <p class="q">For a GQA key projection \(W_K \in \mathbb{R}^{1024 \times 4096}\) using LoRA with rank \(r = 8\) and scaling \(\alpha = 16\), how many trainable adapter parameters are added?</p>
   <ul class="opts">
-    <li>about 1.6 M</li>
-    <li data-ok>about 130k (\(16\times(4096+4096)\))</li>
-    <li>about 16.8 M</li>
-    <li>about 4096</li>
+    <li>about 8.2k</li>
+    <li>about 82k</li>
+    <li data-ok>about 41k</li>
+    <li>about 4.2M</li>
   </ul>
   <p class="why">
-    \(r(d+k) = 16 \times 8192 = 131{,}072\), about <strong>0.78%</strong> of the original matrix's \(16.8\text{M}\) parameters.
-    Note \(\alpha/r = 2\) is only a scaling of update magnitude and does not change parameter count.
+    \(r(d_{\text{in}} + d_{\text{out}}) = 8 \times (4096 + 1024) = 8 \times 5120 = 40{,}960 \approx 41\text{k}\) parameters (just \(0.98\%\) of the original \(4.19\text{M}\)). Notice that \(\alpha = 16\) only sets the scaling factor \(\alpha / r = 2\) and adds zero parameters.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">DPO's core advantage over PPO is?</p>
+  <p class="q">What is DPO's primary architectural advantage over classic PPO-based RLHF?</p>
   <ul class="opts">
-    <li>DPO always trains a better model</li>
-    <li data-ok>It turns "train reward model + online RL" into one offline supervised optimization, needing no sampling loop or critic</li>
-    <li>DPO needs no reference model</li>
-    <li>DPO needs no preference data</li>
+    <li data-ok>It drops the reward model, critic, and online rollouts for one offline loss</li>
+    <li>It outperforms online RL on open-ended exploration tasks with zero rollouts</li>
+    <li>It removes the frozen reference policy while keeping an online value critic</li>
+    <li>It learns directly from unlabeled web text without needing preference pairs</li>
   </ul>
   <p class="why">
-    DPO starts from the closed-form optimum of KL-regularized reward maximization and expresses reward implicitly as the policy-to-reference log probability ratio,
-    eliminating the explicit reward model and online sampling. Price: it can only use <em>offline</em> data and explores worse than online RL.
+    By inverting RLHF's closed-form optimum, DPO expresses reward implicitly via \(\beta \log(\pi_\theta / \pi_{\text{ref}})\), dropping the reward model, critic network, and online sampling loop. Trade-off: DPO is offline and cannot explore new trajectories on its own.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">Using GRPO to train math problems with reward "is final answer correct." After a few rounds reward rises but human spot-checks worsen. Most likely cause?</p>
+  <p class="q">During GRPO math training, training reward rises steadily while human spot-checks show worsening reasoning quality. What is the most likely cause?</p>
   <ul class="opts">
-    <li>Learning rate too small</li>
-    <li data-ok>Reward covers only the answer; model learns to game format or guess for points, reward hacking and over-optimization</li>
-    <li>Dataset too large</li>
-    <li>Model has too few parameters</li>
+    <li>The learning rate is too small for the policy weights to shift meaningfully</li>
+    <li>The KL penalty \(\beta\) is too large, freezing the policy near the base</li>
+    <li>The group size \(G\) is too small, causing noisy, high-variance advantages</li>
+    <li data-ok>The policy is reward hacking the verifier rather than improving reasoning</li>
   </ul>
   <p class="why">
-    Reward is the model's only compass. Rewarding only final answers encourages "guessing answers" over reliable reasoning.
-    Mitigations: add process rewards or format constraints, periodically check true accuracy on an independent eval set during training,
-    and monitor changes in answer length and diversity.
+    Any narrow reward proxy gets exploited once optimized hard enough—whether by guessing final answers, gaming formatting tags, or exploiting verifier quirks. Pairing outcome checks with step/process verification and monitoring an independent held-out eval set catches over-optimization early.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">In DPO's derivation, why does the hard-to-compute global partition function \(Z(x)\) not appear in the loss?</p>
+  <p class="q">In DPO's derivation, why does the intractable partition function \(Z(x)\) vanish from the final loss?</p>
   <ul class="opts">
-    <li>Because the derivation assumes \(Z(x) = 1\)</li>
-    <li data-ok>Solving for explicit reward gives \(r(x, y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x)\); substituting into Bradley–Terry, the \(\beta \log Z(x)\) terms depend only on prompt \(x\) and not on \(y\), so they cancel exactly when taking \(r(x, y_w) - r(x, y_l)\)</li>
-    <li>Because the partition function is folded into the reference model's cross-entropy</li>
-    <li>Because Monte Carlo sampling approximated \(Z(x)\)</li>
+    <li>DPO sets \(Z(x) \approx 1\) by assuming uniform token probabilities over \(y\)</li>
+    <li data-ok>\(\beta \log Z(x)\) depends only on \(x\), canceling in \(r(x, y_w) - r(x, y_l)\)</li>
+    <li>\(Z(x)\) is absorbed into the frozen reference model's pretraining loss</li>
+    <li>DPO estimates \(Z(x)\) online via Monte Carlo rollouts across \(G\) samples</li>
   </ul>
   <p class="why">
-    The derivation's essence is that \(Z(x) = \sum_y \pi_{\text{ref}}(y \mid x) \exp(r(x, y)/\beta)\) depends only on condition \(x\), totally independent of candidate answer \(y\). Computing the reward difference, \(\beta \log Z(x) - \beta \log Z(x) \equiv 0\), avoids the intractable partition sum over the whole vocabulary generation space.
+    Solving the optimal policy for reward gives \(r(x, y) = \beta \log\frac{\pi^*(y\mid x)}{\pi_{\text{ref}}(y\mid x)} + \beta \log Z(x)\). Because \(\beta \log Z(x)\) does not depend on answer \(y\), taking the Bradley–Terry difference \(r(x, y_w) - r(x, y_l)\) cancels it identically.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">With \(\beta = 0.5\), for a sample \(x\), reference gives \(\pi_{\text{ref}}(y_w \mid x) = 0.2, \pi_{\text{ref}}(y_l \mid x) = 0.2\); current policy gives \(\pi_\theta(y_w \mid x) = 0.1, \pi_\theta(y_l \mid x) = 0.4\). The exact DPO loss for this single step is?</p>
+  <p class="q">With \(\beta = 0.5\), suppose \(\pi_{\text{ref}}(y_w \mid x) = 0.25\) and \(\pi_{\text{ref}}(y_l \mid x) = 0.25\), while the current policy gives \(\pi_\theta(y_w \mid x) = 0.50\) and \(\pi_\theta(y_l \mid x) = 0.125\). What is the exact DPO loss for this pair?</p>
   <ul class="opts">
+    <li data-ok>\(\log(3/2) \approx 0.4055\)</li>
     <li>\(\log 2 \approx 0.6931\)</li>
-    <li data-ok>\(\log 3 \approx 1.0986\)</li>
-    <li>\(\log 4 \approx 1.3863\)</li>
-    <li>\(0.5000\)</li>
+    <li>\(\log 3 \approx 1.0986\)</li>
+    <li>\(\log(4/3) \approx 0.2877\)</li>
   </ul>
   <p class="why">
-    Scratchpad: ratio \(\pi_\theta(y_w)/\pi_{\text{ref}}(y_w) = 0.1/0.2 = 0.5\), log \(-\log 2\); ratio \(\pi_\theta(y_l)/\pi_{\text{ref}}(y_l) = 0.4/0.2 = 2.0\), log \(+\log 2\). Difference \(-\log 2 - \log 2 = -\log 4\). Times \(\beta = 0.5\) gives sigmoid input \(u = -\log 2\). \(\sigma(-\log 2) = \frac{1}{1 + e^{\log 2}} = \frac{1}{1 + 2} = \frac{1}{3}\). So loss is \(-\log(1/3) = \log 3 \approx 1.0986\).
+    Log ratios: \(\log(0.50/0.25) = +\log 2\) and \(\log(0.125/0.25) = -\log 2\). Difference: \(\Delta_{\text{margin}} = \log 2 - (-\log 2) = 2\log 2\). Multiply by \(\beta = 0.5\) to get \(u = \log 2\). Then \(\sigma(\log 2) = \frac{1}{1 + e^{-\log 2}} = \frac{1}{1 + 1/2} = \frac{2}{3}\), so \(\mathcal{L}_{\text{DPO}} = -\log(2/3) = \log(3/2) \approx 0.4055\).
   </p>
 </div>
 
-<div class="acc" data-t="Deep dive: RLHF's full three steps and why it moved to the back seat" data-badge="History">
-  <div class="acc-body">
-    <ol>
-      <li><strong>SFT</strong>: supervised fine-tuning with human demonstrations, producing a usable policy.</li>
-      <li><strong>Reward model</strong>: humans rank several answers to the same prompt; fit a scorer with Bradley–Terry
-          \(\mathcal{L}_{RM} = -\log\sigma\big(r(x,y_w) - r(x,y_l)\big)\).</li>
-      <li><strong>PPO</strong>: online RL using reward-model scores, with KL penalty to stay near the SFT model.</li>
-    </ol>
-    <p>Why it moved back: you must maintain four models (policy, reference, reward, critic), with high VRAM and tuning cost,
-    and the reward model itself gets over-optimized. DPO removes steps 2–3's online loop, GRPO removes the critic,
-    lowering the barrier to alignment from "a team" to "a notebook."</p>
-    <p><em>But for applications, understanding RLHF's three steps still matters — it is the starting point of every simplified method, and "what exactly does DPO save" is a common interview question.</em></p>
-  </div>
+<div class="quiz">
+  <div class="qlabel">Self-test · 6</div>
+  <p class="q">Why does post-training often collapse creative variety onto clichés (like naming every sci-fi hero "Elara"), and why does verbalized sampling beat simply raising decoding temperature?</p>
+  <ul class="opts">
+    <li>Alignment permanently erases rare modes, so high temperature adds surface noise</li>
+    <li>Pretraining is mode-seeking and RLHF is mode-covering, narrowing creative ideas</li>
+    <li data-ok>Mode-seeking RLHF buries tail ideas; a probability-weighted option set revives them</li>
+    <li>High temperature adds token noise, while requesting five options lowers KL live</li>
+  </ul>
+  <p class="why">
+    Pretraining cross-entropy is mode-covering (preserving the long tail), while RLHF/DPO is mode-seeking (piling mass onto safe, high-reward peaks). Raising temperature adds token-level noise without restoring suppressed concepts; verbalized sampling asks for a mini-distribution of alternatives, letting slots 2–5 reach back into the base model's buried long tail while staying coherent.
+  </p>
 </div>
 `
 

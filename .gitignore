@@ -10,3 +10,7 @@ Thumbs.db
 ai-course/progress.json
 ai-course/llm-crash-course-progress.json
 ai-course/*.json.tmp
+
+# Python bytecode
+__pycache__/
+*.pyc

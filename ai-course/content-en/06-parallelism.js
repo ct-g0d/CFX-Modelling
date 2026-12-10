@@ -6,473 +6,415 @@ COURSE.registerEn({
 
   title: "Parallel Training",
 
-  tags: ["Training", "Systems", "JAX"],
+  tags: ["Training", "Systems", "Distributed"],
 
   body: String.raw`
 <p class="lead">
-  Module 04 already worked out that full-parameter AdamW training of a 7B model needs about 112 GB of VRAM. One card cannot hold it,
-  so you must split "parameters, gradients, optimizer state, activations" across multiple cards — that is parallelism.
-  This module gives the division of labor and cost of four kinds of splitting, plus how to write them in JAX.
+  Full-parameter AdamW training of a 7B model requires <strong>112 GB of VRAM</strong> just for static state (16 bytes × 7B: bf16 weights, bf16 gradients, fp32 master weights, and fp32 moments)—overflowing an 80 GB A100 before a single activation arrives.
+  Scaling beyond one GPU forces you to slice data, optimizer states, weight matrices, layers, or token sequences across a cluster. This module derives the exact memory and communication algebra behind every parallelism dimension, proves why Megatron-LM needs only one All-Reduce per MLP block, shows how modern compilers express sharding declaratively as a tensor type, and explains Ring Attention for 128K+ contexts.
 </p>
-
-<section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point</h4>
-  <p>
-    <strong>One-sentence analogy</strong>: a team of people carrying a big boulder. You can split the boulder by <em>person</em> (each person carries a share, data parallelism),
-    or split it by <em>part</em> (some carry the left side, some carry the right side, tensor parallelism) — different cuts mean very different numbers of shouted cues (communication).<br />
-    <strong>The intuition this lecture builds</strong>: parallelism is not "more cards means faster," it is "put the most expensive communication on the fastest link."<br />
-    <strong>What you can answer afterwards</strong>: why does tensor parallelism usually have to stay inside one machine? What do JAX's three lines of Mesh code declare?
-  </p>
-</section>
 
 <section class="blk blk-q">
-  <h4><span class="ic">◆</span>The problem</h4>
+  <h4><span class="ic">◆</span>Why adding GPUs can actually slow you down</h4>
   <p>
-    You have 8 cards. Can you train just by cutting the model into 8 pieces? <strong>No</strong> — the cut determines communication volume,
-    and communication volume determines whether you actually speed up. In the worst case, adding cards only makes things slower.
+    Picture 8 H100 GPUs inside one server linked by <strong>450 GB/s one-way (900 GB/s bidirectional) NVLink</strong>, and 8 such servers connected across the rack over <strong>50 GB/s one-way (100 GB/s bidirectional) NDR InfiniBand</strong>—a <strong>9× bandwidth cliff</strong> plus orders-of-magnitude higher latency. On Blackwell GB200 NVL72 racks, NVLink 5 doubles per-GPU bandwidth to <strong>900 GB/s one-way (1.8 TB/s bidirectional)</strong> across 72 GPUs while 800G XDR InfiniBand / RoCEv2 doubles cross-rack links to <strong>100 GB/s one-way</strong>—preserving the exact same ~9× cliff while widening the fast domain from 8 to 72 GPUs.
+    Every way of slicing a model trades VRAM for network traffic: splitting the batch requires just one large gradient sync per step, whereas splitting weight matrices inside every layer forces 4 synchronous barriers per layer (128 synchronous activation barriers per micro-batch on a 32-layer model).
+    The golden rule of distributed training is simple: <strong>keep the highest-frequency communication inside the fastest interconnect</strong>.
   </p>
 </section>
 
-<h3>1. Four kinds of parallelism, and what each cuts</h3>
+<h3>1. Six ways to slice a Transformer, and what each costs</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> Chapter 04 computed the four big pieces of VRAM; at 70B scale, a single card cannot hold it at all.
-  <strong>What this section adds:</strong> if it does not fit, cut it — first get clear which dimension you are cutting.
-  <strong>How to read it:</strong> first memorize what data, pipeline, and tensor parallelism each cut; why communication differs so much comes in Section 2.
+  When a model outgrows one GPU, you can cut along six orthogonal dimensions—batch, sharded state, matrix width, layer depth, sequence length, or MoE experts—and each cut creates a radically different communication bill.
+</p>
+<p>
+  If the model fits on one GPU, <span class="t" data-tterm="Data parallelism (DP / DDP)" data-d="Replicating the full model on every GPU, splitting each training batch across devices, and averaging gradients once per step via All-Reduce.">Data Parallelism (DP / DDP)</span> simply hands each GPU a different slice of the batch.
+  Once static state overflows one GPU, <span class="t" data-tterm="FSDP / ZeRO" data-d="Fully Sharded Data Parallel / Zero Redundancy Optimizer: shards optimizer states, gradients, and weights across GPUs and gathers each layer's weights just before use.">FSDP / ZeRO</span> removes duplicate copies across GPUs; for truly massive models, <span class="t" data-tterm="Tensor parallelism (TP)" data-d="Splitting individual weight matrices by column or row across GPUs within one fast NVLink node, syncing activations twice per layer forward and twice backward.">Tensor Parallelism (TP)</span> slices individual matrices inside one fast node while <span class="t" data-tterm="Pipeline parallelism (PP)" data-d="Assigning consecutive Transformer layers to different nodes and passing boundary activations between stages.">Pipeline Parallelism (PP)</span> spreads layers across nodes:
 </p>
 <table class="tbl">
-  <thead><tr><th>Method</th><th>What it cuts</th><th>Communication pattern</th><th>When to use</th></tr></thead>
+  <thead><tr><th>Method</th><th>What it slices</th><th>Communication pattern</th><th>Where it belongs</th></tr></thead>
   <tbody>
-    <tr><td><strong>Data parallelism DP / DDP</strong></td><td>Does not cut the model, cuts data; each card has a full model</td><td>One gradient all-reduce per step</td><td>Default when the model fits on one card</td></tr>
-    <tr><td><strong>ZeRO / FSDP</strong></td><td>Shards parameters, gradients, optimizer state across cards; all-gather just before use</td><td>All-gather + reduce-scatter every layer</td><td>Model will not fit on one card, but intra-node bandwidth is high</td></tr>
-    <tr><td><strong>Tensor parallelism TP</strong></td><td>Cuts matrices inside one layer (by column / by row)</td><td>Two all-reduces per layer, <strong>highest frequency</strong></td><td>Within one machine's NVLink; across machines usually not worth it</td></tr>
-    <tr><td><strong>Pipeline parallelism PP</strong></td><td>Cuts by layer into several stages</td><td>Transfers activations only at stage boundaries</td><td>Across machines; price is bubbles</td></tr>
-    <tr><td>Sequence / context parallelism</td><td>Cuts the sequence dimension (including activations and KV)</td><td>Communication needed in attention</td><td>Long-context training</td></tr>
-    <tr><td>Expert parallelism EP</td><td>Different MoE experts on different cards</td><td>All-to-all (most expensive)</td><td>Very large-scale MoE</td></tr>
+    <tr><td><strong>Data parallelism (DP / DDP)</strong></td><td>Batch only; every GPU keeps a full model copy</td><td>1 gradient All-Reduce per step</td><td>Default when the model fits on one GPU</td></tr>
+    <tr><td><strong>ZeRO / FSDP</strong></td><td>Shards optimizer states, gradients, and/or weights across DP GPUs</td><td>All-Gather + Reduce-Scatter per layer</td><td>Model overflows one GPU; replaces naive DDP</td></tr>
+    <tr><td><strong>Tensor parallelism (TP)</strong></td><td>Weight matrices inside every layer (column / row cuts)</td><td>2 All-Reduces per layer forward + 2 backward (<strong>highest frequency</strong>)</td><td>Strictly inside one NVLink server; almost never across nodes</td></tr>
+    <tr><td><strong>Pipeline parallelism (PP)</strong></td><td>Consecutive Transformer layers into \(p\) stages</td><td>Point-to-point boundary activations/gradients only</td><td>Across nodes over InfiniBand; pays pipeline bubble overhead</td></tr>
+    <tr><td><strong>Context parallelism (CP)</strong></td><td>Long token sequence \(S\) (activations &amp; KV)</td><td>Ring KV passing overlapped with attention</td><td>Ultra-long context training (128K–1M+ tokens)</td></tr>
+    <tr><td><strong>Expert parallelism (EP)</strong></td><td>Distinct MoE experts placed on different GPUs</td><td>All-to-All token dispatch &amp; combine</td><td>Large Mixture-of-Experts models (Module 12)</td></tr>
   </tbody>
 </table>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Communication volume: why tensor parallelism cannot cross machines</h4>
-  <p><strong>Data parallelism</strong> needs only one gradient all-reduce per step, with volume about \(2N\) parameters (the classic ring all-reduce result):</p>
-  \[ \text{Comm}_{\text{DP}} \approx 2N \ \text{elements} \quad(\text{almost independent of the number of GPUs}) \]
-  <p><strong>Tensor parallelism</strong> communicates activations every layer, \(2L\) times, proportional to batch size:</p>
-  \[ \text{Comm}_{\text{TP}} \approx 2L \cdot B \cdot S \cdot d \ \text{elements} \]
+  <h4><span class="ic">∑</span>Communication math: why TP stays inside NVLink while DP and PP cross nodes</h4>
   <p>
-    Plug in \(L = 32\), \(B\cdot S = 10^{4}\), \(d = 4096\):
-    \(\text{Comm}_{\text{TP}} \approx 2 \times 32 \times 10^{4} \times 4096 \approx 2.6\times 10^{9}\) elements;
-    while at the same scale \(N \approx 6.4\times 10^{9}\), \(\text{Comm}_{\text{DP}} \approx 2N \approx 12.8\times 10^{9}\) elements — by total volume alone TP is actually smaller.
-    The real killer is <strong>frequency</strong>: TP does \(2L = 64\) small-packet all-reduces per step — each too small to overlap with compute, and cross-machine latency eats it alive;
-    DP does only 1 large-packet all-reduce per step, overlapping with backward compute. When \(B\cdot S\) grows to \(10^{5}\)–\(10^{6}\), TP's total volume overtakes by 2–20×.
-    That is the quantitative reason "TP must stay inside the NVLink domain, PP suits cross-machine."
+    Let total parameter count be \(\Phi\), layer count \(L\), hidden width \(d\), per-DP step batch size \(B = m \cdot b\) (across \(m\) micro-batches of size \(b\)), sequence length \(S\), and tensor-parallel degree \(t\).
   </p>
-  <p><strong>Pipeline parallelism's</strong> price is bubbles: with \(p\) stages and \(m\) micro-batches, the bubble fraction is about</p>
-  \[ \text{bubble} \approx \frac{p-1}{m+p-1} \]
-  <p>So pipeline parallelism must use enough micro-batches (gradient accumulation) to bring utilization back up.</p>
+  <p><strong>1. Data parallelism (DP):</strong> one ring All-Reduce over gradients per step sends \(2\frac{P-1}{P}\Phi \approx 2\Phi\) elements per GPU—bounded regardless of how many GPUs \(P\) you add:</p>
+  \[ \text{Comm}_{\text{DP}} \approx 2\Phi \ \text{elements / GPU / step} \]
+  <p><strong>2. Tensor parallelism (TP):</strong> every layer needs 2 All-Reduces forward (1 after attention, 1 after MLP) plus 2 All-Reduces backward \(= 4L\) synchronous barriers per micro-batch (\(4Lm\) per optimizer step, rising to \(6L\) per micro-batch under full activation recomputation; Sequence Parallelism replaces each All-Reduce with a Reduce-Scatter + All-Gather of identical total volume), moving \(2\frac{t-1}{t} \cdot B S d\) elements per GPU per layer across the step:</p>
+  \[ \text{Comm}_{\text{TP}} = 4L \cdot 2\frac{t-1}{t} \cdot B S d \ \text{elements / GPU / step} \]
+  <p>
+    Plug in \(L = 32\), \(B\cdot S = 10^{4}\) (say \(m = 1\) micro-batch), \(d = 4096\), and \(t = 8\) (\(2\frac{7}{8} = 1.75\)):
+    \(\text{Comm}_{\text{TP}} = 128 \times 1.75 \times 10^{4} \times 4096 \approx \mathbf{9.2\times 10^{9}}\) elements per GPU—already ~72% of DP's \(2\Phi \approx 12.8\times 10^{9}\) (at \(\Phi \approx 6.4\text{B}\)).
+    Worse than total volume is <strong>frequency</strong>: TP fires \(4L = 128\) blocking activation barriers per micro-batch (\(4Lm\) per step) that cannot overlap with compute, so cross-node latency destroys utilization; DP fires one big All-Reduce that overlaps cleanly with backpropagation. Raise \(B\cdot S\) to \(10^{5}\text{–}10^{6}\) and TP's volume overtakes DP by <strong>7×–70×</strong>.
+  </p>
+  <p><strong>3. Pipeline parallelism (PP) and its bubble fraction:</strong>
+    Suppose \(p\) pipeline stages process \(m\) micro-batches in sequence. The first micro-batch takes \(p - 1\) steps just to fill the pipeline before the last GPU begins working; overall, \(m\) micro-batches occupy \(m + p - 1\) time slots, leaving \(p - 1\) idle bubble slots per GPU:
+  </p>
+  \[ \text{bubble fraction} = \frac{p - 1}{m + p - 1} \]
+  <p>
+    At \(p = 8, m = 8\), bubbles waste \(7/15 \approx 46.7\%\) of cluster compute; pushing gradient accumulation to \(m = 64\) shrinks bubbles down to \(7/71 \approx 9.9\%\). Modern schedules shrink bubbles without inflating batch size: <strong>Interleaved 1F1B</strong> assigns \(v\) non-contiguous virtual stages per GPU (cutting the bubble to \(\frac{p-1}{vm+p-1}\) at \(v\times\) boundary traffic, for \(m\) a multiple of \(p\)), while <strong>Zero-Bubble PP</strong> splits backward into activation (\(B\)) and weight (\(W\)) gradients so \(W\) fills idle slots—a trick DeepSeek's <strong>DualPipe</strong> pairs with bidirectional feeding (at \(2\times\) parameter memory) to hide cross-node All-to-All.
+  </p>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Warm up with 2 cards: how much data does ring communication actually move?</h4>
-  <p>2 cards doing data parallelism: each card sends about half its gradients and receives about half, moving about \(N\) elements per card; raise cards to \(P\) and a card still moves roughly \(2N\) — it does not grow with card count. That is DP's confidence to go cross-machine.</p>
-  <p>The same 2 cards doing tensor parallelism: 2 all-reduces per layer, each moving only \(B \cdot S \cdot d\) activations; with \(L = 32\) that is 64 small packets — too small to fill cross-machine bandwidth, all spent on latency, so it must stay in NVLink; pipeline parallelism transfers activations only once at a stage boundary and is naturally cross-machine friendly.</p>
-  <p>LLM payoff: when configuring machines, count "how many communications per step" before computing totals; once 64 small packets cross machines, latency eats the speedup — saving on bandwidth is worth less than saving on topology.</p>
+  <h4><span class="ic">✓</span>2-GPU sanity check: why ring All-Reduce never explodes with cluster size</h4>
+  <p>
+    With \(P = 2\) GPUs in DP, each GPU sends \(\Phi/2\) gradient elements during Reduce-Scatter and \(\Phi/2\) during All-Gather—totaling \(\Phi\) elements sent per GPU. Scale up to \(P = 1{,}024\) GPUs and each GPU sends \(2\frac{1023}{1024}\Phi \approx 2\Phi\) elements: doubling the cluster barely budges per-GPU traffic. That bounded traffic is why DP scales cleanly across machines.
+  </p>
+  <p>
+    Practical takeaway: always count <em>synchronizations per step</em> before summing bytes—cutting communication frequency (and keeping high-frequency syncs inside NVLink) beats chasing raw link speed when latency dominates.
+  </p>
 </section>
 
-<h3>2. Scratchpad: from block matrices to Megatron-LM and 3D parallelism</h3>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>Real-world anchor: how Meta wired 16,384 H100s for Llama 3 405B (2024)</h4>
+  <p>
+    Meta's <strong>Llama 3 405B</strong> pretraining run (2024) stress-tested every rule above across <strong>16,384 H100 GPUs</strong>.
+    Its 4D layout obeyed the interconnect hierarchy to the letter: <strong>TP = 8</strong> stayed strictly inside each 8-GPU NVLink server so all 504 intra-layer activation barriers per micro-batch across its 126 layers never touched a network cable, while <strong>Context Parallelism (CP)</strong>, <strong>Pipeline Parallelism (PP = 16)</strong>, and <strong>FSDP</strong> ran across nodes over RoCEv2 (RDMA over Converged Ethernet; Meta also operated a sibling InfiniBand cluster).
+  </p>
+</section>
+
+<h3>2. Scratchpad: block matrices, collectives, ZeRO, and 3D parallelism</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know what each of the four parallelisms cuts.
-  <strong>What this section adds:</strong> write the act of "cutting" onto the matrix and see where communication differs.
-  <strong>How to read it:</strong> follow the \(4 \times 4\) block multiplication through column-cut and row-cut; the four 3D-parallel VRAM formulas are direct consequences.
+  To see why tensor parallelism needs only two forward All-Reduces per Transformer layer—and how ZeRO and 3D parallelism divide VRAM—let us write the cuts directly as block matrix algebra.
 </p>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Scratchpad A: setup and collective-operator conventions</h4>
+  <h4><span class="ic">∑</span>Scratchpad A: block-matrix rules and the five collective primitives</h4>
   <p>
-    Charles's scratchpad order: first fix the row/column rules of block matrices algebraically, then align with the set semantics of collective operators.
-    At each step write down the tensor shape and device ownership on paper to build an intuitive grasp of data splitting in distributed systems.
-  </p>
-  <p>
-    <strong>Setup 1 (block matrix multiplication):</strong>
-    let \(A \in \mathbb{R}^{m \times k}, B \in \mathbb{R}^{k \times n}\). Split \(A\) by columns into \(p\) blocks and \(B\) by rows into \(p\) blocks:
-  </p>
-  \[ A = [A_1 \mid A_2 \mid \dots \mid A_p], \qquad B = \begin{bmatrix} B_1 \\ B_2 \\ \vdots \\ B_p \end{bmatrix} \]
-  <p>
-    where \(A_i \in \mathbb{R}^{m \times k_i}, B_i \in \mathbb{R}^{k_i \times n}\) and \(\sum_{i=1}^p k_i = k\). Then the product expands as a sum of block products:
-  </p>
-  \[ AB = \sum_{i=1}^p A_i B_i = A_1 B_1 + A_2 B_2 + \dots + A_p B_p \]
-  <p>
-    If instead \(B\) is split by columns, \(B = [B_1 \mid B_2 \mid \dots \mid B_p]\), then \(AB = [AB_1 \mid AB_2 \mid \dots \mid AB_p]\).
-  </p>
-  <p>
-    <strong>Setup 2 (column partition and row partition):</strong>
-    in a neural network linear layer \(Y = XW\) (input \(X \in \mathbb{R}^{b \times d_{\text{in}}}\), weight \(W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}\)):
+    <strong>1. Block matrix multiplication:</strong> for \(A \in \mathbb{R}^{m \times k}\) and \(B \in \mathbb{R}^{k \times n}\):
   </p>
   <ul>
-    <li><strong>Column partition:</strong> cut the weight by output-channel columns \(W = [W_1 \mid W_2]\). Each card holds \(W_i \in \mathbb{R}^{d_{\text{in}} \times (d_{\text{out}}/2)}\). Input \(X\) is broadcast in full to every card, and each computes \(Y_i = X W_i\) locally. Outputs concatenate naturally into \(Y = [Y_1 \mid Y_2]\), so <strong>forward needs no cross-card communication at all</strong>.</li>
-    <li><strong>Row partition:</strong> cut the weight by input-channel rows \(W = \begin{bmatrix} W_1 \\ W_2 \end{bmatrix}\). The input is split correspondingly into column blocks \(X = [X_1 \mid X_2]\). Each card holds local input and local weight, computing a partial sum \(Y_i = X_i W_i\). The true global output requires summation: \(Y = Y_1 + Y_2\). <strong>At this point one cross-card reduction (sum reduction) is mandatory</strong>.</li>
+    <li>Split \(A\) by columns and \(B\) by rows: \(A = [A_1 \mid \dots \mid A_p],\; B = \begin{bmatrix} B_1 \\ \vdots \\ B_p \end{bmatrix} \implies AB = \sum_{i=1}^p A_i B_i\).</li>
+    <li>Split \(B\) by columns: \(B = [B_1 \mid \dots \mid B_p] \implies AB = [AB_1 \mid \dots \mid AB_p]\).</li>
   </ul>
   <p>
-    <strong>Setup 3 (collective primitives):</strong>
-    a cluster with \(P\) GPUs, each holding a shard of size \(M\):
+    <strong>2. Column vs. row partitioning of \(Y = X W\)</strong> (\(X \in \mathbb{R}^{b \times d_{\text{in}}},\; W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}\)):
+  </p>
+  <ul>
+    <li><strong>Column partition:</strong> split \(W = [W_1 \mid W_2]\). Each GPU holds full \(X\) and computes \(Y_i = X W_i\) locally. The true output is simply \(Y = [Y_1 \mid Y_2]\)—<strong>zero forward communication</strong>.</li>
+    <li><strong>Row partition:</strong> split \(W = \begin{bmatrix} W_1 \\ W_2 \end{bmatrix}\) and \(X = [X_1 \mid X_2]\). Each GPU computes a partial product \(Y_i = X_i W_i\); getting \(Y = Y_1 + Y_2\) requires <strong>one sum reduction (All-Reduce)</strong>.</li>
+  </ul>
+  <p>
+    <strong>3. Collective primitives on \(P\) GPUs</strong> operating on a tensor of total size \(M\) elements:
   </p>
   <table class="tbl small">
-    <thead><tr><th>Collective</th><th>Per-card input state</th><th>Per-card output after communication</th><th>Ring-topology data volume</th></tr></thead>
+    <thead><tr><th>Collective</th><th>Starting state per GPU</th><th>Ending state per GPU</th><th>Send volume / GPU</th></tr></thead>
     <tbody>
-      <tr><td><strong>All-Reduce</strong></td><td>Each card has a local tensor \(T_i \in \mathbb{R}^M\)</td><td>All cards get the identical sum \(\sum_{i=1}^P T_i\)</td><td>\(2 \times \frac{P-1}{P} M \approx 2M\)</td></tr>
-      <tr><td><strong>Reduce-Scatter</strong></td><td>Each card has a local tensor \(T_i \in \mathbb{R}^M\)</td><td>Card \(i\) gets only shard \((\sum_{j=1}^P T_j)_i \in \mathbb{R}^{M/P}\)</td><td>\(\frac{P-1}{P} M \approx M\)</td></tr>
-      <tr><td><strong>All-Gather</strong></td><td>Card \(i\) has a small shard \(t_i \in \mathbb{R}^{M/P}\)</td><td>All cards collect the full concatenated tensor \([t_1 \mid \dots \mid t_P] \in \mathbb{R}^M\)</td><td>\(\frac{P-1}{P} M \approx M\)</td></tr>
-      <tr><td><strong>Broadcast</strong></td><td>Only the root holds tensor \(T \in \mathbb{R}^M\)</td><td>All nodes copy a full \(T\)</td><td>\(\frac{P-1}{P} M \approx M\)</td></tr>
+      <tr><td><strong>Reduce-Scatter</strong></td><td>Full local tensor \(T_i \in \mathbb{R}^M\)</td><td>Shard \(i\) of global sum: \((\sum_j T_j)_i \in \mathbb{R}^{M/P}\)</td><td>\(\frac{P-1}{P} M \approx M\)</td></tr>
+      <tr><td><strong>All-Gather</strong></td><td>Distinct shard \(t_i \in \mathbb{R}^{M/P}\)</td><td>Full concatenated tensor \([t_1 \mid \dots \mid t_P] \in \mathbb{R}^M\)</td><td>\(\frac{P-1}{P} M \approx M\)</td></tr>
+      <tr><td><strong>All-Reduce</strong></td><td>Full local tensor \(T_i \in \mathbb{R}^M\)</td><td>Identical global sum \(\sum_{i=1}^P T_i \in \mathbb{R}^M\)</td><td>\(2\frac{P-1}{P} M \approx 2M\)</td></tr>
+      <tr><td><strong>Broadcast</strong></td><td>Root holds \(T \in \mathbb{R}^M\); others empty</td><td>All GPUs hold full \(T \in \mathbb{R}^M\)</td><td>\(M\) (pipelined ring, root/relay)</td></tr>
+      <tr><td><strong>All-to-All</strong></td><td>\(P\) chunks destined for \(P\) peers (total \(M\))</td><td>Each GPU receives its personalized slice (used in MoE EP)</td><td>\(\frac{P-1}{P} M \approx M\) (direct / switched)</td></tr>
     </tbody>
   </table>
   <p>
-    Core identity: \(\text{All-Reduce} \equiv \text{Reduce-Scatter} + \text{All-Gather}\). ZeRO-3 and FSDP's parameter sharding is exactly All-Reduce split into these two half-steps.
+    <strong>Ring All-Reduce in two lines:</strong> splitting \(T_i\) into \(P\) chunks of size \(M/P\), Reduce-Scatter performs \(P - 1\) ring hops of \(M/P\) elements (\(\frac{P-1}{P}M\) sent per GPU), and All-Gather performs \(P - 1\) more hops to share the summed chunks (\(\frac{P-1}{P}M\) sent). Hence \(\text{All-Reduce} \equiv \text{Reduce-Scatter} + \text{All-Gather} = 2\frac{P-1}{P}M\).
   </p>
 </section>
 
 <p>
-  <strong>One-sentence intuition</strong>: splitting a two-layer MLP into "column-cut layer 1 → element-wise activation → row-cut layer 2" is like two chefs each chopping and seasoning half the ingredients independently before pouring both bowls into one pot — the whole two-layer block needs only <strong>1 All-Reduce</strong> at the end (the exact trick behind NVIDIA <strong>Megatron-LM</strong> and <strong>Llama 3</strong> running TP=8 inside an 8-GPU H100 node). Expand below if you want to verify every number on a 4×4 matrix.
+  <strong>Why Megatron-LM needs only 2 forward All-Reduces per Transformer layer:</strong>
+  Think of a two-layer MLP as two chefs each chopping and seasoning half the ingredients independently before pouring both bowls into one pot. Column-cutting \(W_1\) lets the element-wise activation run locally on each GPU with zero communication, and row-cutting \(W_2\) finishes with <strong>1 All-Reduce</strong>. The exact same trick works for <strong>multi-head attention</strong>: column-shard \(W_Q, W_K, W_V\) cleanly by <em>attention heads</em> (each GPU computes its own heads' Softmax and values independently with zero communication), then row-shard the output matrix \(W_O\) for <strong>1 All-Reduce</strong>—totaling 2 forward All-Reduces per block (plus 2 in backward for the column-parallel input gradients). Verify every number on a \(4\times 4\) MLP below:
 </p>
 
 <div class="acc" data-t="Optional · Hand check: Megatron-LM tensor parallelism on a 4×4 matrix" data-badge="Optional">
   <div class="acc-body">
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Scratchpad B: Megatron-LM tensor parallelism with tiny numbers (4×4 matrix)</h4>
+  <h4><span class="ic">∑</span>Scratchpad B: Megatron-LM MLP on 2 GPUs with tiny numbers</h4>
   <p>
-    A two-layer MLP is \(Y = \sigma(X W_1) W_2\), with \(\sigma\) an element-wise activation (ReLU / GeLU).
-    Let device count \(P=2\) (GPU 0 and GPU 1), dimensions \(b=4, d=4, d_{ff}=4\).
-    The input is a \(4 \times 4\) integer matrix:
+    Take \(Y = \sigma(X W_1) W_2\) with ReLU \(\sigma(z) = \max(0, z)\), \(P = 2\) GPUs, and \(b = d = d_{ff} = 4\):
   </p>
-  \[ X = \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 2 & 0 & 1 \\ 1 & 1 & 1 & 0 \\ 0 & 0 & 2 & 1 \end{bmatrix} \]
+  \[ X = \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 2 & 0 & 1 \\ 1 & 1 & 1 & 0 \\ 0 & 0 & 2 & 1 \end{bmatrix}, \quad
+     W_1 = [W_{1,1} \mid W_{1,2}] = \left[\begin{array}{cc|cc} 1 & 0 & 0 & 2 \\ 0 & 1 & 1 & 0 \\ 1 & 0 & 0 & 1 \\ 0 & 1 & 1 & 0 \end{array}\right], \quad
+     W_2 = \begin{bmatrix} W_{2,1} \\ W_{2,2} \end{bmatrix} = \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 1 & 0 & 1 \\ \hline 1 & 1 & 0 & 0 \\ 0 & 0 & 1 & 1 \end{bmatrix} \]
+  <p><strong>Step 1 — Column-cut layer 1 (zero communication):</strong></p>
+  \[ Z_1 = X W_{1,1} = \begin{bmatrix} 2 & 0 \\ 0 & 3 \\ 2 & 1 \\ 2 & 1 \end{bmatrix} \text{ (GPU 0)}, \qquad
+     Z_2 = X W_{1,2} = \begin{bmatrix} 0 & 3 \\ 3 & 0 \\ 1 & 3 \\ 1 & 2 \end{bmatrix} \text{ (GPU 1)} \]
+  <p><strong>Step 2 — Element-wise activation commutes cleanly with column splitting (zero communication):</strong></p>
+  <p>Because ReLU acts coordinate by coordinate, \(\sigma([Z_1 \mid Z_2]) = [\sigma(Z_1) \mid \sigma(Z_2)] = [H_1 \mid H_2]\). Here all entries are nonnegative, so \(H_1 = Z_1\) and \(H_2 = Z_2\) stay local in each GPU's VRAM.</p>
+  <p><strong>Step 3 — Row-cut layer 2 partial products (zero communication):</strong></p>
+  \[ Y_1 = H_1 W_{2,1} = \begin{bmatrix} 2 & 0 & 2 & 0 \\ 0 & 3 & 0 & 3 \\ 2 & 1 & 2 & 1 \\ 2 & 1 & 2 & 1 \end{bmatrix}, \qquad
+     Y_2 = H_2 W_{2,2} = \begin{bmatrix} 0 & 0 & 3 & 3 \\ 3 & 3 & 0 & 0 \\ 1 & 1 & 3 & 3 \\ 1 & 1 & 2 & 2 \end{bmatrix} \]
+  <p><strong>Step 4 — Single All-Reduce sums the global output:</strong></p>
+  \[ Y = Y_1 + Y_2 = \begin{bmatrix} 2 & 0 & 5 & 3 \\ 3 & 6 & 0 & 3 \\ 3 & 2 & 5 & 4 \\ 3 & 2 & 4 & 3 \end{bmatrix} \]
   <p>
-    <strong>Weight-splitting plan:</strong> first layer \(W_1\) uses <strong>column partition</strong>, second layer \(W_2\) uses <strong>row partition</strong>:
-  </p>
-  \[ W_1 = [W_{1,1} \mid W_{1,2}], \qquad W_{1,1} = \begin{bmatrix} 1 & 0 \\ 0 & 1 \\ 1 & 0 \\ 0 & 1 \end{bmatrix}, \quad W_{1,2} = \begin{bmatrix} 0 & 2 \\ 1 & 0 \\ 0 & 1 \\ 1 & 0 \end{bmatrix} \]
-  \[ W_2 = \begin{bmatrix} W_{2,1} \\ W_{2,2} \end{bmatrix}, \qquad W_{2,1} = \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 1 & 0 & 1 \end{bmatrix}, \quad W_{2,2} = \begin{bmatrix} 1 & 1 & 0 & 0 \\ 0 & 0 & 1 & 1 \end{bmatrix} \]
-  <p><strong>Scratch step 1: GPU 0 and GPU 1 compute layer 1 locally in parallel (zero communication)</strong></p>
-  <p>
-    GPU 0 independently computes \(Z_1 = X W_{1,1} \in \mathbb{R}^{4 \times 2}\):
-  </p>
-  \[ Z_1 = \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 2 & 0 & 1 \\ 1 & 1 & 1 & 0 \\ 0 & 0 & 2 & 1 \end{bmatrix} \begin{bmatrix} 1 & 0 \\ 0 & 1 \\ 1 & 0 \\ 0 & 1 \end{bmatrix} = \begin{bmatrix} 1+1 & 0 \\ 0 & 2+1 \\ 1+1 & 1 \\ 2 & 1 \end{bmatrix} = \begin{bmatrix} 2 & 0 \\ 0 & 3 \\ 2 & 1 \\ 2 & 1 \end{bmatrix} \]
-  <p>
-    GPU 1 independently computes \(Z_2 = X W_{1,2} \in \mathbb{R}^{4 \times 2}\):
-  </p>
-  \[ Z_2 = \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 2 & 0 & 1 \\ 1 & 1 & 1 & 0 \\ 0 & 0 & 2 & 1 \end{bmatrix} \begin{bmatrix} 0 & 2 \\ 1 & 0 \\ 0 & 1 \\ 1 & 0 \end{bmatrix} = \begin{bmatrix} 0 & 2+1 \\ 2+1 & 0 \\ 1 & 2+1 \\ 1 & 2 \end{bmatrix} = \begin{bmatrix} 0 & 3 \\ 3 & 0 \\ 1 & 3 \\ 1 & 2 \end{bmatrix} \]
-  <p><strong>Scratch step 2: the element-wise activation passes through mathematically (the key to zero communication)</strong></p>
-  <p>
-    Take activation \(\sigma(z) = \max(0, z)\) (ReLU). Since all elements of \(Z_1, Z_2\) are nonnegative, after activation \(H_1 = \sigma(Z_1) = Z_1, H_2 = \sigma(Z_2) = Z_2\).
-    <strong>Mathematical inspection:</strong> because the activation acts element-wise, column concatenation strictly commutes with the nonlinear function:
-  </p>
-  \[ \sigma([Z_1 \mid Z_2]) = [\sigma(Z_1) \mid \sigma(Z_2)] = [H_1 \mid H_2] \]
-  <p>
-    This means: <strong>the two cards never need to gather and concatenate \(Z_1\) and \(Z_2\)</strong>; they can apply activation directly to their local intermediate tensors in their own VRAM.
-  </p>
-  <p><strong>Scratch step 3: layer 2 row-cut local matrix multiplication (zero communication)</strong></p>
-  <p>
-    GPU 0 holds \(H_1 \in \mathbb{R}^{4 \times 2}\) and row-cut weight \(W_{2,1} \in \mathbb{R}^{2 \times 4}\), computing partial product \(Y_1 = H_1 W_{2,1} \in \mathbb{R}^{4 \times 4}\) independently:
-  </p>
-  \[ Y_1 = \begin{bmatrix} 2 & 0 \\ 0 & 3 \\ 2 & 1 \\ 2 & 1 \end{bmatrix} \begin{bmatrix} 1 & 0 & 1 & 0 \\ 0 & 1 & 0 & 1 \end{bmatrix} = \begin{bmatrix} 2 & 0 & 2 & 0 \\ 0 & 3 & 0 & 3 \\ 2 & 1 & 2 & 1 \\ 2 & 1 & 2 & 1 \end{bmatrix} \]
-  <p>
-    GPU 1 holds \(H_2 \in \mathbb{R}^{4 \times 2}\) and row-cut weight \(W_{2,2} \in \mathbb{R}^{2 \times 4}\), computing partial product \(Y_2 = H_2 W_{2,2} \in \mathbb{R}^{4 \times 4}\) independently:
-  </p>
-  \[ Y_2 = \begin{bmatrix} 0 & 3 \\ 3 & 0 \\ 1 & 3 \\ 1 & 2 \end{bmatrix} \begin{bmatrix} 1 & 1 & 0 & 0 \\ 0 & 0 & 1 & 1 \end{bmatrix} = \begin{bmatrix} 0 & 0 & 3 & 3 \\ 3 & 3 & 0 & 0 \\ 1 & 1 & 3 & 3 \\ 1 & 1 & 2 & 2 \end{bmatrix} \]
-  <p><strong>Scratch step 4: a single All-Reduce aggregates the full output</strong></p>
-  <p>
-    By block matrix multiplication, the global full output is exactly the algebraic sum of the two cards' partial products:
-  </p>
-  \[ Y = H W_2 = [H_1 \mid H_2] \begin{bmatrix} W_{2,1} \\ W_{2,2} \end{bmatrix} = H_1 W_{2,1} + H_2 W_{2,2} = Y_1 + Y_2 \]
-  \[ Y = \begin{bmatrix} 2 & 0 & 2 & 0 \\ 0 & 3 & 0 & 3 \\ 2 & 1 & 2 & 1 \\ 2 & 1 & 2 & 1 \end{bmatrix} + \begin{bmatrix} 0 & 0 & 3 & 3 \\ 3 & 3 & 0 & 0 \\ 1 & 1 & 3 & 3 \\ 1 & 1 & 2 & 2 \end{bmatrix} = \begin{bmatrix} 2 & 0 & 5 & 3 \\ 3 & 6 & 0 & 3 \\ 3 & 2 & 5 & 4 \\ 3 & 2 & 4 & 3 \end{bmatrix} \]
-  <p>
-    <strong>Algebraic conclusion: why must it be "column cut + row cut"?</strong>
-    Reverse the order to "row cut + column cut": layer 1's row-cut output is \(X_1 W_{1,1} + X_2 W_{1,2}\), and since a nonlinear activation is not distributive over addition (\(\sigma(u + v) \neq \sigma(u) + \sigma(v)\)), you must force an All-Reduce before the activation; after layer 2's column cut another communication is needed, so the two-layer MLP forward would need 2 communications.
-    The <strong>"column-cut \(W_1\) \(\to\) element-wise activation \(\to\) row-cut \(W_2\)" design exploits the activation's commutativity with column concatenation, pushing all communication to the end of layer 2 so the whole MLP block needs only 1 All-Reduce</strong>.
+    <strong>Why not row-cut first, then column-cut?</strong> Because nonlinear \(\sigma\) does not distribute over addition (\(\sigma(u + v) \neq \sigma(u) + \sigma(v)\)): you would be forced to All-Reduce <em>before</em> the activation and All-Gather after layer 2—doubling synchronization barriers.
   </p>
 </section>
   </div>
 </div>
 
+<h4>2.1 The ZeRO-1 / ZeRO-2 / ZeRO-3 (FSDP) memory ladder</h4>
+<p>
+  Plain DDP keeps an identical 16-byte-per-parameter copy of weights, gradients, and AdamW states on every one of \(d_p\) data-parallel GPUs. The <strong>ZeRO</strong> family (and PyTorch <strong>FSDP2</strong> via <code>fully_shard</code> on <code>DTensor</code>, which defaults to ZeRO-3) slices away that redundancy one layer at a time:
+</p>
+<table class="tbl small">
+  <thead><tr><th>Stage</th><th>What is sharded across \(d_p\) GPUs</th><th>Static VRAM / GPU (bytes)</th><th>DP comm volume / step</th></tr></thead>
+  <tbody>
+    <tr><td><strong>DDP (baseline)</strong></td><td>Nothing (full replica per GPU)</td><td>\(16\Phi\)</td><td>\(2\Phi\) (1 All-Reduce)</td></tr>
+    <tr><td><strong>ZeRO-1</strong></td><td>AdamW optimizer states (12 bytes)</td><td>\(4\Phi + \dfrac{12\Phi}{d_p}\)</td><td>\(2\Phi\) (Reduce-Scatter grads + All-Gather updated weights)</td></tr>
+    <tr><td><strong>ZeRO-2</strong></td><td>Optimizer states + gradients (14 bytes)</td><td>\(2\Phi + \dfrac{14\Phi}{d_p}\)</td><td>\(2\Phi\) (same total volume as DDP)</td></tr>
+    <tr><td><strong>ZeRO-3 / FSDP</strong></td><td>Optimizer states + gradients + weights (all 16 bytes)</td><td>\(\dfrac{16\Phi}{d_p}\)</td><td>\(3\Phi\) (\(1.5\times\) DDP: extra All-Gather of weights in backward)</td></tr>
+  </tbody>
+</table>
+<p>
+  Across large multi-node clusters, <strong>Hybrid Sharded Data Parallel (HSDP)</strong> shards states like ZeRO-3 inside each fast NVLink domain and replicates across nodes or racks, keeping frequent weight All-Gathers off slower cross-node links.
+</p>
+
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Scratchpad C: 3D-parallel VRAM and communication algebra</h4>
+  <h4><span class="ic">∑</span>Scratchpad C: 3D-parallel VRAM and communication ledger</h4>
   <p>
-    Let total model parameters be \(\Phi\) (stored in 16-bit float, 2 bytes each), hidden dimension \(d\), layer count \(L\), sequence length \(S\), per-card micro-batch \(b\).
-    The cluster uses a 3D topology: tensor parallelism degree \(t\) (TP), pipeline degree \(p\) (PP), data parallelism degree \(d_p\) (DP), total GPUs \(N_{\text{gpu}} = t \cdot p \cdot d_p\).
+    Let total model parameters be \(\Phi\) (2 bytes in bf16), layers \(L\), hidden width \(d\), sequence length \(S\), per-GPU micro-batch \(b\), micro-batches per step \(m\), and bytes per element \(c\) (\(c = 2\) for bf16, \(c = 4\) for fp32). Arrange \(N_{\text{gpu}} = t \cdot p \cdot d_p\) GPUs with TP degree \(t\), PP degree \(p\), and DP degree \(d_p\):
   </p>
-  <p><strong>1. Per-card VRAM algebra (four terms):</strong></p>
   <ul>
-    <li><strong>Parameters:</strong> full parameters split by TP (columns/rows) and PP (layers), so per-card VRAM is:
-      \[ M_{\text{param}} = \frac{2\Phi}{t \cdot p} \quad (\text{bytes}) \]
-    </li>
-    <li><strong>Gradients:</strong> corresponding fp16/bf16 gradient VRAM in backward:
-      \[ M_{\text{grad}} = \frac{2\Phi}{t \cdot p} \quad (\text{bytes}) \]
-    </li>
-    <li><strong>Optimizer states (AdamW):</strong>
-      standard AdamW keeps fp32 master weights (4 bytes), fp32 first moment (4 bytes), fp32 second moment (4 bytes) — 12 bytes/parameter.
-      Under pure TP+PP that is \(\frac{12\Phi}{t \cdot p}\); with ZeRO-1 / FSDP optimizer-state sharding, states are spread along DP:
+    <li><strong>Weights &amp; gradients:</strong> \(M_{\text{param}} = \dfrac{2\Phi}{t \cdot p}\), \(M_{\text{grad}} = \dfrac{2\Phi}{t \cdot p}\) bytes per GPU (under pure TP + PP).</li>
+    <li><strong>AdamW optimizer states (12 bytes/param):</strong> \(\dfrac{12\Phi}{t \cdot p}\) unsharded, or with <strong>ZeRO-1</strong> optimizer-state sharding across DP:
       \[ M_{\text{opt}} = \frac{12\Phi}{t \cdot p \cdot d_p} = \frac{12\Phi}{N_{\text{gpu}}} \quad (\text{bytes}) \]
     </li>
-    <li><strong>Activation VRAM:</strong>
-      under selective activation recomputation, attention and MLP linear projections are freed and only necessary inputs kept, so per-card activation is:
-      \[ M_{\text{act}} \approx \frac{L}{p} \cdot \frac{b \cdot S \cdot d}{t} \cdot c_{\text{act}} \quad (\text{bytes}) \]
-      where \(c_{\text{act}}\) is the retained-tensor constant per layer (usually about 10–14 bytes); the \(/t\) term only holds with Sequence Parallel enabled — under plain TP activations are still fully copied.
-    </li>
+    <li><strong>Activation VRAM:</strong> for a <em>single</em> micro-batch on one stage of \(L/p\) layers, activation memory is \(\frac{L}{p} \cdot \frac{b S d}{t} \cdot c_{\text{act}}\) bytes (where the \(/t\) factor requires <strong>Sequence Parallelism</strong>—sharding LayerNorm/Dropout activations along \(S\) inside a TP group, replacing each All-Reduce with an All-Gather + Reduce-Scatter of identical total volume—and Megatron-LM's per-layer constant is \(c_{\text{act}} \approx 34\) bytes for a 2-matrix MLP under selective recomputation, slightly higher for 3-matrix SwiGLU, or \(\approx 2\) bytes under full layer-input checkpointing). Crucially, under 1F1B pipeline scheduling, Stage 0 must keep up to \(p\) <strong>in-flight micro-batches</strong> simultaneously, making peak Stage-0 activation memory \(p \cdot \frac{L}{p} = L\) layers' worth: PP does <em>not</em> shrink peak activation memory on the first stage.</li>
   </ul>
-  <p><strong>2. Communication algebra and topology-mapping principle:</strong></p>
-  <p>Unit convention: \(\Phi\) is total parameter count (as in \(M_{\text{param}}\) above), \(c\) is bytes per element (bf16 \(c = 2\), fp32 \(c = 4\)); all byte counts below are written as element count \(\times\, c\), never mixed with bare numbers.</p>
   <table class="tbl small">
-    <thead><tr><th>Parallelism dimension</th><th>Communication frequency per step</th><th>Per-card per-step communication algebra</th><th>Hardware mapping requirement and reason</th></tr></thead>
+    <thead><tr><th>Dimension</th><th>Frequency per step</th><th>Per-GPU per-step volume (bytes)</th><th>Hardware mapping</th></tr></thead>
     <tbody>
-      <tr><td><strong>TP (tensor)</strong></td><td>2 times per layer (\(2L\) All-Reduces, forward count; doubled including backward)</td><td>\(2L \cdot 2 \frac{t-1}{t} \cdot b S d \times c\) bytes</td><td><strong>Must stay inside one machine's NVLink domain (900 GB/s)</strong>. Cross-machine over IB (50 GB/s) makes per-step communication over 5× the compute time.</td></tr>
-      <tr><td><strong>PP (pipeline)</strong></td><td>Only boundary activations and gradients at stage boundaries, 1 forward + 1 backward per micro-batch</td><td>\(2 \cdot m \cdot b S d \times c\) bytes (\(m\) = micro-batch count)</td><td><strong>Suits cross-machine (InfiniBand)</strong>. Volume is tiny, only one layer's output, but you must increase \(m\) to shrink the bubble rate \(\frac{p-1}{m+p-1}\).</td></tr>
-      <tr><td><strong>DP (data)</strong></td><td>One gradient All-Reduce at the end of each backward step</td><td>\(2 \frac{d_p-1}{d_p} \cdot \frac{c\,\Phi}{t \cdot p}\) bytes</td><td><strong>Suits cross-node / between racks</strong>. Volume depends only on parameter count, not context length \(S\), and can fully overlap with backward compute.</td></tr>
+      <tr><td><strong>TP</strong></td><td>\(4m\frac{L}{p}\) collectives (\(6m\frac{L}{p}\) with full recompute)</td><td>\(\big(4\frac{L}{p} \cdot m\big)\)<br />\(\times\; 2\frac{t-1}{t} \cdot b S d \times c\)</td><td><strong>Strictly inside one NVLink server (450 GB/s one-way)</strong>; crossing 50 GB/s IB stalls training behind latency.</td></tr>
+      <tr><td><strong>PP</strong></td><td>\(2m\) boundary transfers (\(m\) fwd + \(m\) bwd; halved on Stages \(0\) and \(p-1\))</td><td>\(2m \cdot \frac{b S d}{t} \times c\) (with SP; \(2m \cdot b S d \times c\) without SP)</td><td><strong>Cross-node over InfiniBand</strong>; tiny volume, but requires large \(m\) to shrink bubble \(\frac{p-1}{m+p-1}\).</td></tr>
+      <tr><td><strong>DP</strong></td><td>1 gradient sync per step (over local shard \(\Phi / (t p)\))</td><td>\(2\frac{d_p-1}{d_p} \cdot \frac{c\,\Phi}{t \cdot p}\) (\(3\frac{d_p-1}{d_p}\) under ZeRO-3 / FSDP)</td><td><strong>Cross-node / cross-rack</strong>; independent of context \(S\) and overlaps cleanly with backward compute.</td></tr>
     </tbody>
   </table>
 </section>
 
 <h3>3. Selection order (follow this order; do not skip)</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you have computed the communication volume of each cut.
-  <strong>What this section adds:</strong> turn the choice into an ordered checklist.
-  <strong>How to read it:</strong> short, but this is the page to copy from this chapter; get the order wrong and all later tuning is wasted.
+  Always pick the simplest parallelism strategy that fits in VRAM—every extra dimension adds synchronization overhead or pipeline bubbles.
 </p>
 <div class="flow">
-  <div class="nd hi">1. Fits on one card?</div><div class="ar">→</div>
-  <div class="nd">DDP + gradient accumulation</div><div class="ar">→</div>
-  <div class="nd hi">2. Does not fit?</div><div class="ar">→</div>
-  <div class="nd">FSDP / ZeRO-3</div><div class="ar">→</div>
-  <div class="nd hi">3. Still not enough?</div><div class="ar">→</div>
-  <div class="nd">TP (in-node) + PP (cross-node)</div>
+  <div class="nd hi">1. Fits 1 GPU?</div><div class="ar">→</div>
+  <div class="nd">DDP + accum</div><div class="ar">→</div>
+  <div class="nd hi">2. Overflows 1 GPU?</div><div class="ar">→</div>
+  <div class="nd">FSDP2 / HSDP</div><div class="ar">→</div>
+  <div class="nd hi">3. Layer OOM / IB stall?</div><div class="ar">→</div>
+  <div class="nd">TP + PP</div>
 </div>
 <p>
-  The practical combination is usually: <strong>TP=8 (in-node) × PP=2–8 (cross-node) × DP = the rest</strong>.
-  For an individual researcher, usually only the first two levels are available (single-card LoRA, or a small FSDP model on a cloud instance) —
-  <em>knowing the later levels is for reading big labs' training reports, not for reproducing them yourself.</em>
+  For smaller 7B–32B models on modern 80 GB GPUs, pure <strong>FSDP2 / ZeRO-3</strong> (or HSDP across nodes) usually wins without ever touching TP or PP. For massive 70B–405B runs—where a single unsharded layer overflows VRAM or cross-node weight All-Gathers stall—the classic cluster recipe is <strong>TP = 8 (in-node) × PP = 2–16 (cross-node) × DP / FSDP = the rest</strong>.
 </p>
 
-<h3>4. Writing it in JAX: putting the cut into the "type"</h3>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild: 466 interruptions in 54 days (Llama 3, 2024) &amp; DualPipe on H800s (DeepSeek-V3, Dec 2024)</h4>
+  <p>
+    <strong>Surviving constant hardware faults at 16,384 GPUs:</strong> During a 54-day snapshot of <strong>Llama 3 405B</strong>, Meta logged <strong>466 job interruptions</strong>—<strong>419 of them unexpected</strong>, roughly <strong>one crash every three hours</strong>.
+    <strong>148 (~35%)</strong> came from faulty GPUs, <strong>72 (~17%)</strong> from HBM3 (High Bandwidth Memory) faults, and the rest from network links, NVLink, software, and host servers.
+    Instead of bleeding half the run to manual restarts, Meta's self-healing scheduler automatically isolated sick nodes, swapped in healthy spares, and resumed training with <strong>over 90% effective uptime</strong>—only <strong>3</strong> of the 419 unexpected failures needed major human intervention.
+  </p>
+  <p>
+    <strong>Rewriting the pipeline when bandwidth gets cut:</strong> In December 2024, <strong>DeepSeek-V3</strong> trained on export-controlled <strong>H800 GPUs</strong> carrying roughly half the NVLink bandwidth of H100s, threatening to stall cross-node Expert Parallelism behind All-to-All traffic.
+    DeepSeek answered with <strong>DualPipe</strong>—feeding micro-batches from <em>both ends</em> of the pipeline simultaneously (trading \(2\times\) parameter memory per stage) so forward and backward compute overlapped almost completely with cross-node All-to-All transfers.
+    At frontier scale, parallelism is not just dividing VRAM; it is engineering around hardware failures and interconnect ceilings.
+  </p>
+</section>
+
+<h3>4. Declarative SPMD sharding: putting the cut into the tensor type</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you can now pick a parallelism strategy, but have not seen what it looks like in code.
-  <strong>What this section adds:</strong> a different way of writing — make the split part of the array type.
-  <strong>How to read it:</strong> just follow the two words <code>Mesh</code> and <code>PartitionSpec</code>; if you are not using JAX now, skip this section.
+  Writing explicit All-Reduce and All-Gather calls by hand across 3D meshes is notoriously brittle. Modern compiler-driven systems let you declare <em>how each tensor axis maps onto a grid of devices</em> and automatically insert every collective.
 </p>
 <p>
-  The philosophical difference between JAX and PyTorch is clearest in parallelism. PyTorch needs explicit insertion of collectives (or an FSDP wrapper class),
-  while JAX <strong>declares sharding as part of the array type</strong>, and the XLA compiler inserts communication automatically (GSPMD).
+  In imperative distributed code, you manually wrap layers and call communication collectives. By contrast, <strong>SPMD (Single Program, Multiple Data)</strong> sharding—pioneered in JAX's XLA/GSPMD compiler and mirrored in PyTorch's <code>DTensor</code>—treats sharding as part of each tensor's type. You define a logical 2D device grid (a <code>Mesh</code>) with axes <code>('data', 'model')</code> and tag every tensor with a <code>PartitionSpec</code> matching its dimensions one-to-one (where <code>None</code> means "keep whole / replicated"):
 </p>
-<p>
-  In frameworks like JAX and PyTorch DTensor, the essence of multi-card splitting takes two lines to state:
-</p>
-<p>\[ \text{Mesh}(\mathcal{D}_{\text{data}}, \mathcal{D}_{\text{model}}): \quad X \in \mathbb{R}^{B \times T \times d} \xrightarrow{\text{Sharding}} \{X^{(k)} \in \mathbb{R}^{\frac{B}{N_d} \times T \times d}\}_{k=1}^{N_d} \]</p>
-<p>
-  <strong>Line-by-line algebra</strong>: <code>PartitionSpec('data', None, None)</code> declares the tensor's physical sharding spec — the three elements map one-to-one to the three dimensions of this 3D tensor: the batch axis is cut along the device grid's <code>data</code> axis and distributed to cards, while sequence axis and feature/hidden axis stay whole and uncut; <code>jax.device_put</code> handles the memory mapping and device broadcast over the high-speed bus, so the developer never writes network sockets by hand.
-</p>
-<p>
-  For the same model, switching to "8-way pure data parallelism" only requires changing <code>mesh</code> to <code>(8, 1)</code>,
-  which is exactly what the tutorial means by: <em>JAX turns switching between sharding strategies into a one-line change</em>.
-</p>
+<pre><code># JAX (Mesh + NamedSharding)
+mesh = Mesh(np.array(devices).reshape(4, 2), ('data', 'model'))      # 8 GPUs: 4-way DP x 2-way TP
+X_sharding = NamedSharding(mesh, PartitionSpec('data', None, None))  # split batch B; keep S, d whole
+W_sharding = NamedSharding(mesh, PartitionSpec(None, 'model'))       # column-split weight matrix W
 
-<h3>5. JAX ecosystem quick reference (vs PyTorch)</h3>
-<table class="tbl small">
-  <thead><tr><th>Feature</th><th>PyTorch</th><th>JAX</th></tr></thead>
-  <tbody>
-    <tr><td>Automatic differentiation</td><td><code>loss.backward()</code></td><td><code>jax.grad</code> / <code>nnx.value_and_grad</code></td></tr>
-    <tr><td>Compilation and fusion</td><td><code>torch.compile</code></td><td><code>jax.jit</code> (XLA)</td></tr>
-    <tr><td>Model definition</td><td><code>nn.Module</code></td><td>Flax NNX <code>nnx.Module</code></td></tr>
-    <tr><td>Optimizer</td><td><code>torch.optim.AdamW</code></td><td>Optax <code>optax.adamw</code> (functional)</td></tr>
-    <tr><td>Data pipeline</td><td><code>DataLoader</code></td><td>Grain (<code>grain.python</code>)</td></tr>
-    <tr><td>Checkpoints</td><td><code>torch.save</code> / safetensors</td><td>Orbax</td></tr>
-    <tr><td>Parallelism</td><td>DDP / FSDP / hand-written TP</td><td>Mesh + PartitionSpec (compiler inserts communication)</td></tr>
-    <tr><td>Recomputation</td><td><code>torch.utils.checkpoint</code></td><td><code>jax.checkpoint</code> / <code>nnx.remat</code></td></tr>
-    <tr><td>Hardware focus</td><td>NVIDIA GPU</td><td>Both TPU and GPU are natural</td></tr>
-  </tbody>
-</table>
+# PyTorch 2.x (DeviceMesh + DTensor)
+mesh = init_device_mesh('cuda', (4, 2), mesh_dim_names=('data', 'model'))
+X_dt = distribute_tensor(X, mesh, [Shard(0), Replicate()])           # split batch B; keep S, d whole
+W_dt = distribute_tensor(W, mesh, [Replicate(), Shard(1)])           # column-split weight matrix W</code></pre>
 <p>
-  Recommended path: <a href="https://docs.jaxstack.ai/en/latest/JAX_for_LLM_pretraining.html" target="_blank" rel="noopener">JAX AI Stack's "Train a miniGPT language model with JAX"</a>
-  is the only external tutorial in this course you should run line by line. It uses TinyStories data, Tiktoken tokenization, Grain loading,
-  and does 4×2 mixed parallelism on an 8-card TPU instance. <strong>Note a real constraint: as of October 2025, the free cloud tier offers only a single-core TPU v5e-1, which cannot use SPMD multi-device parallelism</strong> —
-  to experience multiple devices on a cloud instance you need a higher-tier runtime or switch to another cloud platform.
+  Notice the power of that abstraction: the batch axis of activation tensor \(X \in \mathbb{R}^{B \times S \times d}\) maps onto <code>'data'</code> while \(S\) and \(d\) stay whole, and the output columns of weight matrix \(W\) map onto <code>'model'</code>. When the compiler sees \(X W\) followed by a row-sharded second layer <code>PartitionSpec('model', None)</code>, it infers the exact Megatron-LM All-Reduce automatically. Want to switch the entire 8-GPU run from 4×2 hybrid parallelism to 8-way pure data parallelism? Change a single shape—<code>(4, 2)</code> to <code>(8, 1)</code>—without rewriting a single layer of model math.
 </p>
 
 <section class="blk blk-warn">
-  <h4><span class="ic">⚠</span>OOM troubleshooting checklist (try in order)</h4>
+  <h4><span class="ic">⚠</span>Out-of-Memory (OOM) troubleshooting checklist (try in order)</h4>
   <ol>
-    <li>First reduce <strong>batch size × sequence length</strong> (a linear factor for activations, most effective).</li>
-    <li>Turn on <strong>activation recomputation</strong> (saves 60%–80% activation VRAM, costs about 30% compute).</li>
-    <li>Turn on <strong>gradient accumulation</strong>: reach the same global batch with a smaller micro-batch.</li>
-    <li>Switch <strong>optimizer</strong>: 8-bit Adam / Adafactor can cut optimizer moments from 8 bytes/parameter (first and second, excluding master weights) to 2 bytes (including fp32 master weights, from 12 bytes down to about 6).</li>
-    <li>Move to <strong>FSDP / ZeRO-3</strong>, or LoRA/QLoRA (do not train most parameters).</li>
-    <li>Still stuck? <em>The model is too big — use a smaller one.</em> Validating the method below 1B beats struggling with 7B.</li>
+    <li>Shrink <strong>micro-batch size \(b\) × sequence length \(S\)</strong> (activations scale linearly with \(b \cdot S\)).</li>
+    <li>Enable <strong>activation recomputation (checkpointing)</strong> (cuts activation VRAM 60%–80% for ~30% extra compute).</li>
+    <li>Use <strong>gradient accumulation</strong> to keep the same global batch with smaller micro-batches.</li>
+    <li>Compress <strong>optimizer states</strong> (8-bit AdamW shrinks moments from 8 bytes/param to ~2 bytes—~6 bytes total with fp32 master weights—while factored Adafactor drops second-moment overhead near zero).</li>
+    <li>Enable <strong>FSDP / ZeRO-3</strong>, or switch to parameter-efficient <strong>LoRA / QLoRA</strong> (Module 07).</li>
+    <li>Still out of memory? <em>Scale down the model</em>—validating your method cleanly below 1B beats fighting OOMs on 7B.</li>
   </ol>
 </section>
 
-<h3>6. Parallel solution for ultra-long context: Ring Attention and context parallelism (CP)</h3>
+<h3>5. Ultra-long context: Ring Attention and Context Parallelism (CP)</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the four earlier parallelisms (DP/TP/PP/ZeRO) cut samples, weights, and layers.
-  <strong>What this section adds:</strong> when <strong>a single sequence's length \(L\) grows to 128K or even 1M tokens</strong> and even one sample's activations and KV will not fit on a card, you must cut along the sequence dimension — that is context parallelism (CP) and Ring Attention.
-  <strong>How to read it:</strong> remember the two gears "ring conveyor hides communication + online Softmax allows out-of-order merging," then look at the causal mask's Zig-Zag balancing, and you will fully understand how million-token context is trained.
+  DP, TP, PP, and ZeRO slice batches, weights, and layers—but when a single training document stretches to 128K or 1M tokens, even one sample's activations and KV states blow past a single GPU's VRAM.
 </p>
 <p>
-  <strong>Real-world anchors</strong>: <strong>Llama 3.1 405B</strong> used <strong>Context Parallelism (CP = 16)</strong> for its 128K long-context phase, and <strong>Gemini 1.5 Pro</strong> pushed context to 1–2 million tokens. The core underlying principle is <span class="t" data-tterm="Ring Attention" data-d="Split a long sequence across P cards forming a logical ring; each card keeps its own Query block and passes Key/Value blocks around like a conveyor belt, merging incrementally with online Softmax so communication fully overlaps compute.">Ring Attention</span>, proposed by UC Berkeley (Liu et al., 2023).
+  To train at 128K–2M context lengths, labs shard the sequence itself across GPUs via <span class="t" data-tterm="Context parallelism (CP)" data-d="Splitting a single long token sequence across multiple GPUs so each device holds only a fraction of activations and KV states.">Context Parallelism (CP)</span>—used at <strong>CP = 16</strong> in Llama 3.1 405B's 128K phase, pioneered at 1–2M tokens in Gemini 1.5 Pro (2024), and scaled across multi-million-token 2025–2026 models. Its workhorse algorithm is <span class="t" data-tterm="Ring Attention" data-d="Arranges CP GPUs in a logical ring, passing Key/Value chunks asynchronously while overlapping FlashAttention compute and merging exact outputs via online Softmax.">Ring Attention</span> (Liu et al., UC Berkeley, 2023).
 </p>
 
 <section class="blk blk-q">
-  <h4><span class="ic">◆</span>Aha moment: why not Gather everyone's KV and compute? What is clever about the "ring conveyor"?</h4>
+  <h4><span class="ic">◆</span>Aha moment: why not All-Gather everyone's KV? How the "ring conveyor" works</h4>
   <p>
-    Suppose sequence length \(L = 128\text{K}\) split across \(P = 8\) cards, each holding \(c = L/P = 16\text{K}\) tokens' \((Q_i, K_i, V_i)\).
-    To compute attention, on GPU \(i\), \(Q_i\) must do inner products with all \(K_0, \dots, K_7\) of the full sequence.
-    If you clumsily run <code>All-Gather</code> first to assemble all 8 cards' KV, each card instantly needs to store the full 128K KV again and VRAM explodes — the split was wasted!
+    Suppose sequence length \(S = 128\text{K}\) is split across \(P = 8\) GPUs, each holding a chunk of \(S_{\text{blk}} = S/P = 16\text{K}\) tokens' \((Q_i, K_i, V_i)\).
+    To compute full attention, GPU \(i\)'s queries \(Q_i\) must attend against all \(K_0, \dots, K_7\). If you naively run <code>All-Gather</code> to assemble all 128K of KV on every GPU, VRAM explodes right back to full-sequence size.
   </p>
-  <p>
-    <strong>Ring Attention's two genius gears mesh together</strong>:
-  </p>
+  <p><strong>Ring Attention solves this with two meshing gears:</strong></p>
   <ol>
-    <li><strong>Gear 1 (ring conveyor, compute hides communication)</strong>: logically connect the 8 cards in a ring. At step \(r\), GPU \(i\) <strong>simultaneously</strong> runs FlashAttention with its fixed local \(Q_i\) and the current \((K_{\text{cur}}, V_{\text{cur}})\), <strong>and asynchronously</strong> sends the current \((K_{\text{cur}}, V_{\text{cur}})\) to the next card \((i+1)\bmod P\) while receiving the next block from the previous card \((i-1)\bmod P\). After \(P\) steps around the ring, each card stores only <strong>2 small blocks (current + prefetch buffer)</strong>, yet has seen all 128K of KV!</li>
-    <li><strong>Gear 2 (online Softmax associativity)</strong>: Module 03's FlashAttention proved that by maintaining the current block's maximum \(m_i\) and exponential normalization denominator \(\ell_i\), local attention results can be merged incrementally by exact algebraic formulas regardless of which KV block you see first — mathematically <strong>bit-equivalent</strong> to computing globally in one pass (error only floating-point rounding)!</li>
+    <li><strong>Gear 1 (ring conveyor — compute hides communication):</strong> wire the \(P\) GPUs in a logical ring. At step \(r\), GPU \(i\) runs FlashAttention between its fixed local \(Q_i\) and the current \((K_{\text{cur}}, V_{\text{cur}})\) block <em>while asynchronously sending</em> that block to GPU \((i+1)\bmod P\) and prefetching the next block from GPU \((i-1)\bmod P\). After \(P\) steps, every GPU has seen all 128K of KV while storing only <strong>2 small blocks</strong> (current + prefetch buffer) at once.</li>
+    <li><strong>Gear 2 (online Softmax associativity):</strong> Module 03's FlashAttention showed that tracking each query row's running maximum \(m_i\) and denominator \(\ell_i\) lets blocks merge incrementally in any order—<strong>mathematically exact</strong> in real arithmetic (differing from a single global pass only by tiny floating-point rounding).</li>
   </ol>
 </section>
 
 <div class="flow">
-  <div class="nd hi">GPU 0: keep \(Q_0\)<br/>compute \((Q_0, K_0, V_0)\)</div>
+  <div class="nd hi">GPU 0: hold \(Q_0\)<br/>compute \((Q_0, K_0, V_0)\)</div>
   <div class="ar">pass KV →</div>
-  <div class="nd">GPU 1: keep \(Q_1\)<br/>compute \((Q_1, K_1, V_1)\)</div>
+  <div class="nd">GPU 1: hold \(Q_1\)<br/>compute \((Q_1, K_1, V_1)\)</div>
   <div class="ar">pass KV →</div>
-  <div class="nd">… \(P\) steps around the ring …</div>
+  <div class="nd">… \(P\) ring hops …</div>
   <div class="ar">pass KV →</div>
-  <div class="nd">Async-prefetch next KV each step<br/>exact online Softmax merge</div>
+  <div class="nd">Async-prefetch next KV<br/>exact online Softmax merge</div>
 </div>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Hand-computing the communication-hiding threshold: how big must block length \(c\) be for communication time to vanish?</h4>
+  <h4><span class="ic">∑</span>The communication-hiding threshold: when does KV transfer time vanish?</h4>
   <p>
-    At each step around the ring, one GPU completes a \(c \times c\) self-attention block (forward \(QK^\top\) and \(PV\) together about \(4 c^2 d\) FLOPs) while sending one \((K_{\text{block}}, V_{\text{block}})\) over the interconnect (\(2 c d\) bf16 elements, i.e. \(4 c d\) bytes):
+    In one ring step of an unmasked \(S_{\text{blk}} \times S_{\text{blk}}\) attention block, forward \(QK^\top\) and \(PV\) require \(4 S_{\text{blk}}^2 d\) FLOPs, while sending \((K_{\text{blk}}, V_{\text{blk}})\) in bf16 moves \(2 S_{\text{blk}} d\) elements \(= 4 S_{\text{blk}} d\) bytes. Letting \(R_{\text{eff}}\) be effective GPU throughput (FLOP/s) and \(B_{\text{net}}\) be one-way link bandwidth (bytes/s):
   </p>
-  \[ t_{\text{comp}} = \frac{4 c^2 d}{R_{\text{eff}}}, \qquad t_{\text{comm}} = \frac{4 c d}{B_{\text{net}}} \]
+  \[ t_{\text{comp}} = \frac{4 S_{\text{blk}}^2 d}{R_{\text{eff}}}, \qquad t_{\text{comm}} = \frac{4 S_{\text{blk}} d}{B_{\text{net}}} \]
+  <p>Communication disappears completely behind compute whenever \(t_{\text{comp}} \ge t_{\text{comm}}\); canceling \(4 S_{\text{blk}} d\) leaves a clean threshold:</p>
+  \[ S_{\text{blk}} \;\ge\; \frac{R_{\text{eff}}}{B_{\text{net}}} \]
   <p>
-    For communication to hide completely behind compute (\(t_{\text{comp}} \ge t_{\text{comm}}\)), cancel \(4 c d\) on both sides and get an extremely clean critical inequality:
-  </p>
-  \[ c \;\ge\; \frac{R_{\text{eff}}}{B_{\text{net}}} \]
-  <p>
-    <strong>Plug in real H100 hardware (NVLink one-way about 450 GB/s, bf16 effective compute about 500 TFLOPs/s)</strong>:
-  </p>
-  \[ c \;\ge\; \frac{5 \times 10^{14}\text{ FLOP/s}}{4.5 \times 10^{11}\text{ B/s}} \approx 1111\text{ tokens} \]
-  <p>
-    <strong>Aha conclusion</strong>: as long as each card's sequence slice \(c \ge 1111\) (say 128K split over 8 cards, each \(c = 16384 \gg 1111\)), <strong>compute grows quadratically \(O(c^2)\) while communication grows only linearly \(O(c)\)</strong> — the longer the sequence, the easier Ring Attention hides communication!
+    <strong>Plug in an H100</strong> (\(R_{\text{eff}} \approx 500\text{ TFLOP/s} = 5\times 10^{14}\text{ FLOP/s}\)):
+    over one-way NVLink (\(B_{\text{net}} = 450\text{ GB/s}\)), \(S_{\text{blk}} \ge 5\times 10^{14} / (4.5\times 10^{11}) \approx \mathbf{1{,}111\text{ tokens}}\) (or \(\approx 2{,}222\) under causal masking, where causal masking halves active compute FLOPs while KV still circulates).
+    Even <strong>across nodes</strong> over 50 GB/s InfiniBand, the unmasked MHA threshold is \(10{,}000\) tokens—and although causal masking doubles that to \(20{,}000\) (above \(S_{\text{blk}} = 16{,}384\) on a 128K sequence), 8:1 or 16:1 GQA shrinks KV transfers by \(8\times\text{–}16\times\) down to \(2{,}500\text{–}1{,}250\) tokens, hiding cross-node links with room to spare. Because compute grows as \(O(S_{\text{blk}}^2)\) while KV transfer grows only as \(O(S_{\text{blk}})\), <strong>the longer the sequence, the easier Ring Attention hides the network</strong>.
   </p>
 </section>
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>The causal-mask trap and Zig-Zag (snake) load balancing</h4>
   <p>
-    If you place the first 1/8 of the sentence on GPU 0 and the last 1/8 on GPU 7 in order, the autoregressive causal mask (can only see earlier tokens) makes GPU 0's attention matrix almost empty, with only <strong>\(1/15\)</strong> of GPU 7's compute — 7 cards sit idle waiting for GPU 7!
+    If you assign the first \(1/8\) of the sequence to GPU 0 and the last \(1/8\) to GPU 7 sequentially, the causal lower-triangular mask leaves GPU 0 with only \(\frac{1}{2} S_{\text{blk}}^2\) of unmasked area versus GPU 7's \(7.5 S_{\text{blk}}^2\)—meaning GPU 0 does just <strong>\(1/15\)</strong> of GPU 7's work while 7 GPUs sit idle waiting on GPU 7.
   </p>
   <p>
-    <strong>Real engineering fix (Zig-Zag Ring Attention, standard in Llama 3.1)</strong>: cut the sequence into \(2P\) blocks and pair first with last for each card — for \(P=4\) (8 blocks \(0..7\)), GPU 0 takes <code>(block 0, block 7)</code>, GPU 1 takes <code>(block 1, block 6)</code>, GPU 2 takes <code>(block 2, block 5)</code>, GPU 3 takes <code>(block 3, block 4)</code>.
-    Each pair's average position is exactly \(3.5\), so every card's effective lower-triangular compute area is <strong>strictly equal</strong> and load imbalance instantly vanishes!
+    <strong>Zig-Zag Ring Attention (standard in Llama 3.1):</strong> slice the sequence into \(2P\) chunks and pair the front with the back on every GPU. For \(P = 4\) (chunks \(0..7\)), GPU 0 takes <code>(0, 7)</code>, GPU 1 takes <code>(1, 6)</code>, GPU 2 takes <code>(2, 5)</code>, and GPU 3 takes <code>(3, 4)</code>. Each pair's lower-triangular compute area sums to the exact same value—eliminating the straggler bottleneck completely.
   </p>
 </section>
 
+<p>
+  Inside an NVLink domain, <strong>DeepSpeed-Ulysses</strong> offers a complementary alternative: it transposes sequence shards into head shards via All-to-All so each GPU runs standard FlashAttention on a subset of heads with zero causal load imbalance, scaling cleanly up to \(P \le h_{kv}\) KV heads. Production long-context stacks therefore pair Ulysses in-node with Ring Attention cross-node (<strong>USP, Unified Sequence Parallelism</strong>).
+</p>
+
+<div class="acc" data-t="Optional · Engineering recipe: wiring 64 A100 80 GB GPUs for a 70B model" data-badge="Engineering">
+  <div class="acc-body">
+    <p>Consider training a <strong>70B model</strong> (static state \(16 \times 70\text{B} = 1{,}120\text{ GB}\), overflowing a single 8×80 GB = 640 GB node) on 64 A100 80 GB GPUs (8 GPUs/node over NVLink, InfiniBand across nodes):</p>
+    <table class="tbl small">
+      <thead><tr><th>Dimension</th><th>Setting</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><strong>TP</strong></td><td>8</td><td>Fills one 8-GPU NVLink node so all high-frequency activation syncs stay in-node</td></tr>
+        <tr><td><strong>PP</strong></td><td>2–4</td><td>Splits layers across nodes with tiny boundary traffic; pair with large \(m\) to crush bubbles</td></tr>
+        <tr><td><strong>DP</strong></td><td>\(64 / (\text{TP}\times\text{PP}) = 2\text{–}4\)</td><td>Scales global batch across remaining nodes</td></tr>
+        <tr><td><strong>Optimizer states</strong></td><td>ZeRO-1 / ZeRO-2 along DP</td><td>Spreads the 12 bytes/param AdamW states evenly across all 64 GPUs</td></tr>
+        <tr><td><strong>Activations</strong></td><td>Selective / full checkpointing</td><td>Keeps long-context activation VRAM under the 80 GB cap (Stage-0 1F1B holds \(L\) layers' worth for any PP)</td></tr>
+      </tbody>
+    </table>
+    <p><em>Contrast with a 7B model (112 GB static state) on the same 64 A100s:</em> follow Section 3's rule and skip TP/PP completely—pure <strong>FSDP2 / ZeRO-3 (DP = 64, TP = 1, PP = 1)</strong> cuts static state to just \(112/64 = 1.75\text{ GB/GPU}\) with zero pipeline bubbles and zero intra-layer TP barriers.</p>
+  </div>
+</div>
+
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Why is tensor parallelism usually used only within a single machine?</p>
+  <p class="q">Why is tensor parallelism kept strictly inside a single NVLink server rather than spread across nodes?</p>
   <ul class="opts">
-    <li>Because cross-machine tensor parallelism is not supported</li>
-    <li data-ok>It communicates activations every layer, with volume proportional to layer count, batch, and sequence length; cross-machine latency cancels the benefit</li>
-    <li>Because it doubles the parameter count</li>
-    <li>Because tensor parallelism only works for MoE</li>
+    <li>Cross-node Ethernet and InfiniBand cannot reduce fp16 or bf16 tensors</li>
+    <li>Splitting weight matrices duplicates optimizer states across every GPU</li>
+    <li data-ok>Firing \(4L\) blocking syncs per micro-batch stalls on cross-node latency</li>
+    <li>TP only lowers VRAM when weights fit inside a single GPU's on-chip SRAM</li>
   </ul>
   <p class="why">
-    Data parallelism has only one gradient all-reduce per step (volume about \(2N\), independent of card count);
-    tensor parallelism has \(2L = 64\) small activation communications per step: total volume grows with \(B\cdot S\) (at \(10^{4}\), about \(2.6\times 10^{9}\) elements, roughly one fifth of \(2N\)),
-    but high-frequency small packets cannot overlap with compute, so it needs high-bandwidth low-latency interconnects like NVLink.
+    DP runs one large gradient All-Reduce per step (\(\approx 2\Phi\) elements) that overlaps with backward compute. TP runs \(4L = 128\) synchronous barriers per micro-batch (\(4Lm\) per step) on a 32-layer model (moving \(\approx 9.2\times 10^{9}\) elements per GPU already at \(B\cdot S = 10^{4}, t = 8\)) that cannot hide behind compute—requiring low-latency, high-bandwidth NVLink.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">With pipeline parallelism split into \(p=8\) stages and \(m=8\) micro-batches, the bubble fraction is about?</p>
+  <p class="q">With pipeline parallelism split into \(p = 8\) stages and \(m = 8\) micro-batches, the pipeline bubble fraction is closest to:</p>
   <ul class="opts">
-    <li>about 12.5%</li>
-    <li data-ok>about 46.7%</li>
-    <li>about 87.5%</li>
-    <li>about 6.3%</li>
+    <li>12.5%</li>
+    <li data-ok>46.7%</li>
+    <li>87.5%</li>
+    <li>6.3%</li>
   </ul>
   <p class="why">
-    \((p-1)/(m+p-1) = 7/15 \approx 46.7\%\). Nearly half the compute is wasted waiting.
-    Increasing \(m\) (more micro-batches / gradient accumulation) is the only effective remedy: at \(m=64\) bubbles drop to about 10%.
+    \(\text{bubble} = \frac{p - 1}{m + p - 1} = \frac{7}{15} \approx 46.7\%\)—nearly half of cluster compute sits idle. Increasing \(m\) (more micro-batches) is the direct fix: at \(m = 64\), bubbles drop to \(7/71 \approx 9.9\%\).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">In JAX, declaring <code>PartitionSpec(None, 'model')</code> for a weight matrix means?</p>
+  <p class="q">In declarative SPMD sharding, tagging a 2D weight matrix with <code>PartitionSpec(None, 'model')</code> specifies:</p>
   <ul class="opts">
-    <li>The matrix is fully replicated to every device</li>
-    <li data-ok>The first dimension is not split, the second is split along the grid's <code>model</code> axis (tensor parallelism)</li>
-    <li>The matrix is not trained</li>
-    <li>Split along the batch axis</li>
+    <li data-ok>Keeping input rows whole and column-splitting outputs on <code>'model'</code></li>
+    <li>Replicating both axes identically across every GPU in the 2D mesh</li>
+    <li>Row-splitting the input dimension on <code>'model'</code> and keeping outputs whole</li>
+    <li>Sharding the weight matrix along <code>'data'</code> so each DP rank holds a slice</li>
   </ul>
   <p class="why">
-    <code>PartitionSpec</code>'s elements map one-to-one to tensor dimensions, and <code>None</code> means replication.
-    That is exactly the tutorial's pattern of splitting weights along the <code>'model'</code> axis and activations along the <code>'batch'</code> axis;
-    the remaining communication insertion is done by XLA's GSPMD compiler.
+    Each entry of <code>PartitionSpec</code> maps one-to-one to a tensor dimension: <code>None</code> replicates that axis and <code>'model'</code> shards along the tensor-parallel axis—giving a column-partitioned weight matrix while the compiler infers any needed collectives automatically.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">In Megatron-LM's two-layer MLP (\(Y = \sigma(X W_1) W_2\)), why does layer 1 \(W_1\) use column partition and layer 2 \(W_2\) row partition?</p>
+  <p class="q">In Megatron-LM's two-layer MLP \(Y = \sigma(X W_1) W_2\), why column-cut \(W_1\) and row-cut \(W_2\) instead of the reverse?</p>
   <ul class="opts">
-    <li>Because row partition uses less VRAM than column partition</li>
-    <li data-ok>Column-cut outputs concatenate naturally by column, and the element-wise activation satisfies \(\sigma([Z_1 \mid Z_2]) = [\sigma(Z_1) \mid \sigma(Z_2)]\) with no communication, joining naturally with layer 2's row partition sum, so the whole MLP block needs only 1 All-Reduce</li>
-    <li>To split input \(X\) already in layer 1 to reduce communication</li>
-    <li>Because layer 2 must do Softmax normalization</li>
+    <li>Row-cutting \(W_1\) first stores twice as many weights as column-cutting</li>
+    <li>Column-cutting \(W_1\) removes the need to replicate input \(X\) on each GPU</li>
+    <li>Layer 2 requires a row-wise Softmax normalization across all GPUs</li>
+    <li data-ok>Element-wise \(\sigma\) commutes with column splits, leaving one sync after \(W_2\)</li>
   </ul>
   <p class="why">
-    If you row-cut first, layer 1's output is the sum of two cards' partial sums; since nonlinear activation \(\sigma\) is not distributive over addition (\(\sigma(u+v) \neq \sigma(u)+\sigma(v)\)), you must force an All-Reduce before activation, so the two-layer MLP needs 2 communications total. Column-cut then row-cut elegantly avoids the pre-activation reduction.
+    With column-cut \(W_1\), \(\sigma([Z_1 \mid Z_2]) = [\sigma(Z_1) \mid \sigma(Z_2)]\) runs locally with zero communication, feeding directly into row-cut \(W_2\) for a single All-Reduce. Reversing the order produces partial sums before \(\sigma\); since \(\sigma(u + v) \neq \sigma(u) + \sigma(v)\), you would need an extra All-Reduce before the activation.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">In a 3D parallel mix (parameter count \(\Phi = 70 \times 10^9\), \(TP=8, PP=4, DP=8\), 16-bit weights, ZeRO-1 optimizer-state sharding), the VRAM for AdamW optimizer state on one card (fp32 moments plus master weights, 12 bytes/parameter) is about?</p>
+  <p class="q">In a 3D-parallel run (\(\Phi = 70 \times 10^9\), \(\text{TP}=8, \text{PP}=4, \text{DP}=8\), with ZeRO-1 optimizer-state sharding), the AdamW optimizer-state VRAM per GPU (12 bytes/parameter) is closest to:</p>
   <ul class="opts">
-    <li>about 105 GB</li>
-    <li>about 26.25 GB</li>
-    <li data-ok>about 3.28 GB</li>
-    <li>about 840 GB</li>
+    <li>105 GB</li>
+    <li>26.25 GB</li>
+    <li data-ok>3.28 GB</li>
+    <li>840 GB</li>
   </ul>
   <p class="why">
-    Full AdamW optimizer state is \(12 \times 70\text{B} = 840\text{GB}\). Total GPUs are \(N_{\text{gpu}} = TP \times PP \times DP = 8 \times 4 \times 8 = 256\). With ZeRO-1, optimizer state shards evenly across all 256 cards: \(M_{\text{opt}} = 840\text{GB} / 256 \approx 3.28\text{GB}\). Versus \(840 / (8 \times 4) = 26.25\text{GB}\) without sharding, VRAM drops dramatically.
+    Total AdamW optimizer state is \(12 \times 70\text{B} = 840\text{ GB}\). Across \(N_{\text{gpu}} = 8 \times 4 \times 8 = 256\) GPUs, ZeRO-1 shards optimizer states evenly over every GPU: \(M_{\text{opt}} = 840 / 256 \approx 3.28\text{ GB}\) per GPU (versus \(840 / 32 = 26.25\text{ GB}\) without ZeRO-1).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 6</div>
-  <p class="q">In Ring Attention with a causal mask, why cut the sequence into \(2P\) blocks and pair first with last (Zig-Zag allocation) across \(P\) GPUs, instead of giving each card a continuous \(1/P\) in order?</p>
+  <p class="q">In causal Ring Attention across \(P\) GPUs, why slice the sequence into \(2P\) chunks and pair front with back (Zig-Zag) instead of giving each GPU a contiguous \(1/P\) slice?</p>
   <ul class="opts">
-    <li>Because GPU VRAM cannot store continuous token indices</li>
-    <li data-ok>Because the causal mask is a lower-triangular matrix: sequential splitting leaves early GPUs almost idle and late GPUs doing most of the compute; first-last pairing makes every card's lower-triangular compute area strictly equal, completely eliminating bubble waiting</li>
-    <li>Because first-last pairing removes the online Softmax normalization step</li>
-    <li>Because NVLink hardware only supports bidirectional even-numbered transfers</li>
+    <li data-ok>Pairing front and back chunks equalizes causal work across all GPUs</li>
+    <li>Contiguous slices overflow GPU indexing limits past 16K context length</li>
+    <li>Front-back pairing removes the need for online Softmax rescaling</li>
+    <li>Pairing chunks halves total KV bytes sent around the ring each step</li>
   </ul>
   <p class="why">
-    With sequential splitting, block 1 sees only itself (smallest area) and the last block sees all previous blocks (largest area), causing a severe weakest-link effect. Zig-Zag pairs block \(i\) with block \(2P-1-i\) onto the same card, making each card's total effective attention compute exactly equal — the standard practice for long-context training like Llama 3.1 405B.
+    Under sequential slicing, the causal mask leaves early GPUs mostly masked (GPU 0 does only \(1/15\) of GPU 7's compute at \(P=8\)), creating a severe straggler bottleneck. Pairing chunk \(i\) with chunk \(2P - 1 - i\) gives every GPU the exact same unmasked attention area.
   </p>
-</div>
-
-<div class="acc" data-t="Deep dive: a real parallelism recipe for a 7B model" data-badge="Engineering">
-  <div class="acc-body">
-    <p>Suppose 64 A100 80 GB cards, 8 cards per node over NVLink, InfiniBand between nodes:</p>
-    <table class="tbl small">
-      <thead><tr><th>Dimension</th><th>Value</th><th>Reason</th></tr></thead>
-      <tbody>
-        <tr><td>TP</td><td>8</td><td>Exactly fills the intra-node NVLink domain, so the most expensive communication never crosses machines</td></tr>
-        <tr><td>PP</td><td>2–4</td><td>Small cross-machine volume; enough micro-batches to crush bubbles</td></tr>
-        <tr><td>DP</td><td>the rest (64/(TP×PP))</td><td>Enlarge global batch for steadier convergence</td></tr>
-        <tr><td>Optimizer state</td><td>ZeRO-1/2 (with DP)</td><td>Spread the 12 bytes/parameter (incl. fp32 master) so VRAM is not the bottleneck</td></tr>
-        <tr><td>Activations</td><td>full recomputation</td><td>Activations are the only term that explodes with sequence length</td></tr>
-      </tbody>
-    </table>
-    <p><strong>Key insight</strong>: a parallelism config is not "the more the better," but <em>keep the most expensive class of communication inside the fastest interconnect</em>.
-    That sentence is the heart of performance engineering and applies to your single-machine experiments too: put the heaviest loop in memory and the most frequent accesses in cache.</p>
-  </div>
 </div>
 `
 

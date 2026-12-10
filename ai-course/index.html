@@ -389,6 +389,13 @@ main{
 .blk-tip>h4{color:var(--ok)}
 .blk-eco{border-left-color:var(--violet); background:var(--violet-soft)}
 .blk-eco>h4{color:var(--violet)}
+.blk-def{border-top:1px solid var(--rule-2); border-bottom:1px solid var(--rule-2); border-left:3px solid var(--info); background:var(--info-soft)}
+.blk-def>h4{color:var(--info); text-transform:uppercase; letter-spacing:.08em}
+.blk-def p{font-size:14.4px; line-height:1.68; margin:6px 0; color:var(--ink-2)}
+.blk-def p strong{color:var(--ink); font-weight:600}
+.blk-def .kv{margin:8px 0 0}
+.blk-def .kv dt{color:var(--ink); font-weight:600; font-size:14px}
+.blk-def .kv dd{font-size:14.4px; color:var(--ink-2)}
 
 pre{
   background:var(--page); border:1px solid var(--rule);
@@ -436,9 +443,9 @@ ul.srcs{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 26p
   font-size:11.4px; letter-spacing:.04em; font-weight:600; color:var(--ink-2);
 }
 .card p{margin:6px 0; font-size:14.6px; line-height:1.72}
-.kv{display:grid; grid-template-columns:auto 1fr; gap:6px 18px; font-size:13.6px; margin:18px 0}
-.kv dt{font-size:11.4px; color:var(--ink-3); letter-spacing:.02em; padding-top:3px}
-.kv dd{margin:0; font-size:15.2px}
+.kv{display:grid; grid-template-columns:minmax(140px, 30%) 1fr; gap:6px 18px; font-size:13.6px; margin:18px 0}
+.kv dt{font-size:11.4px; color:var(--ink-3); letter-spacing:.02em; padding-top:3px; overflow-wrap:break-word}
+.kv dd{margin:0; font-size:15.2px; min-width:0; overflow-wrap:break-word}
 
 .acc{border:1px solid var(--rule-2); background:var(--page); margin:20px 0}
 .acc-head{
@@ -1969,15 +1976,15 @@ function buildMiniToc(root) {
         const P = parseFloat(sB.value);
         const ctxK = parseFloat(sCtx.value);
         vB.textContent = P + ' B'; vCtx.textContent = ctxK + 'K';
-        // Rough architectural scaling for L, d, GQA kv ratio
-        const L = Math.round(24 + 14 * Math.log2(P + 1));
-        const d = Math.round(Math.sqrt(P * 1e9 / (12 * L)) / 128) * 128 || 2048;
+        // Architectural scaling for L, d (7B -> L=32, d=4096) and GQA 4:1
+        const L = Math.round(16 + 16 * Math.pow(P / 7, 0.6));
+        const d = Math.max(512, Math.round(Math.sqrt(0.92 * P * 1e9 / (12 * L)) / 128) * 128);
         let parts = [];
         if (mode === 'train') {
           const w = P * 2;
           const gr = P * 2;
           const opt = P * 12; // fp32 master + m + v
-          const act = (L * (ctxK * 1024) * d * 2 * 2) / 1e9 * (ckpt ? 0.35 : 1.0);
+          const act = (L * (ctxK * 1024) * d * (ckpt ? 2 : 24)) / 1e9;
           parts = [
             { name: en ? 'Weights (bf16)' : '权重 (bf16)', gb: w, col: 'var(--ink)' },
             { name: en ? 'Gradients (bf16)' : '梯度 (bf16)', gb: gr, col: 'var(--info)' },
@@ -1997,12 +2004,13 @@ function buildMiniToc(root) {
           ];
         }
         const tot = parts.reduce((a, b) => a + b.gb, 0);
+        const totDisp = parts.reduce((a, b) => a + Math.round(b.gb * 10) / 10, 0);
         stack.innerHTML = parts.map(p =>
           '<div class="viz-stack-seg" style="width:' + (p.gb / tot * 100).toFixed(2) + '%;background:' + p.col + '" title="' + esc(p.name) + ': ' + p.gb.toFixed(1) + ' GB"></div>'
         ).join('');
         leg.innerHTML = parts.map(p =>
           '<span class="viz-leg-item"><i class="viz-swatch" style="background:' + p.col + '"></i>' + esc(p.name) + ': <strong>' + p.gb.toFixed(1) + ' GB</strong></span>'
-        ).join('') + '<span class="viz-leg-item" style="margin-left:auto"><strong>' + (en ? 'Total: ' : '合计：') + tot.toFixed(1) + ' GB</strong></span>';
+        ).join('') + '<span class="viz-leg-item" style="margin-left:auto"><strong>' + (en ? 'Total: ' : '合计：') + totDisp.toFixed(1) + ' GB</strong></span>';
         const cards = [
           { name: 'RTX 4090 (24 GB)', cap: 24 },
           { name: 'A6000 / L40 (48 GB)', cap: 48 },
@@ -2027,7 +2035,7 @@ function buildMiniToc(root) {
     roofline: function (root) {
       const en = currentLang === 'en';
       const gpus = {
-        rtx4090: { name: 'RTX 4090', peak: 330, bw: 1.0 },   // bf16 TFLOPS, TB/s
+        rtx4090: { name: 'RTX 4090', peak: 165, bw: 1.0 },   // dense bf16 TFLOPS, TB/s
         h100: { name: 'H100 SXM', peak: 989, bw: 3.35 }
       };
       let gpuKey = 'h100';
@@ -2094,15 +2102,16 @@ function buildMiniToc(root) {
         s += '<line x1="' + rx.toFixed(1) + '" y1="' + ry.toFixed(1) + '" x2="' + rx.toFixed(1) + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-dasharray="3 3" stroke-width="1"/>';
         s += '<text x="' + (rx + 5).toFixed(1) + '" y="' + (y0 - 6) + '" fill="var(--ink-3)" font-family="var(--mono)" font-size="10.5">I*=' + ridge.toFixed(0) + '</text>';
         // Roofline path
-        const startY = ly(Math.max(1, 0.8 * g.bw));
-        s += '<polyline points="' + x0 + ',' + startY.toFixed(1) + ' ' + rx.toFixed(1) + ',' + ry.toFixed(1) + ' ' + x1 + ',' + ry.toFixed(1) + '" fill="none" stroke="var(--ink)" stroke-width="2.2"/>';
+        const xStart = (0.8 * g.bw < 1) ? lx(1 / g.bw) : x0;
+        const startY = (0.8 * g.bw < 1) ? y0 : ly(0.8 * g.bw);
+        s += '<polyline points="' + xStart.toFixed(1) + ',' + startY.toFixed(1) + ' ' + rx.toFixed(1) + ',' + ry.toFixed(1) + ' ' + x1 + ',' + ry.toFixed(1) + '" fill="none" stroke="var(--ink)" stroke-width="2.2"/>';
         // Labels on roof
         s += '<text x="' + (x1 - 4) + '" y="' + (ry - 7).toFixed(1) + '" text-anchor="end" fill="var(--ink-2)" font-family="var(--font)" font-size="11">' + g.name + ' peak ' + g.peak + ' TFLOP/s</text>';
         // Active operating point
         s += '<line x1="' + px.toFixed(1) + '" y1="' + py.toFixed(1) + '" x2="' + px.toFixed(1) + '" y2="' + y0 + '" stroke="var(--accent)" stroke-width="1.2" stroke-dasharray="2 2"/>';
         s += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="5.5" fill="' + (bound === 'mem' ? 'var(--accent)' : 'var(--ok)') + '" stroke="var(--page)" stroke-width="2"/>';
         // Axis titles
-        s += '<text x="' + ((x0 + x1) / 2) + '" y="232" text-anchor="middle" fill="var(--ink-3)" font-family="var(--font)" font-size="11.5">' + (en ? 'Arithmetic Intensity (FLOPs / Byte, log scale)' : '算术强度 (FLOPs / Byte，对数坐标)') + '</text>';
+        s += '<text x="' + ((x0 + x1) / 2) + '" y="232" text-anchor="middle" fill="var(--ink-3)" font-family="var(--font)" font-size="11.5">' + (en ? 'Arithmetic Intensity (FLOP/Byte, log scale)' : '算术强度 (FLOP/Byte，对数坐标)') + '</text>';
         svg.innerHTML = s;
       }
       $('#gGpu', root).addEventListener('click', e => {
@@ -2120,7 +2129,7 @@ function buildMiniToc(root) {
       root.innerHTML =
         '<div class="viz-head">' +
           '<div class="viz-title">' + (en ? 'SSM Zero-Order Hold Integration & Memory Decay' : 'SSM 零阶保持积分与记忆衰减图解') + '</div>' +
-          '<p class="viz-note">' + (en ? 'Shaded area = discrete input weight b̄ = ∫₀^Δ e^(aτ) dτ. Larger Δ overwrites memory faster; smaller Δ holds onto the past.' : '阴影面积即离散输入权重 b̄ = ∫₀^Δ e^(aτ) dτ。Δ 越大越倾向写入新词，Δ 越小越倾向保留旧记忆。') + '</p>' +
+          '<p class="viz-note">' + (en ? 'Shaded area = discrete input weight b̄ = ∫<sub>0</sub><sup>Δ</sup> e<sup>aτ</sup> dτ (with b = 1). Larger Δ overwrites memory faster; smaller Δ holds onto the past.' : '阴影面积即离散输入权重 b̄ = ∫<sub>0</sub><sup>Δ</sup> e<sup>aτ</sup> dτ（取 b = 1）。Δ 越大越倾向写入新词，Δ 越小越倾向保留旧记忆。') + '</p>' +
         '</div>' +
         '<div class="viz-ctrl">' +
           '<div class="viz-field"><label><span>' + (en ? 'Decay rate a' : '连续衰减率 a') + '</span><output id="vA">-1.00</output></label>' +
@@ -2129,12 +2138,12 @@ function buildMiniToc(root) {
           '<input id="sD" type="range" min="0.05" max="2.0" step="0.05" value="0.50" /></div>' +
         '</div>' +
         '<div class="viz-body"><div class="viz-dual">' +
-          '<div><p class="viz-panel-lbl">' + (en ? 'Continuous kernel e^(aτ) & integral [0, Δ]' : '连续核函数 e^(aτ) 与 [0, Δ] 定积分面积') + '</p><svg class="viz-svg" id="svgInt" viewBox="0 0 300 175"></svg></div>' +
-          '<div><p class="viz-panel-lbl">' + (en ? 'Discrete impulse response ā^k · b̄ (10 steps)' : '离散记忆冲激响应 ā^k · b̄（10 步）') + '</p><svg class="viz-svg" id="svgMem" viewBox="0 0 300 175"></svg></div>' +
+          '<div><p class="viz-panel-lbl">' + (en ? 'Continuous kernel e<sup>aτ</sup> & integral [0, Δ]' : '连续核函数 e<sup>aτ</sup> 与 [0, Δ] 定积分面积') + '</p><svg class="viz-svg" id="svgInt" viewBox="0 0 300 175"></svg></div>' +
+          '<div><p class="viz-panel-lbl">' + (en ? 'Discrete impulse response ā<sup>k</sup> · b̄ (10 steps)' : '离散记忆冲激响应 ā<sup>k</sup> · b̄（10 步）') + '</p><svg class="viz-svg" id="svgMem" viewBox="0 0 300 175"></svg></div>' +
         '</div></div>' +
         '<div class="viz-stats">' +
-          '<div class="viz-stat"><span>' + (en ? 'Retention ā = e^(aΔ)' : '记忆保留率 ā = e^(aΔ)') + '</span><b id="stAbar" class="ok">–</b></div>' +
-          '<div class="viz-stat"><span>' + (en ? 'Integral b̄ = (e^(aΔ)−1)/a' : '积分面积 b̄ = (e^(aΔ)−1)/a') + '</span><b id="stBbar" class="accent">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Retention ā = e<sup>aΔ</sup>' : '记忆保留率 ā = e<sup>aΔ</sup>') + '</span><b id="stAbar" class="ok">–</b></div>' +
+          '<div class="viz-stat"><span>' + (en ? 'Integral b̄ = (e<sup>aΔ</sup>−1)/a' : '积分面积 b̄ = (e<sup>aΔ</sup>−1)/a') + '</span><b id="stBbar" class="accent">–</b></div>' +
           '<div class="viz-stat"><span>' + (en ? 'Half-life (tokens)' : '记忆半衰期 (tokens)') + '</span><b id="stHalf" class="info">–</b></div>' +
         '</div>';
       const sA = $('#sA', root), sD = $('#sD', root), vA = $('#vA', root), vD = $('#vD', root);
@@ -2168,13 +2177,15 @@ function buildMiniToc(root) {
         let s1 =
           '<line x1="' + x0 + '" y1="' + y0 + '" x2="' + x1 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
           '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + x0 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
+          '<line x1="' + x0 + '" y1="' + sy(0.5).toFixed(1) + '" x2="' + x1 + '" y2="' + sy(0.5).toFixed(1) + '" stroke="var(--rule)" stroke-width="1" stroke-dasharray="3 4"/>' +
           '<polygon points="' + shade.join(' ') + '" fill="var(--accent)" fill-opacity="0.22"/>' +
           '<polyline points="' + curve.join(' ') + '" fill="none" stroke="var(--ink)" stroke-width="1.8"/>' +
           '<line x1="' + sx(D).toFixed(1) + '" y1="' + sy(abar).toFixed(1) + '" x2="' + sx(D).toFixed(1) + '" y2="' + y0 + '" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="3 2"/>' +
           '<circle cx="' + sx(D).toFixed(1) + '" cy="' + sy(abar).toFixed(1) + '" r="3.5" fill="var(--accent)"/>' +
           '<text x="' + (x0 - 6) + '" y="' + (y1 + 4) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="10">1</text>' +
+          '<text x="' + (x0 - 6) + '" y="' + (sy(0.5) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="10">0.5</text>' +
           '<text x="' + (x0 - 6) + '" y="' + (y0 + 3) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="10">0</text>' +
-          '<text x="' + sx(D).toFixed(1) + '" y="' + (y0 + 14) + '" text-anchor="middle" fill="var(--accent)" font-family="var(--mono)" font-size="10.5">Δ=' + D.toFixed(2) + '</text>';
+          '<text x="' + Math.max(x0 + 20, sx(D)).toFixed(1) + '" y="' + (y0 + 14) + '" text-anchor="middle" fill="var(--accent)" font-family="var(--mono)" font-size="10.5">Δ=' + D.toFixed(2) + '</text>';
         svgInt.innerHTML = s1;
 
         // Right SVG: 10 discrete steps of abar^k * bbar
@@ -2183,7 +2194,11 @@ function buildMiniToc(root) {
         const ymax = Math.max(0.5, vals[0] * 1.15);
         let s2 =
           '<line x1="' + x0 + '" y1="' + y0 + '" x2="' + x1 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
-          '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + x0 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>';
+          '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + x0 + '" y2="' + y0 + '" stroke="var(--ink-3)" stroke-width="1"/>' +
+          '<line x1="' + x0 + '" y1="' + ((y0 + y1) / 2).toFixed(1) + '" x2="' + x1 + '" y2="' + ((y0 + y1) / 2).toFixed(1) + '" stroke="var(--rule)" stroke-width="1" stroke-dasharray="3 4"/>' +
+          '<text x="' + (x0 - 6) + '" y="' + (y1 + 4) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="9.5">' + ymax.toFixed(2) + '</text>' +
+          '<text x="' + (x0 - 6) + '" y="' + (((y0 + y1) / 2) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="9.5">' + (ymax / 2).toFixed(2) + '</text>' +
+          '<text x="' + (x0 - 6) + '" y="' + (y0 + 3) + '" text-anchor="end" fill="var(--ink-3)" font-family="var(--mono)" font-size="9.5">0</text>';
         vals.forEach((v, k) => {
           const h = (v / ymax) * (y0 - y1);
           const x = x0 + 6 + k * bw;

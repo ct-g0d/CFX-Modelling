@@ -55,7 +55,7 @@ COURSE.register({
     <tr><td><strong>II 训练与推理原理</strong></td><td>06–09</td><td>数据并行 / FSDP / 张量并行、SFT → DPO → GRPO 全谱系、采样参数与部署成本、评估的科研方法</td></tr>
     <tr><td><strong>III 架构与系统工程</strong></td><td>10–15</td><td>Roofline 与 6N FLOPs 算力法则、数据工程、MoE 稀疏门控、长上下文 RoPE 外推、压缩与量化、推理 Serving 引擎</td></tr>
     <tr><td><strong>IV 前沿方向</strong></td><td>16–22</td><td>蒸馏、测试时计算、检索增强、智能体系统、安全与对齐、注意力之外的前沿架构、机器意识研讨</td></tr>
-    <tr><td><strong>附录</strong></td><td>A、E、F</td><td><strong>A 术语表</strong>（中英对照）、<strong>E 自测</strong>（20 题 + 3 道开放题）、<strong>F 速查手册</strong>（公式、数字、超参、排错）</td></tr>
+    <tr><td><strong>附录</strong></td><td>A、B、C</td><td><strong>A 术语表</strong>（中英对照）、<strong>B 自测</strong>（20 题 + 3 道开放题）、<strong>C 速查手册</strong>（公式、数字、超参、排错）</td></tr>
   </tbody>
 </table>
 <p><em>说明：2017–2024 各行对应已发表的论文或已发布的产品；2025 年之后多为厂商公告与行业观察，未经论文复现，只用于定位年代，不当作事实依据。</em></p>
@@ -69,7 +69,7 @@ COURSE.register({
   <thead><tr><th>阶段</th><th>怎么用</th><th>主要看哪些</th></tr></thead>
   <tbody>
     <tr><td><strong>第一次：通读</strong><br />（约 18 小时）</td><td>按顺序读 00 → P → 01 → … → 22，每讲结束做自测；标着「深入」的折叠块可以先跳过，用到再回来</td><td>正文 22 讲（00 + P + 01–22），每讲 15–35 分钟；零基础务必先读 <strong>P 预备课</strong></td></tr>
-    <tr><td><strong>之后：当手册查</strong><br />（每次 1–3 分钟）</td><td>用 <code>⌘K</code> 跳到任意一讲，用 <code>/</code> 做全文搜索；公式与数字翻 <a href="#appF">附录 F 速查手册</a>，术语翻 <a href="#appA">附录 A 术语表</a></td><td>附录 A（术语）、附录 E（自测）、附录 F（速查）；每讲第一章的「本节要点」</td></tr>
+    <tr><td><strong>之后：当手册查</strong><br />（每次 1–3 分钟）</td><td>用 <code>⌘K</code> 跳到任意一讲，用 <code>/</code> 做全文搜索；公式与数字翻 <a href="#appC">附录 C 速查手册</a>，术语翻 <a href="#appA">附录 A 术语表</a></td><td>附录 A（术语）、附录 B（自测）、附录 C（速查）；每讲第一章的「本节要点」</td></tr>
   </tbody>
 </table>
 
@@ -80,8 +80,8 @@ COURSE.register({
     <thead><tr><th>路线</th><th>走什么</th><th>约多久</th><th>出口标准</th></tr></thead>
     <tbody>
       <tr><td><strong>A 最小闭环</strong></td><td>P → 01 → 02 → 03 → 05 → 08</td><td>6–8 小时</td><td>能手算 softmax 与交叉熵、说清 KV 缓存公式、估出一次训练的显存</td></tr>
-      <tr><td><strong>B 完整通读</strong></td><td>00 → P → 01 → … → 22，末尾做附录 E 自测</td><td>约 18 小时</td><td>附录 E 自测 ≥17/20，且能独立复算注意力与算力两笔账</td></tr>
-      <tr><td><strong>C 按需查表</strong></td><td>附录 F + 附录 A + 各讲「常见误判」</td><td>每次 1–3 分钟</td><td>遇到问题时 3 分钟内定位到对应条目</td></tr>
+      <tr><td><strong>B 完整通读</strong></td><td>00 → P → 01 → … → 22，末尾做附录 B 自测</td><td>约 18 小时</td><td>附录 B 自测 ≥17/20，且能独立复算注意力与算力两笔账</td></tr>
+      <tr><td><strong>C 按需查表</strong></td><td>附录 C + 附录 A + 各讲「常见误判」</td><td>每次 1–3 分钟</td><td>遇到问题时 3 分钟内定位到对应条目</td></tr>
     </tbody>
   </table>
   <p>默认建议：先走 A，再走 B，之后长期停在 C。</p>
@@ -144,7 +144,7 @@ COURSE.register({
     <tr><td>8–9</td><td>12–14</td><td>MoE、长上下文、压缩三条线的成本与精度取舍表</td></tr>
     <tr><td>10</td><td>15–16</td><td>一次服务容量估算：并发、KV 缓存、首 token 延迟</td></tr>
     <tr><td>11</td><td>17–20</td><td>一篇论文笔记，按第 9 节的五个问题写满</td></tr>
-    <tr><td>12</td><td>21–22</td><td>附录 E 自测全做一遍，再写一页「这门课改变了我哪些判断」</td></tr>
+    <tr><td>12</td><td>21–22</td><td>附录 B 自测全做一遍，再写一页「这门课改变了我哪些判断」</td></tr>
   </tbody>
 </table>
 
@@ -185,7 +185,7 @@ COURSE.register({
 <h3>9. 关于本课的四个常见误解</h3>
 
 <ul>
-  <li><strong>「公式多，所以要背。」</strong>不需要。需要的是能从定义推出来；推导过程在正文里，手算示例在附录 F。</li>
+  <li><strong>「公式多，所以要背。」</strong>不需要。需要的是能从定义推出来；推导过程在正文里，手算示例在附录 C。</li>
   <li><strong>「规模越大一定越好。」</strong>缩放律说的是给定数据与算力下的最优配比，不是无条件的单调关系。</li>
   <li><strong>「困惑度低就代表好用。」</strong>困惑度衡量的是拟合分布，不看指令跟随、事实性与安全性。</li>
   <li><strong>「理论读完就能上手工程。」</strong>本课只负责「能不能」与「值不值」；工程实现属于另一门课。</li>

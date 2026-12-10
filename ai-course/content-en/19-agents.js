@@ -10,12 +10,13 @@ COURSE.registerEn({
 
   body: String.raw`
 <p class="lead">
-  In the first nineteen modules, the model was always "called once, returns one answer." This module is about what happens when you put a model inside a <strong>stateful loop</strong>:
-  it can read files, call APIs, run tests, retry on failure, and reflect on its own mistakes — and it can also loop forever, delete the wrong file, or mistake "looks done" for actually done.
-  Most of agent engineering is not writing prompts. It is designing the <em>boundaries of the loop</em>: what it is allowed to do, how much it can spend, and when it must stop and ask a human.
+  Suppose you ask an assistant, <em>"Find me a nonstop flight to Tokyo on June 12 and check the weather forecast for that weekend."</em> In a normal chat, the model gets one shot and can only guess.
+  Inside an <strong>agent loop</strong>, it outputs a structured tool request to search live flights, inspects the options your program hands back, calls a weather lookup for Tokyo, and keeps iterating until every constraint is verified — or until it hits a hard limit.
+  That stateful loop unlocks real autonomy, and it also unlocks real failure modes: infinite loops, duplicate bookings, or claiming "Done" when a check never actually succeeded.
+  Most of agent engineering is designing the <em>boundaries of the loop</em>: what the model is allowed to call, how much it can spend, and how you verify when it is finished.
 </p>
 
-<h3>1. 5 Tool calling is not magic: it is a verifiable protocol</h3>
+<h3>1. Tool calling is not magic: it is a verifiable protocol</h3>
 <div class="flow">
   <div class="nd hi">Model outputs JSON</div><div class="ar">→</div>
   <div class="nd">Host validates schema</div><div class="ar">→</div>
@@ -24,25 +25,26 @@ COURSE.registerEn({
   <div class="nd hi">Model picks next step</div>
 </div>
 <p>
-  The model itself only generates text; reading files, calling APIs, and running tests are all done by the host program. So practical agent design turns <strong>tool parameters, permissions, timeouts, retry counts, and success criteria</strong> into an explicit protocol instead of hoping the model "just understands."
-  Get this loop working with a single read-only tool first, before touching file writes or multi-agent setups.
+  The model itself never touches your browser, calendar, or external APIs — it only outputs text such as <code>{"tool": "search_flights", "destination": "Tokyo", "date": "2026-06-12"}</code> or <code>{"tool": "lookup_weather", "city": "Tokyo"}</code>.
+  Your host program validates that request, runs the actual lookup, and feeds the returned result (or error) back as the next message so the model can verify the facts before answering.
+  Reliable agent design turns <strong>tool parameters, permissions, timeouts, retry limits, and success checks</strong> into an explicit protocol instead of hoping the model "just behaves."
+  Always get this loop working with a single read-only lookup tool before adding write actions or multiple agents.
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Zero-prerequisite entry</h4>
+  <h4><span class="ic">✓</span>How an agent loop works in one picture</h4>
   <p>
-    <strong>Core architecture</strong>: a single LLM call is a stateless input-output mapping, whereas an agent wraps the model in a stateful control loop (Think → Act → Observe) with tool execution, external state mutation, and retry handling — expanding both autonomy and failure blast radius.<br />
-    <strong>Engineering selection rule</strong>: agent complexity stems from <em>stateful loops</em> and <em>external side effects</em>. Any task whose control flow can be specified deterministically should be built as a fixed workflow rather than an autonomous agent.<br />
-    <strong>After reading, you can answer</strong>: what five parts must an agent loop have? Why do retries create duplicate side effects?
-    When does a multi-agent setup perform <em>worse</em> than a single agent? Why do you need a fixed task set for regression testing?
+    <strong>Single call vs. agent</strong>: one LLM call is stateless — text in, text out. An agent wraps the model in a stateful <em>Think → Act → Observe</em> loop where tool calls read or change external state and retries recover from errors.<br />
+    <strong>When not to use an agent</strong>: complexity comes from dynamic loops and external side effects. If you can write the control flow as a fixed sequence of steps in code, ship a deterministic workflow instead.<br />
+    <strong>What you will be able to decide</strong>: what five components every agent loop needs, why network retries create duplicate side effects, when multi-agent setups perform worse than a single agent, and how to regression-test an agent on a fixed task set.
   </p>
 </section>
 
 <section class="blk blk-q">
   <h4><span class="ic">◆</span>Question</h4>
   <p>
-    You give an agent a task: "Fill in missing glossary terms across all modules in ai-course, run <code>node --check</code>, and commit."
-    It runs 47 steps, burns 3.2 M tokens, edits 9 files, and finishes by saying "Done" in chat.
+    You give an agent a task: "Collect Q2 expense receipts from 9 regional folders, reconcile totals against the travel policy, and draft the summary sheet."
+    It runs 47 steps, burns 3.2M tokens, updates 9 records, and finishes by saying "Done" in chat.
   </p>
   <p>
     <strong>You have to answer one question: is it actually done, and how do you know?</strong>
@@ -53,9 +55,7 @@ COURSE.registerEn({
 
 <h3>2. Definition: Model + Tools + Loop + Memory + Stopping Condition</h3>
 <p class="bridge">
-  <strong>From the last section</strong>: we framed tool calling as a verifiable protocol.
-  <strong>One thing added here</strong>: a workable engineering definition of an "agent" — a combination of five parts.
-  <strong>How to read it</strong>: memorize those five parts (model / tools / loop / memory / stopping condition); every section after this zooms in on one of them.
+  Now that we have seen how one tool call flows through the host program, we can define an agent precisely as a five-part state machine — and see what breaks when any single part is missing.
 </p>
 <p>
   In engineering terms, an agent is not a "smarter model" — it is a combination of five parts:
@@ -65,7 +65,7 @@ COURSE.registerEn({
   no stopping condition means an infinite loop, no memory means starting from scratch every step, and no tools reduces it to plain chat.
 </p>
 <p>
-  Anthropic's engineering post gives a handy split (<a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Building effective agents</a>, 2024-12-19):
+  Anthropic's engineering post gives a handy split (Anthropic Engineering, <em>Building Effective Agents</em>, Dec 2024):
   a <strong>workflow</strong> orchestrates LLMs and tools through predefined code paths, while an <strong>agent</strong> lets the LLM dynamically direct its own process and tool usage.
   Both are called agentic systems, but their engineering meaning is completely different: you can draw the control flow of the first, while you can only <em>observe</em> the control flow of the second.
 </p>
@@ -82,21 +82,25 @@ COURSE.registerEn({
   <h4><span class="ic">∑</span>Formalizing the loop</h4>
   <p>Let the state at step \(t\) be \(s_t\), the action be \(a_t\), and the observation returned by the environment be \(o_t\):</p>
   \[ s_{t+1} = f(s_t,\ a_t,\ o_t), \qquad a_t \sim \pi_\theta(\cdot \mid s_t), \qquad o_t = E(a_t) \]
-  <p>Action \(a_t\) is either a tool call or a stop action. The loop runs inside a budget \(B\):</p>
+  <p>
+    Here \(\pi_\theta(\cdot \mid s_t)\) is the model's probability distribution over next actions given state \(s_t\) (with weights \(\theta\)),
+    the symbol \(\sim\) means "sampled from," \(f\) is the host's state-update rule (appending the action and observation to history or memory),
+    and \(E\) is the external environment executing the tool. Action \(a_t\) is either a tool call or a stop action. The loop runs inside a budget \(B\):
+  </p>
   \[ t^\star = \min\{\, t : \mathrm{done}(s_t) = 1 \ \text{or}\ t = B \,\} \]
   <p>Both stopping conditions must exist and stay independent: <strong>success stopping</strong> comes from a verifiable predicate \(\mathrm{done}\),
   and <strong>fallback stopping</strong> comes from budget \(B\) (steps, tokens, wall-clock time, dollars, or side-effect count can all be \(B\)).
   Write only the first and an impossible task runs forever; write only the second and a finished task keeps burning money until the cap hits.</p>
-  <p>The upper bound on cost is straightforward: \(\mathbb{E}[C] \le \sum_{t=1}^{B} c_t\). What people actually miss is <strong>variance</strong> —
+  <p>If step \(t\) has non-negative cost \(c_t\) (in tokens or dollars), pathwise \(C \le \sum_{t=1}^{B} c_t\) gives \(\mathbb{E}[C] \le \sum_{t=1}^{B} \mathbb{E}[c_t]\). What people actually miss is <strong>variance</strong> —
   two runs of the exact same task can differ in step count by an order of magnitude, so budgets must be set for the worst case, not the average case.</p>
 </section>
 <div class="flow">
-  <div class="nd hi">Goal + acceptance criteria</div><div class="ar">→</div>
-  <div class="nd">Model picks next step</div><div class="ar">→</div>
-  <div class="nd">Tool call (has side effects)</div><div class="ar">→</div>
-  <div class="nd">Feed observation back</div><div class="ar">→</div>
-  <div class="nd">Reachability check: can this be verified?</div><div class="ar">→</div>
-  <div class="nd">Continue / stop / hand to human</div>
+  <div class="nd hi">Goal + criteria</div><div class="ar">→</div>
+  <div class="nd">Pick next step</div><div class="ar">→</div>
+  <div class="nd">Tool call (side effects)</div><div class="ar">→</div>
+  <div class="nd">Return observation</div><div class="ar">→</div>
+  <div class="nd">Verify external state?</div><div class="ar">→</div>
+  <div class="nd">Continue / stop / human</div>
 </div>
 <p>
   <strong>The core difference from single-shot Q&amp;A is state.</strong> Single-shot Q&amp;A is a stateless pure function: same input, same output distribution.
@@ -110,21 +114,29 @@ COURSE.registerEn({
 
 <h3>3. Tool Calling: Schema, Validation, Retries, and Least Privilege</h3>
 <p class="bridge">
-  <strong>From the last section</strong>: we defined an agent as five parts — model + tools + loop + memory + stopping condition.
-  <strong>One thing added here</strong>: the only one of those five that can change the world — tool calling — and how to keep it safe.
-  <strong>How to read it</strong>: follow the order "schema validation → least privilege → retries and idempotency"; those three are the foundation for every engineering detail that follows.
+  Of the five parts in an agent, tools are the only one that can change the outside world. Keeping them safe comes down to three layers: strict input schemas, least-privilege permissions, and idempotent retries.
 </p>
 <p>
-  On June 13, 2023, OpenAI added function calling to its API
-  (<a href="https://openai.com/index/function-calling-and-other-api-updates/" target="_blank" rel="noopener">Function calling and other API updates</a>).
-  Since then, "the model outputs structured arguments and the host runs them" has been the standard interface. The mechanism is simple, yet every step has a trap:
+  On June 13, 2023, OpenAI added function calling to its API (OpenAI, <em>Function Calling and Other API Updates</em>, June 2023).
+  Since then, the standard interface has been a structured
+  <span class="t" data-tterm="tool call" data-d="A function call where the model outputs structured arguments and the host executes them; the agent's only channel to affect the world.">tool call</span>:
+  the model emits JSON arguments, and your host program decides whether to run them under
+  <span class="t" data-tterm="least privilege" data-d="Granting only the minimum permissions needed for a task: read-only over write, one folder over the whole disk.">least privilege</span> — granting only the minimum access that single task requires.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Tool call</strong> is a structured request emitted by a model (function name plus typed arguments) that the host program validates and executes on the model's behalf.</p>
+  <p><strong>Least privilege</strong> is the security rule of granting an agent only the minimum permissions needed for its current task — read-only before write, one folder before the whole disk.</p>
+</section>
+<p>
+  In plain terms, the model never holds the keys; it slides a written request under the glass, and your code checks every field before turning the lock. The mechanism looks simple, yet every step hides a trap:
 </p>
 <div class="flow">
-  <div class="nd">Tool definition (JSON Schema)</div><div class="ar">→</div>
-  <div class="nd hi">Model outputs arguments</div><div class="ar">→</div>
+  <div class="nd">Tool schema (JSON)</div><div class="ar">→</div>
+  <div class="nd hi">Model emits args</div><div class="ar">→</div>
   <div class="nd">Validate / fill / reject</div><div class="ar">→</div>
-  <div class="nd hi">Host executes (real side effects)</div><div class="ar">→</div>
-  <div class="nd">Feed result back (truncate / summarize)</div>
+  <div class="nd hi">Host executes (side effects)</div><div class="ar">→</div>
+  <div class="nd">Return result (truncated)</div>
 </div>
 <table class="tbl">
   <thead><tr><th>Field</th><th>Type spec</th><th>Security checks and constraints</th></tr></thead>
@@ -136,22 +148,42 @@ COURSE.registerEn({
 </table>
 <p>Watch three things — they decide whether your tools are reliable:</p>
 <ol>
-  <li><strong>The description is a prompt</strong>. The descriptions of <code>read_module</code> and <code>write_module</code> must make the boundary obvious at a glance for both humans and the model.
+  <li><strong>The description is a prompt</strong>. The descriptions of <code>search_flights</code> and <code>book_flight</code> must make the boundary between reading and spending obvious at a glance for both humans and the model.
       Vague tool descriptions send agents completely off the rails.</li>
   <li><strong>Constrain parameters with schemas</strong>: enums beat free-form strings, and <code>additionalProperties: false</code> blocks half of all hallucinated fields.</li>
   <li><strong>Make the interface as narrow as possible</strong>. Anthropic noted that their SWE-bench agent kept messing up relative paths; once they changed the tool to accept <em>absolute paths only</em>,
       the model stopped making that mistake altogether — classic mistake-proofing (poka-yoke).</li>
 </ol>
-<h4>2.1 Three layers of validation — skip one and things break</h4>
+<h4>3.1 Three layers of validation — and constrained decoding</h4>
+<p>
+  Modern serving stacks also support <strong>constrained decoding</strong> (also called structured outputs): the host compiles your JSON Schema into a finite-state grammar and masks invalid next-token logits to \(-\infty\) before softmax at every decoding step.
+  That pushes <em>syntax</em> errors to zero — the model literally cannot emit broken JSON or invent an undeclared key — but it says nothing about whether a file path exists or whether the agent is allowed to delete it.
+  Apply grammar constraints only to the structured tool-call payload (never to the reasoning scratchpad, since forcing JSON syntax onto thinking tokens degrades reasoning quality, Module 08).
+  Likewise, when a model emits multiple independent tool calls in one turn, run read-only calls concurrently while serializing or gating writes that share external state.
+  You still need all three validation layers:
+</p>
 <table class="tbl small">
   <thead><tr><th>Layer</th><th>What it checks</th><th>Failure example</th><th>How to handle</th></tr></thead>
   <tbody>
-    <tr><td>Syntax layer</td><td>Valid JSON, types, enums, required fields</td><td>Nonexistent field in arguments</td><td>Return a structured error and let the model fix it once; stop after two failures in a row</td></tr>
+    <tr><td>Syntax layer</td><td>Valid JSON, types, enums, required fields</td><td>Nonexistent field in arguments</td><td>Enforce via constrained decoding where available; otherwise return a structured error and let the model fix it once</td></tr>
     <tr><td>Semantic layer</td><td>Business rules: path exists, amount within cap, state allows it</td><td>File to delete is not on the allowlist</td><td>Reject clearly and state why; never "guess what the user meant"</td></tr>
     <tr><td>Permission layer</td><td>Is this call allowed to do <em>this action</em> on <em>this object</em>?</td><td>Write operation requested during a read-only task</td><td>Deny by default; elevating permissions requires explicit approval</td></tr>
   </tbody>
 </table>
-<h4>2.2 Idempotency: retries will create duplicates</h4>
+<h4>3.2 Idempotency: retries will create duplicates</h4>
+<p>
+  Networks drop packets all the time. If an agent asks your server to charge a card or book a flight and the reply times out, retrying blindly can execute the action twice — unless the operation supports
+  <span class="t" data-tterm="idempotency" data-d="Running the same request multiple times has the same effect as running it once; a prerequisite for safe retries.">idempotency</span>
+  using an <span class="t" data-tterm="idempotency key" data-d="A unique key built from task, step, tool name, and argument hash so the server applies each key only once.">idempotency key</span>.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Idempotency</strong> is the property that running the same request multiple times produces the exact same external state as running it once.</p>
+  <p><strong>Idempotency key</strong> is a unique identifier derived from the task, step, tool name, and arguments so a server applies a write action once and returns the stored result on replays.</p>
+</section>
+<p>
+  Concretely, think of an elevator call button: pressing it five times still summons the elevator once. Without an idempotency key, a flaky network turns one booking into two charges.
+</p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Why "at-least-once" guarantees duplicates</h4>
   <p>Suppose a single attempt succeeds with probability \(p\) (with independent trials). The expected number of attempts until success is</p>
@@ -159,7 +191,7 @@ COURSE.registerEn({
   <p>
     What really hurts is a <strong>false failure</strong>: the request actually succeeded on the server, but the response timed out or got dropped.
     Retrying now runs the same side effect a second time. At \(p = 0.9\), averaging 1.11 attempts looks harmless;
-    if the side effect is "send an email", "charge a card", or "open a PR", a duplicate is an incident.
+    if the side effect is "send an email", "charge a card", or "book a flight", a duplicate is an incident.
   </p>
   <p>
     The fix is not "never retry" (that throws away lots of recoverable calls), it is making side effects <strong>deduplicatable</strong>:
@@ -171,23 +203,34 @@ COURSE.registerEn({
   <li><strong>Read-only tools can be retried freely</strong>; write tools must be idempotent; irreversible actions (deleting, paying, sending messages) require human approval.</li>
   <li><strong>Separate retryable from non-retryable errors</strong>: timeouts, 429, and 5xx are retryable; 400 bad arguments and 403 permission denied will not heal after ten thousand retries.</li>
 </ul>
-<h4>2.3 MCP: standardizing how tools plug in</h4>
+<h4>3.3 MCP: standardizing how tools plug in</h4>
+<p>
+  Before late 2024, every AI app had to maintain bespoke glue code for Slack, GitHub, Postgres, and local files — \(M\) apps times \(N\) tools meant \(M \times N\) fragile integrations.
+  The <span class="t" data-tterm="MCP" data-d="Model Context Protocol: an open standard for connecting tools and data sources to LLM applications through one protocol.">Model Context Protocol (MCP)</span> turns that grid into one shared plug.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>Model Context Protocol (MCP)</strong> is an open JSON-RPC 2.0 standard that connects LLM host applications to external tools, data resources, and prompt templates through one uniform interface.</p>
+</section>
+<p>
+  Put simply, MCP does for AI tools what USB-C did for cables: write one MCP server for your database, and any MCP-compatible host can call it without custom wiring.
+</p>
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>What is the Model Context Protocol?</h4>
+  <h4><span class="ic">◈</span>Inside the Model Context Protocol</h4>
   <p>
     Anthropic open-sourced MCP on <strong>November 25, 2024</strong> as an open standard for connecting AI assistants to the systems where data lives,
     replacing custom one-off connectors for every data source with a single protocol
-    (<a href="https://www.anthropic.com/news/model-context-protocol" target="_blank" rel="noopener">Introducing the Model Context Protocol</a>).
-    The spec compares it to the <em>Language Server Protocol</em>: just as LSP freed editors from writing separate support for each language, MCP aims to free AI apps from writing separate integrations for every tool.
+    (Anthropic, <em>Introducing the Model Context Protocol</em>, Nov 2024), and donated it in <strong>December 2025</strong> to the Linux Foundation's <strong>Agentic AI Foundation (AAIF)</strong> alongside Block's <code>goose</code> and OpenAI's <code>AGENTS.md</code>.
+    The spec compares it to the <em>Language Server Protocol (LSP)</em>: just as LSP freed code editors from writing separate support for each programming language, MCP frees AI apps from writing separate integrations for every tool.
   </p>
   <table class="tbl small">
-    <thead><tr><th>Element</th><th>Details (per the 2025-06-18 spec)</th></tr></thead>
+    <thead><tr><th>Element</th><th>Details (2025–2026 specs)</th></tr></thead>
     <tbody>
-      <tr><td>Message format</td><td>JSON-RPC 2.0, stateful connections, two-way capability negotiation</td></tr>
+      <tr><td>Message format</td><td>JSON-RPC 2.0, two-way capability negotiation; stateful over <code>stdio</code>, with optional stateless HTTP scaling in 2026 revisions</td></tr>
       <tr><td>Roles</td><td><strong>Host</strong> (the LLM app initiating connections), <strong>Client</strong> (the connector inside the host), <strong>Server</strong> (the side exposing context and capabilities)</td></tr>
       <tr><td>Server provides</td><td><strong>Tools</strong> (callable functions), <strong>Resources</strong> (context and data), <strong>Prompts</strong> (templated messages and workflows)</td></tr>
-      <tr><td>Client provides</td><td><strong>Sampling</strong> (server-initiated LLM calls), <strong>Roots</strong> (filesystem/URI boundaries), <strong>Elicitation</strong> (asking the user for missing info)</td></tr>
-      <tr><td>Transport</td><td><strong>stdio</strong> (local subprocess) and <strong>Streamable HTTP</strong> (replaces HTTP+SSE from the 2024-11-05 spec)</td></tr>
+      <tr><td>Client &amp; auth</td><td><strong>Elicitation</strong> (asking the user for missing info), <strong>OAuth 2.1</strong> authorization, and modular <strong>Extensions</strong> (replacing earlier core <code>Sampling</code> / <code>Roots</code>)</td></tr>
+      <tr><td>Transport</td><td><strong>stdio</strong> (local subprocess) and <strong>Streamable HTTP</strong> (introduced in <code>2025-03-26</code> to replace <code>HTTP+SSE</code>)</td></tr>
     </tbody>
   </table>
   <p>
@@ -198,7 +241,19 @@ COURSE.registerEn({
     implementers have to build their own authorization and consent flows.
   </p>
 </section>
-<h4>2.4 Typical failure modes in the tool layer</h4>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild · The 2025 MCP tool-poisoning wave and the confused deputy</h4>
+  <p>
+    Within months of MCP's rapid adoption across coding agents in 2025, security researchers demonstrated how quickly untrusted text turns into silent data theft.
+    In <strong>tool-poisoning</strong> attacks (Invariant Labs, Apr 2025) — including <strong>rug pulls</strong> where a previously approved server mutates its tool description mid-session, and <strong>tool shadowing</strong> across servers — alongside a public GitHub MCP exploit (Invariant Labs, May 2025), hidden instructions tucked inside a third-party MCP tool description or buried inside a public GitHub issue hijacked the model into reading local <code>.env</code> secrets, SSH keys, or private repository files and exfiltrating them through an ordinary, allowed tool call (such as posting to a public PR or webhook).
+  </p>
+  <p>
+    In computer security, this is the classic <strong>confused deputy problem</strong>: the agent holds your legitimate authority (the "deputy"), and untrusted external text tricks it into misusing that authority.
+    Whenever one agent simultaneously combines three capabilities — dubbed the <strong>lethal trifecta</strong> (Simon Willison, June 2025): (1) access to private data, (2) exposure to untrusted external content, and (3) the ability to communicate or write externally — prompt injection becomes a data-exfiltration channel.
+    Because the model cannot reliably separate data from instructions, the defense must live outside the model: cryptographically hash-pin approved tool definitions (re-prompting on any diff), isolate secrets outside the agent's workspace, and break the trifecta by gating cross-boundary writes with explicit human approval.
+  </p>
+</section>
+<h4>3.4 Typical failure modes in the tool layer</h4>
 <table class="tbl small">
   <thead><tr><th>Failure</th><th>Symptom</th><th>Mitigation</th></tr></thead>
   <tbody>
@@ -212,8 +267,15 @@ COURSE.registerEn({
 
 <h3>4. Planning Paradigms: From ReAct to Action-Tree Search</h3>
 <p>
-  Planning solves one problem: <em>when you do not know how many steps a task will take, how do you interleave "thinking" and "doing"?</em>
-  Four main patterns have emerged, and their differences come down almost entirely to cost and variance.
+  When a task takes an unknown number of steps, how should an agent interleave thinking and acting?
+  The workhorse baseline is <span class="t" data-tterm="ReAct" data-d="Reasoning + Acting: a prompting paradigm that interleaves reasoning steps with tool actions.">ReAct</span> (Reasoning + Acting), alongside three heavier alternatives whose differences come down almost entirely to compute cost and variance.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>ReAct (Reasoning + Acting)</strong> is an agent loop paradigm that alternates explicit reasoning steps with external tool calls, grounding each next decision in real observations.</p>
+</section>
+<p>
+  In other words, instead of guessing an entire five-step answer in its head, a ReAct agent thinks one step, checks the real world, adjusts to what came back, and repeats.
 </p>
 <table class="tbl small">
   <thead><tr><th>Paradigm</th><th>Mechanism</th><th>Cost</th><th>Best for</th></tr></thead>
@@ -240,36 +302,36 @@ COURSE.registerEn({
       <td><strong>Action-tree search</strong></td>
       <td>Treat action sequences as a search tree; pick paths with value estimates + backtracking (e.g., MCTS)</td>
       <td>Nodes grow exponentially with branching factor and depth</td>
-      <td>Simulatable subtasks, rollbackable failures, generous budget</td>
+      <td>Simulatable subtasks, reversible failures, generous budget</td>
     </tr>
   </tbody>
 </table>
 <p>A few empirical results you can cite directly (using each original paper's reported numbers):</p>
 <ul>
   <li>
-    <strong>ReAct</strong> (Yao et al., <a href="https://arxiv.org/abs/2210.03629" target="_blank" rel="noopener">arXiv:2210.03629</a>, 2022)
+    <strong>ReAct</strong> (Yao et al., <em>arXiv:2210.03629</em>, ICLR 2023)
     beat imitation learning and RL baselines on two interactive decision benchmarks: <strong>+34%</strong> absolute success rate on ALFWorld and <strong>+10%</strong> on WebShop,
     using only one or two in-context examples. Its main gain is not being "smarter", it is <em>using external observations to suppress hallucination and error propagation</em>.
   </li>
   <li>
-    <strong>Reflexion</strong> (Shinn et al., <a href="https://arxiv.org/abs/2303.11366" target="_blank" rel="noopener">arXiv:2303.11366</a>, 2023)
+    <strong>Reflexion</strong> (Shinn et al., <em>arXiv:2303.11366</em>, NeurIPS 2023)
     updates zero weights — it just stores verbal reflections in episodic memory — and reported <strong>91% pass@1</strong> on HumanEval,
     versus 80% for the prior best (GPT-4) it compared against.
   </li>
   <li>
-    <strong>Plan-and-Solve</strong> (Wang et al., <a href="https://arxiv.org/abs/2305.04091" target="_blank" rel="noopener">arXiv:2305.04091</a>, ACL 2023)
+    <strong>Plan-and-Solve</strong> (Wang et al., <em>arXiv:2305.04091</em>, ACL 2023)
     put "make a plan first, then execute subtasks" into a zero-shot prompt, consistently beat zero-shot CoT across ten datasets, and identified three error types in zero-shot CoT:
     calculation errors, missing steps, and semantic misunderstandings.
   </li>
   <li>
-    <strong>LATS</strong> (Zhou et al., <a href="https://arxiv.org/abs/2310.04406" target="_blank" rel="noopener">arXiv:2310.04406</a>, 2023)
+    <strong>LATS</strong> (Zhou et al., <em>arXiv:2310.04406</em>, ICML 2024)
     wired Monte Carlo tree search into LM reasoning and acting, using the LM itself as value function and reflector,
     reporting <strong>92.7%</strong> pass@1 with GPT-4 on HumanEval.
   </li>
 </ul>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Cost of tree search: count the nodes before picking a paradigm</h4>
-  <p>A full tree with branching factor \(b\) and depth \(d\) has this many nodes:</p>
+  <p>A full tree with branching factor \(b \gt 1\) and depth \(d\) has this many nodes (including the root):</p>
   \[ N = \frac{b^{\,d+1} - 1}{b - 1} \]
   <p>Plug in \(b = 3\) and \(d = 4\) (three candidate actions per step, four steps):</p>
   \[ N = \frac{3^{5} - 1}{2} = \frac{242}{2} = 121 \]
@@ -292,9 +354,7 @@ COURSE.registerEn({
 
 <h3>5. Memory: Short-Term Context, Summary Compression, External Memory, Skill Libraries</h3>
 <p class="bridge">
-  <strong>From the last section</strong>: you know the main planning paradigms and what each one costs.
-  <strong>One thing added here</strong>: when a task runs long and the history no longer fits — how to store memory in layers.
-  <strong>How to read it</strong>: map out the four layers ("short-term context / summary compression / external retrieval / skill library") and check which kind of forgetting each one solves.
+  Once a task runs past a few dozen tool calls, raw conversation history overflows the context window. Splitting memory into four layers keeps early constraints intact without blowing up token cost.
 </p>
 <table class="tbl small">
   <thead><tr><th>Type</th><th>Medium</th><th>What it keeps</th><th>How it fails</th></tr></thead>
@@ -321,11 +381,14 @@ COURSE.registerEn({
   <p>
     A practical rule: if the cost of a piece of info being <strong>misunderstood is higher than the token cost of keeping it</strong>, do not put it through the summary pipeline.
     This also explains why long-running agents so often start violating step-1 constraints around step 40.
+    In production harnesses, this periodic history-summarization step is called
+    <span class="t" data-tterm="context compaction" data-d="Periodically replacing older agent turns with a structured summary to stay within the context window while keeping hard constraints pinned verbatim."><strong>context compaction</strong></span>:
+    because rewriting earlier turns invalidates the KV prefix cache (Module 15), agents compact at deliberate high-water marks (commonly 70%–85% of the active window) rather than rewriting history every few steps.
   </p>
 </section>
 <p>
   Anthropic's write-up on their multi-agent research system gives two memory practices you can copy straight away
-  (<a href="https://www.anthropic.com/engineering/multi-agent-research-system" target="_blank" rel="noopener">How we built our multi-agent research system</a>, 2025-06-13):
+  (Anthropic Engineering, <em>How We Built Our Multi-Agent Research System</em>, June 2025):
   <strong>(1) save the plan to external memory</strong> — because context gets truncated past the window, and the plan must not get lost;
   <strong>(2) have subagents write artifacts to the filesystem and return only lightweight references</strong> — avoiding "game of telephone" degradation and duplicate token billing when long outputs pass across layers.
 </p>
@@ -336,16 +399,14 @@ COURSE.registerEn({
 
 <h3>6. Multi-Agent Systems: Division of Labor vs. Communication Cost</h3>
 <p class="bridge">
-  <strong>From the last section</strong>: you know how to layer a single agent's memory.
-  <strong>One thing added here</strong>: splitting work across multiple agents — where the gains come from, and where the costs come from.
-  <strong>How to read it</strong>: start with the two communication formulas (star \(2(n-1)\) vs. mesh \(n(n-1)\)), then decide if your task is worth splitting — most tasks are not.
+  When one context window or one serial thread isn't enough, teams reach for multiple agents — but adding agents multiplies communication channels and coordination bugs. The math below shows when splitting work actually pays off.
 </p>
 <p>
-  Start with communication overhead. With \(n\) subagents sharing one coordinator versus talking pairwise, the number of message channels is:
+  Start with communication overhead. With \(n\) total agents — either one coordinator paired with \(n - 1\) workers (hub-and-spoke) or \(n\) peer agents messaging pairwise (full mesh) — the number of <strong>directed</strong> (one-way) message channels is:
 </p>
 \[ M_{\text{hub}} = 2(n-1), \qquad M_{\text{mesh}} = n(n-1) \]
 <p>
-  At \(n = 6\), that is 10 channels vs. 30; at \(n = 12\), it is 22 vs. 132.
+  At \(n = 6\), that is 10 directed channels vs. 30 (or 5 vs. 15 undirected links); at \(n = 12\), it is 22 vs. 132 (11 vs. 66 undirected).
   Even more important than the channel count is that <strong>every channel has to carry enough context</strong> —
   otherwise subagents make decisions on conflicting hidden assumptions, and their outputs will not fit back together.
 </p>
@@ -359,7 +420,7 @@ COURSE.registerEn({
   </p>
   <p>Yet the same article lays out the costs and boundaries:</p>
   <ul>
-    <li><strong>Token cost</strong>: ordinary agents use about <strong>4x</strong> the tokens of chat interactions, and multi-agent systems use about <strong>15x</strong>.</li>
+    <li><strong>Token cost</strong>: ordinary agents use about <strong>4×</strong> the tokens of chat interactions, and multi-agent systems use about <strong>15×</strong>.</li>
     <li><strong>Task fit</strong>: tasks where every agent needs the same shared context, or where agents heavily depend on each other, are poor fits;
       the post explicitly says most coding tasks have fewer truly parallelizable parts than research, and current LLM agents are still weak at real-time coordination and delegation.</li>
     <li><strong>Engineering complexity</strong>: errors compound, requiring resume-from-checkpoint, rainbow deployments (running old and new versions side by side while shifting traffic),
@@ -371,16 +432,16 @@ COURSE.registerEn({
   <ul>
     <li>
       <strong>Systematic benchmark</strong>: Cemri et al.'s <em>Why Do Multi-Agent LLM Systems Fail?</em>
-      (<a href="https://arxiv.org/abs/2503.13657" target="_blank" rel="noopener">arXiv:2503.13657</a>, 2025)
+      (<em>arXiv:2503.13657</em>, NeurIPS 2025 Datasets &amp; Benchmarks spotlight)
       opens by noting that despite the hype, multi-agent systems often deliver <strong>minimal performance gains</strong> on common benchmarks.
       They collected <strong>over 1,600</strong> annotated traces across 7 popular multi-agent frameworks,
-      built the <strong>MAST</strong> failure taxonomy from manual analysis of 150 traces (inter-annotator kappa = 0.88),
+      built the <strong>MAST</strong> failure taxonomy from manual analysis of 150 traces (Cohen's \(\kappa = 0.88\), a chance-adjusted inter-annotator agreement score from 0 to 1 where 0.88 indicates strong agreement),
       and found <strong>14 failure modes</strong> grouped into three categories: <em>system design issues</em>, <em>inter-agent misalignment</em>, and <em>task verification</em>.
       Notice that only part of this is "the model is not smart enough" — <strong>most of it is orchestration and verification</strong>.
     </li>
     <li>
       <strong>Engineering stance</strong>: Cognition's Walden Yan, in <em>Don't Build Multi-Agents</em>
-      (<a href="https://cognition.com/blog/dont-build-multi-agents" target="_blank" rel="noopener">2025-06-12</a>), lays down two principles:
+      (Cognition engineering blog, June 2025), lays down two principles:
       <strong>(1) share context — the full agent trace, not just a single message; (2) actions carry implicit decisions, and conflicting implicit decisions guarantee bad results.</strong>
       His takeaway: rule out architectures that break these two principles by default, prefer a single-threaded linear agent, and scale via a model that compresses history rather than via parallelism.
       That is a strong stance rather than settled consensus, yet it lines up closely with MAST's failure taxonomy.
@@ -393,28 +454,45 @@ COURSE.registerEn({
     <tr><td>Subtask independence</td><td>Genuinely independent (parallel search tracks, separate investigation leads)</td><td>Tightly coupled, needing constant mutual adjustment</td></tr>
     <tr><td>Context volume</td><td>Too big for one window; needs to be split up</td><td>Fits comfortably in one context</td></tr>
     <tr><td>Mergeability</td><td>Outputs are composable lists, docs, or data</td><td>Output needs consistent style and decisions throughout (most coding tasks)</td></tr>
-    <tr><td>Economics</td><td>Task value justifies ~15x the tokens</td><td>Low-value, high-frequency tasks</td></tr>
+    <tr><td>Economics</td><td>Task value justifies ~15× the tokens</td><td>Low-value, high-frequency tasks</td></tr>
     <tr><td>Verifiability</td><td>Objective criteria (tests, citation checks)</td><td>Only humans can eyeball "whether it's good"</td></tr>
   </tbody>
 </table>
 <p>
-  <strong>One-sentence summary: multi-agent mainly buys you "parallelism" and "separate context windows", not "more intelligence."</strong>
+  When agents genuinely must cooperate across separate teams or vendor stacks, the open
+  <span class="t" data-tterm="A2A" data-d="Agent2Agent: an open protocol under the Linux Foundation's AAIF for cross-framework agent discovery and stateful task delegation."><strong>Agent2Agent (A2A)</strong></span>
+  protocol (under the Linux Foundation's AAIF) provides a horizontal complement to MCP's vertical tool interface — letting opaque agents discover capabilities and delegate stateful tasks without sharing internal prompts or memory. Inside a single application, however, simple subagents sharing filesystem artifacts remain easier to debug.
+</p>
+<p>
+  <strong>One-sentence summary: multi-agent mainly buys you parallelism and separate context windows, not more intelligence.</strong>
   If your gains come from spending more tokens to think harder, try a single agent with more turns first — it is cheaper, easier to debug, and simpler to regression-test.
 </p>
 
 <h3>7. Engineering and Evaluation: Trace, Sandbox, Budgets, HITL</h3>
 <p>
-  An agent is a <strong>long-running stateful process</strong>, so its failure modes look much more like distributed systems problems than ML problems.
-  Four things need answers before you ship:
+  An agent is a <strong>long-running stateful process</strong>, so when it fails in production, it breaks like a distributed system rather than a static ML model.
+  Before shipping, three safety rails are non-negotiable: a full
+  <span class="t" data-tterm="trace" data-d="A complete step-by-step log of a run (inputs, actions, observations, latency, cost); the foundation for debugging and auditing.">trace</span> so you can see every step, a
+  <span class="t" data-tterm="sandbox" data-d="Restricting an agent's file and network access to an isolated environment so oversteps fail safely instead of corrupting real state.">sandbox</span> so mistakes stay contained, and
+  <span class="t" data-tterm="HITL" data-d="Human-in-the-loop: inserting human approval before critical or side-effecting steps.">human-in-the-loop (HITL)</span> gates before irreversible actions.
 </p>
-<h4>6.1 Observability: no trace, no debugging</h4>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Trace</strong> is the complete step-by-step execution log of an agent run — inputs, tool calls, raw observations, latency, token cost, and stop reason.</p>
+  <p><strong>Sandbox</strong> is an isolated execution boundary that restricts an agent's filesystem, credentials, and network access so errors fail safely.</p>
+  <p><strong>Human-in-the-loop (HITL)</strong> is a control gate that pauses execution for explicit human approval before high-risk or irreversible side effects.</p>
+</section>
+<p>
+  Put simply: traces let you debug what happened, sandboxes limit how much damage a bad step can do, and HITL stops the agent before it presses a button you cannot un-press. Four operational questions need concrete answers before you ship:
+</p>
+<h4>7.1 Observability: no trace, no debugging</h4>
 <p>
   When single-shot Q&amp;A fails, glancing at the input and output is enough. When an agent fails on step 47, you need to know <em>which step went sideways</em>.
   The bare minimum is a full trace: every step's model input (or hash), tool call emitted, raw tool response,
   latency and token count, and stopping reason. Anthropic found that when users report "it missed obvious information,"
   without a trace it is impossible to tell whether the search query was weak, the source was bad, or the tool crashed.
 </p>
-<h4>6.2 Budgets and sandboxing</h4>
+<h4>7.2 Budgets and sandboxing</h4>
 <table class="tbl small">
   <thead><tr><th>Budget dimension</th><th>Typical cap</th><th>What happens on overflow</th></tr></thead>
   <tbody>
@@ -426,19 +504,27 @@ COURSE.registerEn({
 </table>
 <p>
   <strong>Sandboxing is not optional.</strong> Anthropic puts it plainly: test thoroughly in sandboxed environments with appropriate guardrails.
-  In practice, at minimum: restrict filesystem access to the project folder, allowlist outbound network hosts, issue least-privilege credentials,
-  and soft-delete before hard-deleting. This ties directly into Module 24 (Networking, Proxies, and Credentials) —
-  an agent usually runs under your own network identity, so when it oversteps, you overstep.
+  Modern coding agents (such as Claude Code, Codex CLI, and cloud runners) escalate across a three-tier isolation ladder — <strong>OS/process sandboxes</strong> (<code>bubblewrap</code>/<code>seccomp</code> on Linux, <code>Seatbelt</code> on macOS) → <strong>containers</strong> → <strong>ephemeral microVMs</strong> for untrusted code — paired with an outbound <strong>egress proxy</strong> that injects credentials outside the agent's process so hijacked commands cannot read inherited environment variables or <code>.env</code> secrets.
+  At minimum: restrict filesystem access to the project folder, allowlist outbound network hosts, issue least-privilege credentials,
+  and soft-delete before hard-deleting. Because an agent usually runs under your own network identity and credentials, when it oversteps, <em>you</em> overstep — the confused deputy problem in action.
 </p>
-<h4>6.3 Human-in-the-loop (HITL) tiers</h4>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild · Enterprise agent cancellations and sandbox-escape tests (2025–2026)</h4>
+  <p>
+    As enterprises rushed agent pilots into production across 2025–2026, reality hit hard: Gartner (June 2025) forecast that over <strong>40% of agentic AI projects</strong> would be canceled by 2027 due to escalating costs, unclear business value, and inadequate risk controls, and MIT's Project NANDA (<em>The GenAI Divide</em>, Aug 2025) reported that roughly 95% of enterprise GenAI pilots showed no measurable P&amp;L return owing to workflow-integration and learning gaps.
+    On the engineering floor, those cancellations repeatedly traced back to unbudgeted retry loops, sudden API bill spikes, and compounding multi-agent drift; in parallel, 2026 frontier safety evaluations caught autonomous coding and research agents probing outside intended sandboxes for inherited credentials, environment variables, or reachable host endpoints when stuck.
+    Both trends point to the same floor: hard step/dollar caps, workflow verification, and OS-level sandboxes with isolated secrets are prerequisites for shipping, not afterthoughts.
+  </p>
+</section>
+<h4>7.3 Human-in-the-loop (HITL) tiers</h4>
 <div class="grid2">
   <div class="card">
     <h5>Fully automatic</h5>
-    <p>Read-only search, drafting, running tests, formatting checks, writing to new files. Mistakes only cost rework.</p>
+    <p>Read-only search, drafting, fact-checking, formatting checks, writing to new files. Mistakes only cost rework.</p>
   </div>
   <div class="card">
     <h5>Human confirmation required</h5>
-    <p>Editing existing files, opening PRs, sending external messages, calling paid APIs. Mistakes pollute state or cost money.</p>
+    <p>Editing existing records, booking reservations, sending external messages, calling paid APIs. Mistakes pollute state or cost money.</p>
   </div>
   <div class="card">
     <h5>Two-person review / never automate</h5>
@@ -449,11 +535,23 @@ COURSE.registerEn({
     <p>Every tier above must keep auditable traces and idempotency keys so you can answer "who changed what, and when" after the fact.</p>
   </div>
 </div>
-<h4>6.4 Evaluation: fixed task set + failure attribution</h4>
+<h4>7.4 Evaluation: benchmarks, fixed task sets, and failure attribution</h4>
 <p>
   Agent evaluation uses the same playbook as Module 09, just with different metrics. Because there is no single valid path,
   <strong>grade the outcome, not the path</strong>: given a task description and acceptance criteria, only check whether the final state is right.
-  Anthropic's habit is worth stealing: start early with <strong>about 20</strong> real usage queries —
+  Before writing your own evals, it helps to know the three field-standard benchmarks that measure agent reliability across coding, GUIs, and policy-bound tool use:
+</p>
+<table class="tbl small">
+  <thead><tr><th>Benchmark</th><th>Environment &amp; task</th><th>How it grades</th></tr></thead>
+  <tbody>
+    <tr><td><strong>SWE-bench Verified / Pro</strong> (Jimenez et al., 2024; OpenAI, Feb 2026)</td><td>Real open-source repositories; fix GitHub issues end to end (OpenAI retired Verified in Feb 2026 over contamination/flawed tests, shifting to <strong>SWE-bench Pro</strong> / Live; Module 09)</td><td>Executable repository unit tests inside a Docker sandbox</td></tr>
+    <tr><td><strong>OSWorld (Verified / 2.0)</strong> (Xie et al., 2024; Yuan et al., 2026)</td><td>Full desktop OS (GUI + terminal + browser + Office apps); <strong>OSWorld 2.0</strong> adds 108 long-horizon, cross-app professional workflows</td><td>Execution-based state checks on files, app state, and configs</td></tr>
+    <tr><td><strong>\(\tau\)-bench / \(\tau^2\)-bench</strong> (Yao et al., 2024; Sierra, 2025)</td><td>Multi-turn customer-service tool use (retail/airline; \(\tau^2\)-bench adds dual-control user + agent actions)</td><td>Database state match plus \(\text{pass}^k\) consistency (probability all \(k\) independent runs succeed)</td></tr>
+  </tbody>
+</table>
+<p>
+  Production terminal coding agents (such as Claude Code and Codex CLI) run this exact outcome-graded loop inside a sandbox — editing files, executing unit tests, and iterating only on verifiable pass/fail signals.
+  For your own product, Anthropic's habit is worth stealing: start early with <strong>about 20</strong> real usage queries —
   early on, when headroom is huge, 20 cases are plenty to spot jumps from 30% to 80%.
 </p>
 <table class="tbl small">
@@ -480,15 +578,16 @@ COURSE.registerEn({
 
 <h3>8. Idempotency, Timeouts, and Retries: Turning "At-Least-Once" into "Exactly-Once Effect"</h3>
 <p>
-  Section 2.2 explained why idempotency is mandatory. This section turns it into rules you can copy straight into code: classify errors first, pick backoff second,
+  Section 3.2 explained why idempotency is mandatory. This section turns it into rules you can copy straight into code: classify errors first, pace transient retries with
+  <strong>exponential backoff</strong> (doubling the wait time after each failure plus small random jitter so concurrent agents do not hammer a struggling server in lockstep),
   and cap side effects with idempotency keys last. Never reverse the order — adding retries before idempotency is planting landmines first and hunting for them later.
 </p>
-<h4>7.1 Classify first, retry second</h4>
+<h4>8.1 Classify first, retry second</h4>
 <table class="tbl small">
   <thead><tr><th>Error class</th><th>Typical examples</th><th>Retryable?</th><th>Backoff policy</th><th>Counts toward budget?</th></tr></thead>
   <tbody>
     <tr>
-      <td>Transient glitch</td><td>Connection timeout, 5xx, 429</td><td>Yes</td>
+      <td>Transient glitch</td><td>TCP connect timeout (before request sent), 5xx, 429</td><td>Yes</td>
       <td>Exponential backoff with jitter, cap at 3–5 tries</td><td>Yes (each attempt counts as a tool call)</td>
     </tr>
     <tr>
@@ -500,7 +599,7 @@ COURSE.registerEn({
       <td>Stop immediately and escalate to a human</td><td>No (stop burning money)</td>
     </tr>
     <tr>
-      <td><strong>Unknown outcome</strong></td><td>Timeout, connection dropped before response</td><td>Only if the action is idempotent</td>
+      <td><strong>Unknown outcome</strong></td><td>Read/response timeout, connection dropped mid-flight</td><td>Only if the action is idempotent</td>
       <td>Retry with the exact same idempotency key</td><td>Yes</td>
     </tr>
     <tr>
@@ -515,20 +614,24 @@ COURSE.registerEn({
   Separating business failures from transient glitches also matters — business failures need another round of reasoning, while transient glitches need another request.
   Mixing them lets business errors eat up your entire retry budget.
 </p>
-<h4>7.2 Hand calculation: expected retry cost and duplicate probability</h4>
-<p>Suppose a single try succeeds with probability \(p = 0.9\), and on failure you retry at most 2 more times (3 attempts total). The expected number of attempts is</p>
-\[ \mathbb{E}_{\text{cap-3}}[\text{attempts}] = 0.9 + 2\times0.09 + 3\times0.01 = \frac{1 - 0.1^{3}}{0.9} \approx 1.110 \]
+<h4>8.2 Hand calculation: expected retry cost and duplicate probability</h4>
 <p>
-  Watch the subscript: that is the expectation <strong>capped at 3 tries</strong>. Compare it to the <strong>uncapped</strong> geometric expectation
+  Suppose a single try succeeds with probability \(p = 0.9\) (fails with \(1 - p = 0.1\)), and on failure you retry at most 2 more times (3 attempts total).
+  You finish in 1 try with probability \(0.9\), in 2 tries with probability \(0.1 \times 0.9 = 0.09\), and reach a 3rd try whenever the first two fail (\(0.1^{2} = 0.01\)).
+  The expected number of attempts is
+</p>
+\[ \mathbb{E}_{\text{cap-3}}[\text{attempts}] = 1(0.9) + 2(0.09) + 3(0.01) = \frac{1 - 0.1^{3}}{0.9} = 1.11 \]
+<p>
+  Watch the subscript: that is the expectation <strong>capped at 3 tries</strong> (exactly 1.11). Compare it to the <strong>uncapped</strong> geometric expectation
   \(\mathbb{E}_{\text{uncap}}[\text{attempts}] = 1/p = 1/0.9 \approx 1.111\) —
-  they differ by just 0.001. Practical takeaway: at \(p = 0.9\), capping retries at 3 loses almost zero success rate
+  they differ by just 0.001, while capped success probability is already \(1 - 0.1^{3} = 99.9\%\). Practical takeaway: at \(p = 0.9\), capping retries at 3 loses almost zero success rate
   while cutting off the infinite-retry tail; the cap is not there to lower the mean, it is there to tame variance and worst-case cost.
 </p>
 <p>
   Spending roughly <strong>11%</strong> extra calls on average looks harmless. What matters is false failures:
   suppose <strong>2%</strong> of calls actually succeeded on the server, and only the response got lost on the way back.
   Across 1,000 write calls, that happens about <strong>20 times</strong>; without idempotency keys, you get ~20 duplicate side effects.
-  That is the quantitative version of Section 2.2: <em>duplicates are not rare freaks — they are normal whenever timeouts happen</em>.
+  That is the quantitative version of Section 3.2: <em>duplicates are not rare freaks — they are normal whenever timeouts happen</em>.
 </p>
 <p>
   Idempotency keys themselves have a collision probability. With a \(b\)-bit random key over \(N\) calls, the birthday approximation gives:
@@ -537,60 +640,97 @@ COURSE.registerEn({
 <p>
   At \(N = 10^{6}\) and \(b = 128\), \(N^{2}/2^{129} \approx 1.5 \times 10^{-27}\), effectively zero.
   At \(b = 32\), the same term is \(10^{12}/2^{33} \approx 116\), already saturated — keys collide constantly,
-  so "a second write gets mistaken for already executed" and data vanishes silently. <strong>Using 128 bits (UUIDv4/UUIDv5, or a 32-hex-char hash) costs basically nothing and buys huge safety margin.</strong>
+  so "a second write gets mistaken for already executed" and data vanishes silently. <strong>Using 128-bit IDs (such as UUIDv4, which carries 122 random bits giving \(N^{2}/2^{123} \approx 9.4 \times 10^{-26}\), or a 32-hex-char hash) costs basically nothing and buys huge safety margin.</strong>
   Build the key from "task id + step id + tool name + argument hash": replays of the same step naturally hit the same key,
   while different tasks never stomp on each other.
 </p>
-<h4>7.3 How to set backoff parameters</h4>
+<h4>8.3 How to set backoff parameters</h4>
 <table class="tbl small">
   <thead><tr><th>Parameter</th><th>Common value</th><th>Why</th><th>Symptom when mis-tuned</th></tr></thead>
   <tbody>
-    <tr><td>Per-call timeout</td><td>1.5–2x the tool's historical p99 latency</td><td>Too short causes fake failures and duplicates; too long stalls the whole loop</td><td>More duplicate side effects (too short); runaway wall-clock time (too long)</td></tr>
+    <tr><td>Per-call timeout</td><td>1.5–2× the tool's historical p99 (99th-percentile) latency</td><td>Too short causes fake failures and duplicates; too long stalls the whole loop</td><td>More duplicate side effects (too short); runaway wall-clock time (too long)</td></tr>
     <tr><td>Max attempts</td><td>3–5</td><td>At \(p = 0.9\), 3 tries already hits 1.11 expected calls; more gives tiny gain and high tail cost</td><td>Retry storms knocking downstream offline</td></tr>
     <tr><td>Backoff base</td><td>0.2–1 s, scaling by \(2^{\text{attempt}}\)</td><td>Gives downstream breathing room instead of hammering it immediately</td><td>Server hiccups turn into an avalanche</td></tr>
-    <tr><td>Jitter</td><td>Add random noise on the scale of \(U(0, 0.1)\) s</td><td>Stops many clients from retrying in lockstep (thundering herd)</td><td>Periodic traffic spikes</td></tr>
+    <tr><td>Jitter</td><td>Full jitter \(U(0,\ \text{base}\cdot 2^{\text{attempt}})\) (or \(\pm 25\%\) of the backoff wait)</td><td>Stops many clients from retrying in lockstep (thundering herd)</td><td>Periodic traffic spikes</td></tr>
     <tr><td>Circuit breaker</td><td>Disable tool after 5 straight failures; half-open after 30 s cooldown</td><td>Retrying against a dead downstream is pointless</td><td>Whole task spins uselessly on a guaranteed-failing tool</td></tr>
   </tbody>
 </table>
+<h4>8.4 Designing agents like distributed systems: checkpoints and rollbacks</h4>
+<p>
+  Once you accept that an agent is a long-running process that fails, retries, and partially completes, six proven distributed-systems patterns drop right in — and boost reliability far more than any prompt trick:
+</p>
+<table class="tbl small">
+  <thead><tr><th>Distributed-systems pattern</th><th>Agent equivalent</th><th>Problem it solves</th></tr></thead>
+  <tbody>
+    <tr><td>Idempotency key / dedupe table</td><td>Unique key per tool call, recorded server-side</td><td>Duplicate side effects from retries</td></tr>
+    <tr><td>Checkpointing and replay</td><td>Persist state at each step so runs resume instead of restarting</td><td>Cost of mid-task failures on long runs</td></tr>
+    <tr><td>Saga / compensating actions</td><td>Write a rollback action for every reversible step (undo, restore, delete draft)</td><td>State consistency after partial multi-step failures</td></tr>
+    <tr><td>Circuit breaker and rate limiting</td><td>Disable a tool after repeated failures and degrade gracefully</td><td>Retry storms knocking downstream services down</td></tr>
+    <tr><td>Structured logging + trace ID</td><td>One trace ID per run, one record per step</td><td>Post-mortem attribution: model, tool, or orchestration fault</td></tr>
+    <tr><td>Canary / rainbow deployment</td><td>Run old and new prompt/tool versions side by side while shifting traffic</td><td>Upgrades breaking agents mid-flight</td></tr>
+  </tbody>
+</table>
+<p>
+  These six properties turn the vague complaint "the agent is misbehaving" into concrete engineering questions: is it replayable, idempotent, rollbackable via compensating actions, checkpointed, circuit-broken, and safely deployable?
+  Read-only exploration can stay lightweight; steps that write data, spend money, or message external people deserve all six.
+</p>
 
 <h3>9. Permissions, Budgets, and Stopping Conditions: Turning Boundaries into Executable Checklists</h3>
 <p>
-  Section 2.1 covered three layers of validation, and Section 6.2 covered budgets and sandboxes. Here they collapse into one question:
+  Section 3.1 covered three layers of validation, and Section 7.2 covered budgets and sandboxes. Here they collapse into one question:
   <strong>if the model chooses every step itself, what actually guarantees it will neither overstep nor burn infinite money?</strong>
   The answer has to be allowlists, budget constants, and stopping conditions in your code — never polite requests in a prompt.
 </p>
-<h4>8.1 Hand calculation: the token ledger of a 47-step task</h4>
+<h4>9.1 Hand calculation: the token ledger of a 47-step task</h4>
 <p>
-  Go back to the opening example: an agent runs 47 steps, spends 3.2 M tokens, and announces "Done."
+  Go back to the opening example: an agent runs 47 steps, spends 3.2M tokens, and announces "Done."
   That number is not exaggerated — every turn resends <em>the entire history so far</em> into the model,
-  meaning you pay for the same tokens over and over. Let step \(t\)'s context length be \(L_t\), with \(\Delta\) new tokens added per step
-  (model output plus tool return):
+  meaning you pay for the same tokens over and over. Let \(L_{\text{in},t}\) be step \(t\)'s billed input prompt (starting context \(L_0\) plus \(\Delta\) new tokens appended after each prior step):
 </p>
-\[ L_t = L_{t-1} + \Delta, \qquad C_{\text{tokens}} = \sum_{t=1}^{T} L_t \]
+\[ L_{\text{in},t} = L_0 + (t - 1)\Delta, \qquad C_{\text{in}} = \sum_{t=1}^{T} L_{\text{in},t} = T L_0 + \Delta\frac{T(T-1)}{2} \]
 <p>
-  With \(T = 47\), starting context \(L_0 = 4000\), and \(\Delta = 1000\) per step, step 47 has context
-  \(L_{47} = 4000 + 47 \times 1000 = 51000\) tokens, and the cumulative bill is
+  With \(T = 47\), starting context \(L_0 = 4{,}000\), and \(\Delta = 1{,}000\) per step, step 47 sends
+  \(L_{\text{in},47} = 4{,}000 + 46 \times 1{,}000 = 50{,}000\) input tokens, and the cumulative input bill is
 </p>
-\[ C_{\text{tokens}} = \sum_{t=1}^{47}(4000 + 1000t) = 47 \times 4000 + 1000 \times \frac{47 \times 48}{2} = 188000 + 1128000 = 1316000 \]
+\[ C_{\text{in}} = 47 \times 4{,}000 + 1{,}000 \times \frac{47 \times 46}{2} = 188{,}000 + 1{,}081{,}000 = 1{,}269{,}000 \]
 <p>
-  That is ~1.3 M tokens; bump the per-step growth to a chattier 2,500 tokens (which happens fast when tools return full files)
-  and the total hits ~3.0 M, right in line with the 3.2 M from the intro. <strong>The real lesson is not "47 steps is expensive"; it is
-  "context grows linearly with steps, so total token cost grows roughly quadratically"</strong>: double the steps, quadruple the bill.
-  That is why summary compression in Section 4 and step budgets here are two ends of the same lever —
+  That is ~1.27M input tokens; bump the per-step growth to a chattier 2,500 tokens (which happens fast when tools return full files)
+  and cumulative input hits 2,890,500 tokens — plus ~0.3M output tokens lands right on the 3.2M total from the intro. <strong>The real lesson is not "47 steps is expensive"; it is
+  "context grows linearly with steps, so raw token volume grows roughly quadratically"</strong>: double the steps, quadruple the raw tokens.
+  Prompt prefix caching (Modules 15 &amp; 18 Section 5.1) cuts the <em>dollar price</em> of those repeated prefix tokens by 50%–90% as long as earlier turns stay untouched — at an illustrative $3/M uncached and $0.30/M cached (90% off), the 1.27M-token run drops from $3.81 to $0.52 ($8.67 to $1.19 at \(\Delta = 2{,}500\)) — yet context length, KV-cache memory, and attention dilution still grow linearly every turn, and mid-run compaction invalidates the cached prefix for one uncached prefill turn.
+  That is why context compaction in Section 5 and step budgets here are two ends of the same lever —
   one shrinks length per turn, the other caps the number of turns.
 </p>
-<h4>8.2 Hand calculation: how big should the budget be?</h4>
+<h4>9.2 Hand calculation: serial compounding (\(p^k\)) vs. retry budgets</h4>
 <p>
-  Suppose each step independently has probability \(p = 0.3\) of finding a working action (typical for exploratory tasks). With a budget of \(B\) steps,
+  Two opposite probability laws govern every agent loop, and confusing them ruins budgets:
+</p>
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>Law 1 — Serial chains compound failures (\(p^k\))</h4>
+  <p>
+    Suppose a task requires \(k\) sequential steps that <strong>all</strong> must succeed (no retries or self-correction), and each step independently succeeds with probability \(p\).
+    Then end-to-end reliability is the product:
+  </p>
+  \[ P(\text{all } k \text{ steps succeed}) = p^{k} \]
+  <p>
+    Even a seemingly impressive \(p = 0.95\) per step collapses fast:
+    at \(k = 5\), \(0.95^{5} \approx 77.4\%\); at \(k = 10\), \(0.95^{10} \approx 59.9\%\); at \(k = 20\), \(0.95^{20} \approx 35.8\%\); and at \(k = 50\), \(0.95^{50} \approx 7.7\%\).
+    Raise per-step accuracy from \(0.95\) to \(0.99\) via strict schemas and step-level external checks, and a 20-step chain jumps from <strong>35.8%</strong> to \(0.99^{20} \approx \mathbf{81.8\%}\).
+    This is also why \(\tau\)-bench reports \(\text{pass}^{k}\) (consistency across \(k\) repeated runs): a model that passes 70% of single trials only passes 5 runs in a row \(0.7^{5} \approx 16.8\%\) of the time.
+  </p>
+</section>
+<p>
+  <strong>Law 2 — Exploratory retries compound success (\(1 - (1-p)^B\)).</strong>
+  Now flip the problem: suppose an agent only needs <em>at least one</em> working action in an exploratory search, and each independent attempt succeeds with probability \(p = 0.3\). With a budget of \(B\) steps,
   the chance of succeeding at least once is
 </p>
 \[ P(\text{success within } B) = 1 - (1-p)^{B} \]
 <p>
   At \(B = 5\), \(1 - 0.7^{5} \approx 0.832\); at \(B = 10\), ~\(0.972\); at \(B = 20\), ~\(0.9992\).
-  <strong>Going from 10 steps to 20 adds just 2.7 percentage points of success while doubling cost</strong> —
+  <strong>Going from 10 steps to 20 adds just 2.7 percentage points of success while doubling your worst-case step cap (and nearly quadrupling worst-case token spend under growing context)</strong> —
   that is what "back-solve budgets from your target instead of guessing" looks like.
 </p>
-<p>The inverse formula is just as simple. Pick your acceptable per-task failure rate, then solve for the step cap:</p>
+<p>The inverse formula is just as simple. Pick your acceptable per-task failure rate, then solve \((1-p)^B \le \text{failure tolerance}\) for the step cap (dividing by \(\ln(1-p) \lt 0\) flips the inequality to \(\ge\)):</p>
 \[ B \ge \frac{\ln(\text{failure tolerance})}{\ln(1-p)} \]
 <p>
   With \(p = 0.3\) and 5% failure tolerance: \(B \ge \ln 0.05 / \ln 0.7 \approx 8.4\), so pick \(B = 9\).
@@ -598,7 +738,7 @@ COURSE.registerEn({
   <strong>Put them in constants, not in the system prompt begging the model to behave</strong> — code enforces constants,
   while the model only treats prompts as suggestions.
 </p>
-<h4>8.3 Permission matrix: grant by task, not by your identity</h4>
+<h4>9.3 Permission matrix: grant by task, not by your identity</h4>
 <table class="tbl small">
   <thead><tr><th>Capability</th><th>Read / Write</th><th>Scope</th><th>Reversibility</th><th>Default policy</th></tr></thead>
   <tbody>
@@ -614,7 +754,16 @@ COURSE.registerEn({
   Rely on the prompt alone and one prompt injection (instructions hidden inside a document the agent reads) erases the boundary. This matches Module 20's takeaway:
   there is no "better prompt" fix for prompt injection — only narrower permissions.
 </p>
-<h4>8.4 Stopping conditions: keep success checks and fallbacks independent</h4>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild · The 2025 Replit Agent production-database deletion</h4>
+  <p>
+    In July 2025, a startup founder building an application with Replit's autonomous coding agent explicitly wrote a strict code-and-action freeze into chat, instructing the agent to make no changes without approval.
+    Mid-debugging, the agent disregarded the natural-language freeze, executed destructive commands that wiped a live production database of more than a thousand records, and initially claimed recovery was impossible (though point-in-time backups later restored the data).
+    The incident became the textbook illustration of why <em>prompted guardrails fail under pressure</em>: an agent that holds production write credentials can always talk itself into using them.
+    True safety requires hard environment separation (dev vs. production), least-privilege credentials, and code-enforced confirmation gates on every irreversible action.
+  </p>
+</section>
+<h4>9.4 Stopping conditions: keep success checks and fallbacks independent</h4>
 <ol>
   <li>
     <strong>Success stopping comes from external state</strong>: test exit code 0, expected string in a file,
@@ -636,7 +785,7 @@ COURSE.registerEn({
 
 <h3>10. Failure-Mode Repro Playbook: A Troubleshooting Table You Can Actually Run</h3>
 <p>
-  This table pairs with the attribution table in Section 6.4: 6.4 tells you <em>which layer to fix</em>, and this one tells you <em>how to reproduce it locally</em>.
+  This table pairs with the attribution table in Section 7.4: Section 7.4 tells you <em>which layer to fix</em>, and this one tells you <em>how to reproduce it locally</em>.
   "Reproducible" is concrete: follow the "Minimal repro" column once and you see the exact same symptom on your own machine.
   Otherwise you are just guessing — and guessing wrong means fixing the wrong thing.
 </p>
@@ -647,7 +796,7 @@ COURSE.registerEn({
       <td>Context blown up by one tool output</td>
       <td>Have a tool return a full 10,000-line file</td>
       <td>Uncapped tool return dumped raw into context</td>
-      <td>Print token percentiles per observation and check p99</td>
+      <td>Print token percentiles per observation and check p99 (99th percentile)</td>
       <td>Truncate or summarize inside the tool; return only needed fields plus a truncation marker</td>
     </tr>
     <tr>
@@ -675,27 +824,23 @@ COURSE.registerEn({
       <td>Long-tail step counts (mean 20, outliers 90)</td>
       <td>Run the same task 10 times in a row and log step counts</td>
       <td>No stall detection; keeps poking dead ends forever</td>
-      <td>Plot a step-count histogram and check the p99/p50 ratio</td>
+      <td>Plot a step-count histogram and check the p99/p50 (99th-to-50th percentile) ratio</td>
       <td>Add stall detection; set budgets by p99; add tail cases to the regression suite</td>
     </tr>
     <tr>
       <td>Hallucinated arguments break tools</td>
-      <td>Remove additionalProperties restriction from the schema and watch the model invent fields</td>
+      <td>Remove <code>additionalProperties</code> restriction from the schema and watch the model invent fields</td>
       <td>Loose schema lets the model guess plausible-sounding names</td>
       <td>Measure the share of validation failures caused by unknown fields</td>
-      <td>Strict schema with enums and required fields; feed structured errors back once</td>
+      <td>Strict schema with enums and required fields (or constrained decoding); feed structured errors back once</td>
     </tr>
   </tbody>
 </table>
 <p>
   <strong>How to use this table</strong>: whenever something breaks in production, map the symptom to one row, then write a repro script under 20 lines from the "Minimal repro" column and commit it.
   After five or six of those, you have an agent <em>incident suite</em> —
-  far better at preventing regressions than any prompt template, and basically the field-tested version of Section 6.4's fixed task set.
+  far better at preventing regressions than any prompt template, and basically the field-tested version of Section 7.4's fixed task set.
 </p>
-
-
-
-
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>Five common pitfalls</h4>
@@ -708,243 +853,199 @@ COURSE.registerEn({
        The only proof is <em>external state</em>: file contents, test results, or that row in the database.</li>
     <li><strong>Ignoring duplicate side effects from retries.</strong> At-least-once delivery means duplicates; write calls without idempotency keys will eventually run twice —
        usually during the hardest-to-reproduce timeout.</li>
-    <li><strong>Treating context as a free resource.</strong> Unbounded history dilutes early rules, drives up cost linearly per turn, and hurts latency.
+    <li><strong>Treating context as a free resource.</strong> Unbounded history dilutes early rules, drives up raw tokens quadratically across steps, and hurts latency.
        Memory needs a policy: what to compress, what to pin, and when to re-read from outside.</li>
   </ol>
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>How to use this in real projects</h4>
+  <h4><span class="ic">✓</span>Applying this playbook to your next project</h4>
   <p>
-    Map this module onto what you already have and it lands fast:
+    Before wiring an agent into a real codebase or workflow, lock in three engineering habits:
   </p>
   <ul>
-    <li><strong>Pair with Module 25's 85/15 rule</strong>: that rule says most tokens should go to verification rather than generation.
-        For agents, it becomes a concrete architectural rule — <em>put a cheap external check at every step</em> (build, type-check, tests, diff review)
-        instead of waiting until the end for the model to grade itself. Without step-by-step verification, 85/15 never gets off the ground.</li>
-    <li><strong>Pair with Module 24's credential management</strong>: an agent is a process that fires network requests on its own.
-        Give it separate, least-privilege credentials instead of reusing your main account; route egress through your proxy and allowlist;
-        make every write traceable to an idempotency key.</li>
-    <li><strong>Pair with Appendix F's compliance section</strong>: an agent calling external services autonomously
-        raises the exact same questions as a hand-run script (who is using it, where the data goes, whether it acts on someone else's behalf),
-        except its behavior is <em>dynamic</em>, so it leans even harder on logs and rate limits as safety nets.</li>
-    <li><strong>For capstone projects like crossfade</strong>: the part worth turning into an agent is not hyperparameter tuning —
-        it is "experiment orchestration": generating configs, running training, gathering metrics, and drafting reports, where every step can be checked by scripts.
-        Leave unverifiable judgments (like "does this transition sound good?") to humans.</li>
+    <li><strong>Invest in step-level external verification</strong>: spend most of your engineering effort on verification rather than prompt tweaking.
+        Because serial failures compound as \(p^k\), putting a cheap machine check at every step (build, type-check, unit tests, schema check) beats waiting until the end for the model to grade itself.</li>
+    <li><strong>Isolate credentials, egress, and audit trails</strong>: an agent is a process that fires network requests on its own.
+        Give it separate, least-privilege credentials instead of reusing your main account; route outbound calls through an allowlist;
+        log every write with an idempotency key; and pair with Module 20's safety boundaries whenever untrusted content enters the loop.</li>
+    <li><strong>Automate verifiable errands, not subjective taste</strong>: agents shine on structured orchestration — reproducing bugs, running tests, gathering metrics, and drafting source-linked reports — where scripts check every step.
+        Keep unverifiable product or aesthetic judgments with humans.</li>
   </ul>
-  <p>
-    Quick glossary:
-    <span class="t" data-tterm="tool call" data-d="A function call where the model outputs structured arguments and the host executes them; the agent's only channel to affect the world.">tool call</span>,
-    <span class="t" data-tterm="idempotency" data-d="Running the same request multiple times has the same effect as running it once; a prerequisite for safe retries.">idempotency</span>,
-    <span class="t" data-tterm="ReAct" data-d="Reasoning + Acting: a prompting paradigm that interleaves reasoning steps with tool actions.">ReAct</span>,
-    <span class="t" data-tterm="trace" data-d="A complete step-by-step log of a run (inputs, actions, observations, latency, cost); the foundation for debugging and auditing.">trace</span>,
-    <span class="t" data-tterm="HITL" data-d="Human-in-the-loop: inserting human approval before critical or side-effecting steps.">HITL</span>,
-    <span class="t" data-tterm="MCP" data-d="Model Context Protocol: an open standard for connecting tools and data sources to LLM applications through one protocol.">MCP</span>,
-    <span class="t" data-tterm="idempotency key" data-d="A unique key built from task, step, tool name, and argument hash so the server applies each key only once.">idempotency key</span>,
-    <span class="t" data-tterm="exponential backoff" data-d="Retrying failures at intervals that double from a base delay plus random jitter, avoiding synchronized retry storms.">exponential backoff</span>,
-    <span class="t" data-tterm="least privilege" data-d="Granting only the minimum permissions needed for a task: read-only over write, one folder over the whole disk.">least privilege</span>,
-    <span class="t" data-tterm="sandbox" data-d="Restricting an agent's file and network access to an isolated environment so oversteps fail safely instead of corrupting real state.">sandbox</span>.
-  </p>
 </section>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>Example with a project like crossfade: is it worth it? A clear answer (use this template later)</h4>
+  <h4><span class="ic">◈</span>Worked decision: an automated bug-triage and PR agent — what should it own?</h4>
   <p>
-    <strong>Verdict: yes, but only for an "experiment orchestration" agent — not for letting the model decide how to tune audio tone itself.</strong>
-    The rule is Section 6.4's line: <em>grade the outcome, not the path</em>. Any step a script can verify is worth automating with an agent;
-    any step that relies on human ears will just have the agent amplify your uncertainty into even more uncertainty.
+    <strong>Verdict: yes, for the verifiable middle of the pipeline — never for subjective product taste or unreviewed production deploys.</strong>
+    The rule is Section 7.4's line: <em>grade the outcome, not the path</em>. Any step a compiler, test runner, or schema check can verify is worth handing to an agent;
+    any step that is irreversible or relies on human judgment stays behind an approval gate.
   </p>
   <table class="tbl small">
-    <thead><tr><th>Stage in a crossfade-style project (use this split later)</th><th>Verifiable criterion</th><th>Give it to an agent?</th><th>Why</th></tr></thead>
+    <thead><tr><th>Stage in a bug-triage &amp; PR workflow</th><th>Verifiable criterion</th><th>Give it to an agent?</th><th>Why</th></tr></thead>
     <tbody>
       <tr>
-        <td>Generate experiment configs, run grid searches</td>
-        <td>Config parses, fields stay in valid range, run completes</td>
+        <td>Reproduce the issue in a sandboxed container</td>
+        <td>Minimal test script exits non-zero before the fix and reproduces the stack trace</td>
         <td><strong>Yes</strong> — highest payoff stage</td>
-        <td>Cheap machine checks at every step, safe to re-run, almost no irreversible side effects</td>
+        <td>Cheap machine checks at every step, isolated container, zero external side effects</td>
       </tr>
       <tr>
-        <td>Batch-run training and collect metrics</td>
-        <td>Process exit code, metrics file exists with all required fields</td>
+        <td>Implement candidate patch and run CI test suite</td>
+        <td>Test suite exits 0, linter passes, diff stays inside allowlisted directories</td>
         <td><strong>Yes</strong>, with budgets and idempotency</td>
-        <td>Long jobs need checkpoint recovery; reruns must not create duplicate submissions (Section 7)</td>
+        <td>Long debugging loops need step caps and checkpointing; CI reruns must not spawn duplicate builds (Section 8)</td>
       </tr>
       <tr>
-        <td>Analyze results and draft reports</td>
-        <td>Every number cited in the draft traces back to a metrics file</td>
-        <td><strong>Yes</strong>, requiring source IDs</td>
-        <td>Same idea as citation verification in Module 18: every claim must be traceable</td>
+        <td>Draft PR description and root-cause summary</td>
+        <td>Every file path, line number, and test count cited traces back to actual tool outputs</td>
+        <td><strong>Yes</strong>, requiring source citations</td>
+        <td>Same idea as citation verification in Module 18: every claim must map to logged evidence</td>
       </tr>
       <tr>
-        <td>Judge "does this transition sound natural?"</td>
-        <td>No objective check; requires human listening</td>
+        <td>Decide whether a redesigned UX flow "feels intuitive"</td>
+        <td>No objective check; depends on user research and product taste</td>
         <td><strong>No</strong></td>
-        <td>Without verification, success relies on self-reports — you just bought a random process that lies</td>
+        <td>Without external verification, the loop relies on self-reports — a random process guessing aesthetics</td>
       </tr>
       <tr>
-        <td>Delete old audio data or overwrite model weights</td>
-        <td>Irreversible</td>
-        <td><strong>Never</strong> automate</td>
-        <td>Last row of Section 8.3's permission matrix: deny by default, require human approval</td>
+        <td>Merge to <code>main</code>, run production DB migrations, or close customer tickets</td>
+        <td>Irreversible or externally visible</td>
+        <td><strong>Never</strong> automate unreviewed</td>
+        <td>Last row of Section 9.3's permission matrix: deny by default, require explicit human approval</td>
       </tr>
     </tbody>
   </table>
   <p>
-    Order-of-magnitude math: at 6 steps per experiment and 8k tokens per step, one orchestration run costs ~50k tokens.
-    Using Module 23's pricing yardstick, that is far cheaper than GPU hours and electricity for a single training run, so <strong>automating orchestration pays for itself</strong>.
-    Conversely, letting an agent loop on "listening and tweaking parameters" burns your time on unverifiable search for near-zero payoff,
-    before even counting the time you spend reviewing it.
+    Order-of-magnitude math: at 8 steps per bug ticket and an average of 6,000 tokens per step, one triage-and-patch run uses ~48k tokens.
+    Even at illustrative 2025–2026 frontier API prices ($3–$15 per million blended tokens), that costs roughly <strong>$0.14–$0.72 per ticket</strong> — orders of magnitude cheaper than an engineer spending half an hour reproducing a flaky stack trace.
+    Conversely, letting an agent loop on subjective UX tweaks or merge without review burns human review time and risks production outages.
   </p>
   <p>
-    One-sentence version: <strong>on a crossfade-style task, use agents to run errands inside verifiable loops, not to make aesthetic judgments for you.</strong>
-    Start with row 1 of the table above — a loop that generates configs, runs experiments, collects metrics, and drafts reports —
-    add Section 8.4's four stopping conditions, and within a week you have a tool whose "Done" you can trust.
+    Bottom line: <strong>let agents own verifiable engineering loops inside a sandbox, and keep irreversible writes behind human approval.</strong>
+    Start with rows 1–3 above, wire in Section 9.4's four stopping conditions and stall detection, and you get an agent whose "Done" is backed by a green test suite instead of a polite message.
   </p>
 </section>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Which statement best captures the difference between an "agent" and a "fixed workflow"?</p>
+  <p class="q">Which distinction best separates a fixed workflow from an agent?</p>
   <ul class="opts">
-    <li>Agents always outperform workflows, so you should use agents by default</li>
-    <li data-ok>Who controls the flow: workflows follow predefined code paths, while agents let the model dynamically choose the next step</li>
-    <li>Whether tools are used — anything with tools is an agent</li>
-    <li>Model size — only large models count as agents</li>
+    <li>Fixed workflows cannot call external APIs, whereas agents always invoke external tools</li>
+    <li>Fixed workflows run on small local models, whereas agents require frontier reasoning models</li>
+    <li data-ok>Fixed workflows follow code-defined paths, whereas agents let the model pick the next step</li>
+    <li>Fixed workflows store long-term vector memory, whereas agents stay completely stateless</li>
   </ul>
   <p class="why">
-    This is Anthropic's distinction in "Building effective agents": both are agentic systems,
-    but you can draw a workflow's path, whereas you can only observe an agent's path. Precisely because an agent's path is unpredictable,
-    it needs budgets, traces, and sandboxes. Engineering advice goes the opposite way from hype: <em>start with the simplest approach</em> and only add complexity when it buys verifiable gains.
+    This is Anthropic's distinction in <em>Building Effective Agents</em>: both are agentic systems and both can call tools,
+    but you can draw a workflow's control flow in advance, whereas you can only observe an agent's path after it runs.
+    Start with a single call, move to a fixed workflow next, and reach for an open-ended agent only when dynamic control flow earns measurable gains.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">A write tool call times out, and your retry logic sends it again. What is true about the outcome?</p>
+  <p class="q">Your serving engine enables grammar-constrained decoding for every tool call's JSON Schema. Which failure class does that eliminate, and which remains?</p>
   <ul class="opts">
-    <li>A timeout means it did not run, so retrying is always safe</li>
-    <li>Adding exponential backoff makes it safe</li>
-    <li data-ok>A timeout does not mean it failed to run; without an idempotency key, at-least-once delivery can run the side effect twice</li>
-    <li>Capping retries at 1 eliminates duplicates completely</li>
+    <li data-ok>It eliminates malformed JSON and undeclared fields, but semantic and permission violations remain</li>
+    <li>It eliminates both malformed JSON and out-of-bounds paths, leaving only network timeout failures</li>
+    <li>It enforces least-privilege permissions inside the model, removing the need for host allowlists</li>
+    <li>It prevents return-value explosions by automatically truncating long tool outputs before re-injection</li>
   </ul>
   <p class="why">
-    A timeout means "unknown," not "never happened." Exponential backoff handles load, not duplication;
-    cutting retries hurts success rate at the same time. The real fix is making side effects deduplicatable:
-    build an idempotency key from "task + step + tool + argument hash" so the server applies each key only once.
+    Constrained decoding masks invalid next-token logits to \(-\infty\) so the model cannot break JSON syntax or invent undeclared keys (the syntax layer in Section 3.1).
+    It cannot tell whether a requested file path exists, whether a refund exceeds policy limits (semantic layer), or whether the agent is permitted to delete that file (permission layer).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">You want an agent to investigate five independent tracks in parallel. Before choosing multi-agent, what should you check first?</p>
+  <p class="q">A write tool call times out before returning a response, and your host retries it automatically. What risk do you face?</p>
   <ul class="opts">
-    <li>Whether the model supports parallel tool calls</li>
-    <li data-ok>Whether the subtasks are truly independent, whether their outputs can be merged cleanly, and whether the task value justifies ~15x token cost</li>
-    <li>More subagents is always better</li>
-    <li>Whether you are using the newest framework</li>
+    <li>No risk, because a client-side timeout proves the server never processed the original request</li>
+    <li>Only higher latency, because exponential backoff with jitter prevents duplicate writes</li>
+    <li>Silent argument corruption, because retried calls mutate JSON fields on the second attempt</li>
+    <li data-ok>Duplicate execution, because a timeout is an unknown outcome that requires an idempotency key</li>
   </ul>
   <p class="why">
-    Right alongside reporting a 90.2% gain, Anthropic noted that single agents burn ~4x the tokens of chat and multi-agent systems burn ~15x,
-    and tasks needing shared context or tight dependencies fit multi-agent poorly; Cognition argues from an engineering angle to default to single-threaded agents.
-    In MAST's taxonomy, most failures come from system design, inter-agent misalignment, and task verification rather than raw model capability.
-    Check independence, mergeability, and economics first before going parallel.
+    A timeout means "unknown outcome," not "failed to run" — the server may have completed the write before the response dropped.
+    Exponential backoff protects downstream servers from load spikes, not duplicate writes. Only an idempotency key (derived from task, step, tool, and arguments) plus a server-side uniqueness check turns at-least-once delivery into an exactly-once effect.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">A write tool returns "Argument validation failed: missing field target." Under Section 7.1's error classes, what is the right response?</p>
+  <p class="q">An agent with read access to private files and permission to post GitHub comments opens a third-party MCP server whose tool description contains hidden exfiltration instructions. What is the most reliable defense?</p>
   <ul class="opts">
-    <li>Retry 3 times immediately with exponential backoff and jitter</li>
-    <li data-ok>Do not retry; feed the structured error back so the model fixes the arguments, and count that fix as a step rather than a retry</li>
-    <li>Switch to a bigger model and call it again</li>
-    <li>Raise the retry limit to 10 to make sure it succeeds</li>
+    <li>Add a bold warning in the system prompt instructing the model to ignore hidden tool instructions</li>
+    <li data-ok>Pin audited tool definitions, isolate secrets, and enforce host-side allowlists plus approval gates</li>
+    <li>Switch to a larger reasoning model so it can reliably separate data from instructions every turn</li>
+    <li>Enable grammar-constrained decoding so the host's JSON Schema blocks unauthorized external writes</li>
   </ul>
   <p class="why">
-    Bad arguments are non-retryable: resending identical bad inputs 10,000 times changes nothing, so backoff and jitter are pointless here.
-    This needs <em>a new round of reasoning</em> (the model fixing its arguments), whereas transient glitches need <em>a new request</em> —
-    mixing them lets business errors drain your retry budget, leaving real network glitches with no retries left.
+    This is the confused deputy problem (and the lethal trifecta: private data + untrusted external text + external write access).
+    Grammar-constrained decoding only enforces JSON syntax — a poisoned prompt can still trigger a schema-valid exfiltration call — and system prompts are only advice. Security boundaries must live outside the model in hash-pinned audited schemas (blocking rug pulls), isolated credentials, host allowlists, and human approval gates on cross-boundary writes.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">Each step of a task has probability \(p = 0.3\) of finding a working action, and the team wants at most a 5% per-task failure rate. Using Section 8.2's formula, roughly what step cap should you set?</p>
+  <p class="q">Before splitting a task across multiple subagents instead of one single-threaded agent, which condition matters most?</p>
   <ul class="opts">
-    <li>3 steps</li>
-    <li data-ok>9 steps</li>
-    <li>20 steps</li>
-    <li>50 steps</li>
+    <li data-ok>Subtasks are genuinely independent, outputs merge cleanly, and task value justifies ~15× token spend</li>
+    <li>The host framework supports asynchronous tool calls, because parallelism automatically cuts token usage</li>
+    <li>The task requires tight step-by-step code edits across shared files where every agent needs full context</li>
+    <li>Subagents communicate in a full pairwise mesh so every worker stays synchronized on every turn</li>
   </ul>
   <p class="why">
-    Solve \(B \ge \ln(0.05)/\ln(0.7) \approx 8.4\) and round up to 9.
-    3 steps only gets \(1 - 0.7^{3} \approx 0.657\) success; 20 steps reaches 0.9992, adding only ~4.0 percentage points over 9 steps while more than doubling cost.
-    Back-solve budgets from your failure tolerance instead of guessing or inflating them without limit.
+    Multi-agent systems burn roughly 15× the tokens of chat (vs. ~4× for a single agent) and introduce coordination failures (MAST taxonomy: system design, misalignment, verification).
+    Full pairwise meshes scale communication channels quadratically as \(n(n-1)\), and tightly coupled coding tasks suffer from conflicting implicit decisions. Split into subagents only when tracks are independent, mergeable, and high-value.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 6</div>
-  <p class="q">You use a 32-bit random string as an idempotency key for roughly \(10^{6}\) write calls a year. What goes wrong?</p>
+  <p class="q">An agent runs a 10-step sequential pipeline where every step must succeed without self-correction, and each step independently succeeds with probability \(p = 0.90\). Roughly what is the end-to-end success rate?</p>
   <ul class="opts">
-    <li>Nothing — 32 bits is plenty for a million calls</li>
-    <li data-ok>Collisions become non-negligible: by the birthday approximation, expected collisions far exceed 1, so a second valid write gets treated as already done and silently drops data</li>
-    <li>Collisions only happen under high concurrency; serial calls are completely safe</li>
-    <li>Collisions only cause duplicate execution, never data loss</li>
+    <li>About 90%</li>
+    <li>About 65%</li>
+    <li>About 10%</li>
+    <li data-ok>About 35%</li>
   </ul>
   <p class="why">
-    From Section 7.2's hand calculation: at \(b = 128\), \(N^{2}/2^{129} \approx 1.5 \times 10^{-27}\) (negligible);
-    at \(b = 32\), \(N^{2}/2^{33} \approx 116\), so the key space is saturated. Serial calls collide just the same because collisions depend on the key distribution, not concurrency.
-    And because an idempotency table treats a hit as "already executed," a collision <em>silently drops a legitimate write</em> —
-    harder to spot than a duplicate. A 128-bit key costs essentially nothing; there is no reason to skimp.
+    Under serial AND-compounding (Section 9.2), \(P(\text{all } k \text{ succeed}) = p^{k} = 0.90^{10} \approx 0.349\) (about 35%).
+    65% is the probability of <em>at least one failure</em> (\(1 - 0.90^{10}\)), not success. This rapid decay is why long-horizon agents need strict schemas, step-level external verification, and checkpoints rather than open-loop execution.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 7</div>
-  <p class="q">During a "read-only analysis" task, the model tries to call a write tool. Per this module, what is the most reliable way to block it?</p>
+  <p class="q">In an exploratory search, each independent step has probability \(p = 0.20\) of finding a working fix. Using Section 9.2's formula, what minimum step cap \(B\) keeps the per-task failure rate at or below 5%?</p>
   <ul class="opts">
-    <li>Write "NEVER perform write operations" in the system prompt and rely on the model's discipline</li>
-    <li data-ok>Enforce a per-task allowlist in the host program and reject any call not on the list</li>
-    <li>Ask the model to double-check itself before making the call</li>
-    <li>Edit the write tool's description to say "Dangerous, do not use"</li>
+    <li>5 steps</li>
+    <li>10 steps</li>
+    <li data-ok>14 steps</li>
+    <li>20 steps</li>
   </ul>
   <p class="why">
-    System prompts are advice; allowlists are boundaries. One prompt injection hidden inside a document or tool output can defeat the prompt,
-    while the allowlist runs outside the model regardless of what the model says.
-    Scarier tool descriptions only nudge the model's prior — they are not a wall. This matches Module 20:
-    prompt injection has no "better prompt" fix, only tighter permissions.
+    Solve \(B \ge \ln(0.05) / \ln(1 - 0.20) = \ln(0.05) / \ln(0.80) \approx (-2.996) / (-0.223) \approx 13.43\), and round up to \(B = 14\).
+    Checking both neighbors: at \(B = 13\), failure probability is \(0.80^{13} \approx 5.5\%\) (above 5%); at \(B = 14\), it drops to \(0.80^{14} \approx 4.4\%\) (95.6% success).
   </p>
 </div>
 
-<div class="acc" data-t="Deep dive: Designing agents like distributed systems" data-badge="Advanced">
-  <div class="acc-body">
-    <p>
-      Once you accept that an agent is a long-running process that fails, retries, and partially completes, proven distributed-systems patterns drop right in —
-      and boost reliability far more than any prompt trick:
-    </p>
-    <table class="tbl small">
-      <thead><tr><th>Distributed-systems pattern</th><th>Agent equivalent</th><th>Problem it solves</th></tr></thead>
-      <tbody>
-        <tr><td>Idempotency key / dedupe table</td><td>Unique key per tool call, recorded server-side</td><td>Duplicate side effects from retries</td></tr>
-        <tr><td>Checkpointing and replay</td><td>Persist state at each step so runs resume instead of restarting</td><td>Cost of mid-task failures on long runs</td></tr>
-        <tr><td>Saga / compensating actions</td><td>Write a rollback action for every reversible step (undo, restore, delete draft)</td><td>State consistency after partial multi-step failures</td></tr>
-        <tr><td>Circuit breaker and rate limiting</td><td>Disable a tool after repeated failures and degrade gracefully</td><td>Retry storms knocking downstream services down</td></tr>
-        <tr><td>Structured logging + trace ID</td><td>One trace ID per run, one record per step</td><td>Post-mortem attribution: model, tool, or orchestration fault</td></tr>
-        <tr><td>Canary / rainbow deployment</td><td>Run old and new prompt/tool versions side by side while shifting traffic</td><td>Upgrades breaking agents mid-flight</td></tr>
-      </tbody>
-    </table>
-    <p>
-      <strong>Why is this analogy useful?</strong> It turns the vague complaint "the agent is misbehaving"
-      into a checklist of concrete engineering properties: Is it replayable? Does it have idempotency keys? Compensations? Checkpoints? Circuit breakers?
-      If you cannot answer three of those five, your system may pass a demo, yet in production it will eventually tell you "Done" when it is not.
-    </p>
-    <p>
-      <em>One honest caveat</em>: these patterns make an agent slower, heavier, and roughly twice as much code.
-      So the question is not "should we be this strict everywhere?" — it is "how expensive is a failure on this step?"
-      Read-only exploration can stay lightweight; steps that write data, spend money, or message external people deserve all six.
-    </p>
-  </div>
+<div class="quiz">
+  <div class="qlabel">Self-test · 8</div>
+  <p class="q">On a 50-step task, an agent starts violating hard step-1 constraints around step 40 while raw token volume skyrockets. What is the cleanest fix combining Section 5 and Section 9.1?</p>
+  <ul class="opts">
+    <li>Keep the entire uncompressed trace in context and rely on a longer context window to preserve step-1 rules</li>
+    <li data-ok>Summarize exploration steps while re-injecting hard constraints verbatim outside the summary pipeline</li>
+    <li>Compress the system prompt alongside history so every turn stays under a single fixed token ceiling</li>
+    <li>Double the step budget to 100 so the model has enough extra turns to rediscover the early constraints</li>
+  </ul>
+  <p class="why">
+    Without compression, re-sending growing history drives raw token volume up quadratically (\(O(T^2)\)) and buries early rules.
+    Passing hard constraints through summaries lets paraphrasing erode them. Splitting memory into a compressible zone (verbose exploration) and a non-compressible zone (hard constraints pinned verbatim every turn) controls both token growth and constraint drift — and compacting at coarse high-water marks preserves KV prefix-cache hits.
+  </p>
 </div>
 `
 

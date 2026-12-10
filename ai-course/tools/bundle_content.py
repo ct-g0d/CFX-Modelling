@@ -26,8 +26,8 @@ files = [
   "content/21-architectures.js",
   "content/22-consciousness.js",
   "content/90-appendix-a-glossary.js",
-  "content/94-appendix-e-exam.js",
-  "content/95-appendix-f-cheatsheet.js",
+  "content/91-appendix-b-exam.js",
+  "content/92-appendix-c-cheatsheet.js",
 ]
 
 out = ["/* COURSE BUNDLE: Auto-generated all-in-one ultra-fast bundle */\n"]
