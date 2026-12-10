@@ -10,4 +10,4 @@ Bilingual offline LLM theory course (`ai-course/`) and mathematical crossfade mo
 - **Offline, zero-dependency delivery:** `ai-course/index.html` must work by opening directly from disk with zero external CDN or network dependencies.
 - **UI & reading experience:** Follow [DESIGN.md](DESIGN.md) for layout, typography, contrast, and header alignment in the reader UI.
 - **Repo hygiene:** Keep `__pycache__/`, `*.pyc`, local `progress.json`, and scratch exports out of git.
-- **Git & PRs:** Branch off `main` and open a PR instead of pushing directly to `main`.
+- **Git & PRs:** Branch off `main`, open a PR, verify checks pass, and **always merge your PR** once ready—then sync local `main` and delete the merged branch. Never leave completed PRs sitting open unless asked.
