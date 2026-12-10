@@ -10,677 +10,464 @@ COURSE.registerEn({
 
   body: String.raw`
 <p class="lead">
-  A model has never seen a character. What it sees is a string of integer IDs, and the <strong>way you cut</strong> determines cost, context length,
-  and even some failures that look absurd. This lecture covers only intuition and trade-offs, not full code.
-  All the runnable implementations are in Appendix F, exercise E2.
+  A large language model (LLM) has never seen a letter or a word—it only sees integer IDs. Hand it <code>The capital of France is</code>, and a <span class="t" data-tterm="Tokenizer" data-d="The component mapping strings to integer token ID sequences and back using a learned vocabulary and merge rules.">tokenizer</span> slices the string into pieces like <code>"The"</code> · <code>" capital"</code> · <code>" of"</code> · <code>" France"</code> · <code>" is"</code> and hands the model five numbers. Where those cuts land controls your API bill, how many pages fit inside the context window, and even why frontier models stumble when asked to count the <code>r</code>'s in <code>"strawberry"</code>.
 </p>
 
-<section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point</h4>
-  <p>
-    <strong>Core mechanism</strong>: a tokenizer maps raw <strong>Unicode</strong> text (the standard encoding of characters, punctuation, and emoji) into a sequence of discrete integer <strong>token IDs</strong>. Its vocabulary and merge rules determine <strong>fertility</strong>—the average number of tokens needed per word or character.<br />
-    <strong>The intuition to build</strong>: the model cannot see text, only a string of integers. The cut determines cost, context length, and even why the model makes certain dumb mistakes.<br />
-    <strong>What you can answer afterwards</strong>: why the same Chinese text is pricier on some models? Why the model cannot count letters in a word? Why the template must match exactly between fine-tuning and inference? Why discretizing audio and tokenizing text are the same kind of thing?
-  </p>
-</section>
-
 <section class="blk blk-q">
-  <h4><span class="ic">◆</span>Problem: the dumb mistakes every model makes are all tokenization accounting</h4>
+  <h4><span class="ic">◆</span>The puzzle: why brilliant models make baffling character-level mistakes</h4>
   <p>
-    Models often get questions like "how many letters are in this word" wrong, even though they can write a whole correct block of code.
-    The cause is usually not reasoning ability but <strong>tokenization</strong>: if the whole word is one ID,
-    the model must internally unpack that ID back into letters to answer — and it was never directly taught to do that.
+    An LLM can explain quantum mechanics or solve a multi-step math problem yet fail to count the letters in <code>"strawberry"</code>.
+    The culprit is usually not reasoning—it is <strong>tokenization</strong>. When a whole word is collapsed into one integer ID (or a handful of multi-letter chunks),
+    the model never sees the individual letters in its input and has to recall the spelling from memory.
   </p>
   <table class="tbl small">
     <thead><tr><th>Failure symptom</th><th>Real cause at the tokenization layer</th><th>Can a bigger model fix it?</th></tr></thead>
     <tbody>
-      <tr><td>Cannot count letters in a word</td><td>Common whole words occupy <strong>1 ID</strong>; letter-level splits never appear in input</td><td>Only indirectly via training objectives, not via compute</td></tr>
-      <tr><td>Reversing a string fails</td><td>IDs are <strong>indivisible atoms</strong>; no training signal for permuting characters inside an atom</td><td>Basically no</td></tr>
-      <tr><td>Simple addition fails</td><td>Numbers are packed <strong>in groups of three digits</strong>, fixing the positional alignment</td><td>Improves, but ceiling set by tokenization</td></tr>
-      <tr><td>Cannot copy long random strings</td><td>Random strings have no high-frequency combos, so it falls back to byte-by-byte</td><td>No</td></tr>
+      <tr><td>Cannot count letters in a word</td><td>Common whole words occupy <strong>1 ID</strong> (or 2–3 multi-letter chunks); letter-level splits never appear in input</td><td>Only indirectly via chain-of-thought spelling, not raw scale</td></tr>
+      <tr><td>Reversing a string fails</td><td>IDs are <strong>indivisible atoms</strong>; no direct input signal for permuting characters inside an atom</td><td>Mostly no</td></tr>
+      <tr><td>Multi-digit arithmetic slips</td><td>In many models, digits are grouped in <strong>chunks of up to 3 left-to-right</strong>, scrambling place-value alignment across lengths</td><td>Improves, but representation friction remains</td></tr>
+      <tr><td>Struggles to copy long random strings</td><td>Random strings have no high-frequency merges, falling back to unmerged single-character or byte tokens</td><td>Only partially</td></tr>
     </tbody>
   </table>
-  <p><strong>The model's basic unit is the ID, not the character and not the word. Understand that and a whole class of seemingly baffling failures becomes explainable.</strong></p>
+  <p><strong>The model's basic atom is the token ID—neither the character nor the word. Grasp that single fact and an entire family of mysterious LLM quirks snaps into focus.</strong></p>
 </section>
 
-<h3>1. From code points to bytes: how the model's alphabet is fixed</h3>
+<h3>1. From Unicode code points to UTF-8 bytes</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you already know the model only accepts integer IDs, not text.
-  <strong>What this section adds:</strong> how that "alphabet" is fixed — starting from 256 bytes.
-  <strong>How to read it:</strong> the core is "any character can be represented in bytes, nothing is lost"; also remember Chinese character = 3 bytes, emoji = 4 bytes.
+  Before merging common words into tokens, a tokenizer needs a base alphabet that can represent any symbol in any language on Earth—without leaving a single rare character stranded.
 </p>
 <p>
-  Tokenization starts not with letters or characters, but with <strong>bytes</strong>. There are only 256 byte values,
-  while the world's character code points number in the millions. Building a table directly from code points would need millions of rows,
-  with most codes appearing only a few dozen times and learned representations being almost pure noise.
+  Modern tokenizers start not with letters or words, but with raw <strong>bytes</strong>. Why? Unicode defines over <strong>1.1 million</strong> possible <span class="t" data-tterm="Code point" data-d="An abstract integer assigned to a single Unicode character, spanning 1,114,112 possible values (with ~173,000 characters assigned in Unicode 18.0).">code points</span> (<code>U+0000</code> to <code>U+10FFFF</code>, with roughly 173,000 characters assigned as of Unicode 18.0), whereas there are only <strong>256</strong> possible byte values.
+  Building an embedding table directly over 172,000+ code points would leave rare symbols seen only a handful of times—turning their learned vectors into noise. Starting from <span class="t" data-tterm="UTF-8" data-d="A variable-length byte encoding that represents any Unicode code point in 1 to 4 bytes (1 for ASCII, 2 for accented Latin, 3 for common Chinese, 4 for most modern emoji).">UTF-8</span> bytes keeps the base alphabet tiny, universal, and impossible to break with an "unknown character."
 </p>
 
-<h4>1.1 The "one character" you see may be two codes in the computer</h4>
+<h4>1.1 Why "one visible character" can hide multiple code points</h4>
 <p>
-  Every character first has an abstract code point. What you think is one character may be assembled from two codes in the computer,
-  just printed to look identical. One conclusion: the code-point space is in the millions while bytes number only 256 —
-  that is the source of the rare-character problem.
+  What looks like one letter on screen is not always one number inside a computer. The accented letter <code>é</code> can be stored as a single precomposed code point (<code>U+00E9</code>) <em>or</em> as two separate code points—plain <code>e</code> (<code>U+0065</code>) followed by a combining acute accent (<code>U+0301</code>)—that print identically. Operating at the byte level lets a tokenizer handle every script and combining mark without dropping characters—though without Unicode normalization (such as NFC, used by Gemma 3 and DeepSeek-V3 but not OpenAI's <code>tiktoken</code>), those two visually identical forms yield different byte sequences and different token IDs.
 </p>
 
-<h4>1.2 Variable-length encoding: write a code point as 1 to 4 bytes</h4>
+<h4>1.2 Variable-length UTF-8: 1 to 4 bytes per code point</h4>
 <p>
-  Common characters get short encodings, rare ones longer. English letters take 1 byte, accented European letters 2,
-  Chinese characters 3, emoji 4. Remember those four numbers and you can derive the engineering conclusion:
-  <strong>one Chinese character costs at least 3 bytes, one emoji at least 4 bytes.</strong>
-  If the vocabulary has not learned merge rules for them, each must pay multiple IDs.
+  UTF-8 gives frequent ASCII characters short encodings and rarer ranges longer ones:
 </p>
 <table class="tbl small">
-  <thead><tr><th>Character</th><th>Code point</th><th>Bytes</th><th>Intuition</th></tr></thead>
+  <thead><tr><th>Example</th><th>Unicode code point</th><th>UTF-8 bytes</th><th>Why it matters</th></tr></thead>
   <tbody>
-    <tr><td>English letter A</td><td>common range</td><td>1</td><td>shortest</td></tr>
-    <tr><td>Accented letter</td><td>European range</td><td>2</td><td>a bit longer</td></tr>
-    <tr><td>Chinese character</td><td>common Chinese range</td><td>3</td><td>one character is three letters long</td></tr>
-    <tr><td>Emoji</td><td>high code-point range</td><td>4</td><td>longest</td></tr>
+    <tr><td><code>A</code> (ASCII letter)</td><td><code>U+0041</code></td><td>1 byte</td><td>Shortest possible base unit</td></tr>
+    <tr><td><code>é</code> (accented Latin)</td><td><code>U+00E9</code></td><td>2 bytes</td><td>Double ASCII width before merging</td></tr>
+    <tr><td><code>中</code> (common Chinese)</td><td><code>U+4E2D</code></td><td>3 bytes</td><td>Unmerged Chinese starts at 3 IDs per character</td></tr>
+    <tr><td><code>😀</code> (modern emoji)</td><td><code>U+1F600</code></td><td>4 bytes</td><td>Pictorial emoji take 4 bytes (older symbols like <code>❤</code> take 3; composite emoji can take 7–25+)</td></tr>
   </tbody>
 </table>
 <p>
-  The reason Chinese and English are not the same price in a per-ID billing world originates in this table, not in any pricing strategy.
+  This table sets the starting handicap in a per-token billing world: a common Chinese character starts as <strong>3 bytes</strong> (and most modern emoji start at <strong>4 bytes</strong>), whereas an English letter starts at <strong>1 byte</strong>. How much of that 3-byte handicap disappears depends on how many Chinese merges the tokenizer learns next.
 </p>
 
-<h4>1.3 Why starting from bytes eliminates the rare-character problem</h4>
+<h4>1.3 Printable byte disguise: where GPT's mysterious <code>Ġ</code> comes from</h4>
 <p>
-  The benefit of starting from bytes is <strong>any writing system can be encoded; there is never a character that cannot be represented</strong>.
-  Even emoji, rare Chinese characters, and mixed scripts can be broken into bytes then merged. Arbitrary binary data can enter the same pipeline too.
-</p>
-<p>
-  The cost: a Chinese character takes 3 bytes, so if not merged it is cut into 3 IDs.
-  A Chinese model's Chinese tokenization efficiency depends essentially on how many common characters and phrases it learned to merge.
+  Ever opened a GPT-2, Llama 3/4, or Qwen vocabulary file and wondered why ordinary words are stored as <code>Ġthe</code> or <code>Ġcapital</code>? Raw bytes include invisible control characters (spaces, tabs, newlines, null bytes) that break plain-text files and string tools. GPT-2 introduced a clever one-to-one bijection mapping all 256 byte values to 256 printable, non-whitespace Unicode symbols: the humble space byte (<code>0x20</code>) wears the disguise <code>Ġ</code>, and a newline (<code>0x0A</code>) becomes <code>Ċ</code>. Because the mapping is strictly one-to-one, decoding restores the exact original bytes with zero loss.
 </p>
 
-<h4>1.4 A neat trick: disguise bytes as printable characters</h4>
-<p>
-  Tokenization needs to do statistics on text, while raw bytes contain values like newlines that cannot be written directly into text.
-  The classic approach is a one-to-one mapping table: map all 256 bytes to 256 printable, non-whitespace symbols,
-  so the whole vocabulary can be stored as ordinary text and processed as ordinary strings, and decoding restores the original exactly with no loss.
-  The large traces of special symbols you see in vocabularies are this layer's design, not garbage.
-  The full mapping implementation is in Appendix F's E2; here just remember the mapping is one-to-one.
-</p>
-
-<h3>2. What merging does: glue together what appears together often</h3>
+<h3>2. Subword merging: Byte-Pair Encoding (BPE) and its rivals</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> byte sequences can represent anything but are too fragmented — one Chinese character takes 3 IDs.
-  <strong>What this section adds:</strong> BPE merging, which pinches the most frequent adjacent pair of fragments into a new unit.
-  <strong>How to read it:</strong> the easiest mistake is "counting weighted by word frequency" — a word appearing 6 times contributes at least 6 votes for each pair inside it; grasp that and the hand math will not be wrong.
+  Raw bytes represent every script on Earth without dropping a character, but they slice text far too finely—a single Chinese character costs 3 IDs, and an English paragraph turns into thousands of tokens.
 </p>
 <p>
-  The starting point is always 256 bytes. During training, count weighted occurrences of all adjacent pairs, merge the highest-frequency pair into a new ID,
-  and repeat until the vocabulary reaches target size. When encoding new text, apply rules in the order they were learned, smallest rank first.
-  "Weighted" means a word appearing 6 times contributes 6 to each of its pairs — that is the step most often missed.
+  To shorten sequences without losing universality, most modern LLMs use <span class="t" data-tterm="Byte-Pair Encoding (BPE)" data-d="A greedy subword algorithm that starts from 256 bytes and iteratively merges the most frequent adjacent pair into a new token until reaching the target vocabulary size.">Byte-Pair Encoding (BPE)</span>.
+  Start with the 256 base bytes. On each training round, count weighted occurrences of every adjacent pair in the corpus (so a word appearing 6 times contributes 6 to each of its pairs), fuse the single most frequent pair into a brand-new token ID, and repeat until the vocabulary hits its target size \(V\).
+  Each learned rule receives a sequential <span class="t" data-tterm="Merge rank" data-d="The order in which a BPE merge rule was learned; during encoding, rules are always applied from lowest rank first.">merge rank</span>—and when encoding fresh text later, the tokenizer replays applicable merges strictly in rank order, lowest rank first.
 </p>
 <p>
-  The goal in one sentence: <strong>minimize total segment count within the vocabulary budget.</strong>
-  Each doubling of vocabulary gives each ID one more bit of information, so breaking even only needs the segment count to drop a few percentage points, not halve.
-  For vocabularies of tens of thousands that is about 5%–6%, which is where the criterion for choosing vocabulary size comes from.
+  <strong>How large should the vocabulary be?</strong> Doubling a vocabulary from \(V\) to \(2V\) adds just \(1\) bit of information per token ID. At \(V = 65{,}536 = 2^{16}\), each ID carries \(16\) bits, so doubling to \(131{,}072 = 2^{17}\) raises bit-width by \(\frac{1}{16} = 6.25\%\). To break even on raw bits per message, total token count only needs to shrink by \(\frac{1}{\log_2 V + 1} = \frac{1}{17} \approx 5.9\%\)—though, as Section 6 shows, larger vocabularies still pay a hefty GPU memory bill in the embedding matrices.
 </p>
 
-<h4>2.1 Work one merge by hand: four steps reveal what it is doing</h4>
+<h4>2.1 Hand-trace BPE on a four-word corpus</h4>
 <p>
-  The classic mini-corpus in teaching materials is four words plus counts; each word is first split into letters with an end marker appended.
+  Watch BPE work on the classic four-word mini-corpus (appending a word-end marker <code>_</code> to each word):
+  <code>"low"</code> (5), <code>"lower"</code> (2), <code>"newest"</code> (6), and <code>"widest"</code> (3).
+  Splitting into individual symbols gives: <code>l o w _</code> (5), <code>l o w e r _</code> (2), <code>n e w e s t _</code> (6), <code>w i d e s t _</code> (3).
+</p>
+<p>
+  Count every adjacent pair weighted by word frequency:
+  <code>(e, s)</code> \(= 6 + 3 = 9\), <code>(s, t)</code> \(= 6 + 3 = 9\), <code>(t,&nbsp;_)</code> \(= 6 + 3 = 9\), <code>(w, e)</code> \(= 6 + 2 = 8\), <code>(l, o)</code> \(= 5 + 2 = 7\), <code>(o, w)</code> \(= 5 + 2 = 7\), <code>(e, w)</code> \(= 6\).
+  Breaking the three-way tie at 9 alphabetically picks <code>(e, s)</code> first—and notice how merging <code>(e, s) → es</code> immediately turns <code>n e w e s t _</code> into <code>n e w es t _</code>, dropping <code>(w, e)</code>'s count from \(8\) down to \(2\).
 </p>
 <table class="tbl small">
-  <thead><tr><th>Step</th><th>Highest-frequency adjacent pair</th><th>Frequency</th><th>New chunk after merge</th><th>Change in corpus</th></tr></thead>
+  <thead><tr><th>Rank</th><th>Top adjacent pair</th><th>Count</th><th>New token</th><th>How <code>newest_</code> shrinks</th></tr></thead>
   <tbody>
-    <tr><td>Initial</td><td>none</td><td>none</td><td>single letters + end marker</td><td>every word is loose letters</td></tr>
-    <tr><td>1</td><td>letter e + s</td><td>9</td><td>new chunk 1</td><td>endings of two long words joined</td></tr>
-    <tr><td>2</td><td>new chunk 1 + t</td><td>9</td><td>new chunk 2</td><td>three-letter ending becomes one chunk</td></tr>
-    <tr><td>3</td><td>new chunk 2 + end marker</td><td>9</td><td>new chunk 3</td><td>whole word ending becomes one chunk</td></tr>
-    <tr><td>4</td><td>letter l + o</td><td>7</td><td>new chunk 4</td><td>beginnings of two short words joined</td></tr>
+    <tr><td>Init</td><td>—</td><td>—</td><td>single chars + <code>_</code></td><td><code>n · e · w · e · s · t · _</code> (7 tokens)</td></tr>
+    <tr><td>1</td><td><code>(e, s)</code></td><td>9</td><td><code>es</code></td><td><code>n · e · w · es · t · _</code> (6 tokens)</td></tr>
+    <tr><td>2</td><td><code>(es, t)</code></td><td>9</td><td><code>est</code></td><td><code>n · e · w · est · _</code> (5 tokens)</td></tr>
+    <tr><td>3</td><td><code>(est, _)</code></td><td>9</td><td><code>est_</code></td><td><code>n · e · w · est_</code> (4 tokens — \(42.9\%\) shorter)</td></tr>
+    <tr><td>4</td><td><code>(l, o)</code></td><td>7</td><td><code>lo</code></td><td><code>low_</code> and <code>lower_</code> begin merging too</td></tr>
   </tbody>
 </table>
 <p>
-  Where do the counts come from: the two long words' counts add up and they share the same ending, so that pair appears 9 times total. Ties are broken by a fixed order for reproducibility.
-</p>
-<p><strong>Three conclusions:</strong></p>
-<ol>
-  <li>Merge rules are applied in learned order, not re-sorted by frequency, so the same word is cut differently under different tokenizers.</li>
-  <li>Common endings and prefixes become one ID, while rare words are cut into several chunks. That is why English has fewer segments per word than Chinese.</li>
-  <li>Real tokenizers train on billions to trillions of characters, but the algorithm is exactly the same as in this table.</li>
-</ol>
-
-<h4>2.2 Origin: this was not invented for large models</h4>
-<p>
-  Merging was first proposed by Philip Gage in 1994 as a data-compression algorithm, then adapted in 2016 by Sennrich, Haddow, and Birch into subword tokenization for machine translation
-  (<a href="https://arxiv.org/abs/1508.07909" target="_blank" rel="noopener">Neural Machine Translation of Rare Words with Subword Units</a>, ACL 2016, arXiv:1508.07909).
-  The original paper's core is one sentence: represent an open vocabulary with a fixed-size vocabulary by representing each word as a sequence of variable-length subwords.
-  The same paper gives an easily overlooked result: shrinking the subword vocabulary actually improves translation quality — early evidence that bigger is not always better.
-</p>
-<p class="small">
-  Source note: compression algorithm by Philip Gage (1994); subword adaptation by Sennrich, Haddow, and Birch, ACL 2016, arXiv:1508.07909.
-</p>
-<p>
-  Two later engineering steps decided today's form: moving to byte level with the mapping table, then storing the learned vocabulary in a fast-loading format.
-  Learned rules and deployment format are two different things — a frequent question.
+  Three takeaways jump right off that table: (1) frequent endings like <code>est_</code> graduate into single IDs while rare stems stay split; (2) applying merges in learned rank order is deterministic, so two tokenizers trained on different corpora slice the exact same word differently; and (3) frontier tokenizers trained on trillions of bytes run this exact same loop—just scaled up to 100,000+ merges.
 </p>
 
-<h4>2.3 Greedy is not optimal: a very small counterexample</h4>
+<h4>2.2 Origin: from 1994 file compression to modern LLMs</h4>
 <p>
-  Merging only sees the current highest frequency, not how this merge helps later splits. Here is a tiny counterexample you can fully enumerate: corpus has only three words,
-  <code>baaa</code> 9 times, <code>aaaa</code> 2 times, <code>aaa</code> 1 time, and only one new vocabulary entry is allowed.
-  Greedy sees adjacent pair <code>(a,a)</code> appears 26 times total and merges it; directly adding whole word <code>baaa</code> covers only 9 times and looks worse.
+  BPE was invented by Philip Gage in 1994 as a general-purpose file-compression algorithm, then adapted in 2016 by Sennrich, Haddow, and Birch for neural machine translation
+  (<em>Neural Machine Translation of Rare Words with Subword Units</em>, ACL 2016, arXiv:1508.07909).
+  GPT-2 (2019) added byte-level UTF-8 starting symbols and the printable-character bijection, creating the template almost every frontier model still uses.
+</p>
+
+<h4>2.3 Why greedy pairwise merging is not globally optimal</h4>
+<p>
+  BPE only inspects the single most frequent adjacent pair right now—never whether a different vocabulary slot would save more tokens overall. Compare adding <strong>one</strong> new vocabulary entry to a tiny 3-word corpus (47 characters total):
+  <code>baaa</code> (9 times), <code>aaaa</code> (2 times), and <code>aaa</code> (1 time).
+  Counting overlapping adjacent pairs, <code>(a, a)</code> appears \(2 \times 9 + 3 \times 2 + 2 \times 1 = 26\) times (firing \(14\) non-overlapping merges left-to-right), so greedy BPE merges <code>(a, a) → aa</code>. Now compare that against spending that same single vocabulary slot on the 4-letter whole word <code>baaa</code> (an optimal dictionary choice, not reachable in one pairwise merge):
 </p>
 <table class="tbl small">
-  <thead><tr><th>Word + frequency</th><th>Greedy high-freq pair</th><th>Direct whole word</th></tr></thead>
+  <thead><tr><th>Word × frequency</th><th>Greedy BPE: add <code>aa</code></th><th>Optimal 1-slot dictionary: add <code>baaa</code></th></tr></thead>
   <tbody>
-    <tr><td><code>baaa</code> appears 9 times</td><td>3 segments, 27 total</td><td>1 segment, 9 total</td></tr>
-    <tr><td><code>aaaa</code> appears 2 times</td><td>2 segments, 4 total</td><td>4 segments, 8 total</td></tr>
-    <tr><td><code>aaa</code> appears 1 time</td><td>2 segments, 2 total</td><td>3 segments, 3 total</td></tr>
-    <tr><td>Total segments</td><td>33</td><td>20</td></tr>
+    <tr><td><code>baaa</code> × 9</td><td><code>b · aa · a</code> (3 × 9 = 27)</td><td><code>baaa</code> (1 × 9 = 9)</td></tr>
+    <tr><td><code>aaaa</code> × 2</td><td><code>aa · aa</code> (2 × 2 = 4)</td><td><code>a · a · a · a</code> (4 × 2 = 8)</td></tr>
+    <tr><td><code>aaa</code> × 1</td><td><code>aa · a</code> (2 × 1 = 2)</td><td><code>a · a · a</code> (3 × 1 = 3)</td></tr>
+    <tr><td><strong>Total tokens</strong></td><td><strong>33</strong> (saved 14)</td><td><strong>20</strong> (saved 27)</td></tr>
   </tbody>
 </table>
 <p>
-  Add it up: greedy's three rows are 27 + 4 + 2 = 33; whole-word is 9 + 8 + 3 = 20.
-  Both add one vocabulary entry; only the merge target differs, and greedy produces about 65% more segments.
-  The 26 comes from counting: <code>aaa</code> contributes 2, <code>aaaa</code> contributes 3 × 2 = 6, <code>baaa</code> contributes 2 × 9 = 18, total 26.
-  Reason: the high-frequency pair is already compressed well, while adding a whole word covering only 9 occurrences saves more.
-  At real corpus scale the gap is diluted so nobody optimizes it, but it shows local frequency does not equal global shortest.
+  Why did the dictionary entry cut total tokens by 39.4% compared to greedy BPE (20 vs. 33—saving 27 tokens instead of 14)? Because each <code>aa</code> match shaves only <strong>1</strong> token (14 saved total), whereas each <code>baaa</code> match shaves <strong>3</strong> tokens across 9 occurrences (27 saved total). That limitation motivated probabilistic, top-down alternatives like Unigram.
 </p>
 
-<h3>3. What the trainer, encoder, and decoder each do</h3>
+<h4>2.4 Beyond BPE: WordPiece and Unigram (SentencePiece)</h4>
 <p>
-  The trainer takes a large corpus and outputs a merge table. The encoder takes new text plus that table and outputs a string of integer IDs.
-  The decoder takes IDs and outputs the original text. Encoding must apply rules in learned order, not repeatedly find the current highest frequency, because there is no corpus to count at inference.
-  Pre-tokenization first cuts strings into word chunks; merges happen only within chunks, and spaces travel with the following word — otherwise tokenization would not be reversible.
+  BPE dominates GPT-4, Llama 3/4, and Qwen, but two major siblings power classic and open-weight models you will encounter everywhere:
 </p>
-<p>
-  There is only one acceptance criterion: encode then decode must reproduce the original exactly. Empty strings, pure whitespace, emoji, and rare characters are deliberately chosen traps,
-  corresponding to real errors such as dropping spaces, splitting by character instead of byte, and splitting by double-byte.
-  Three complete runnable implementations and round-trip tests are in Appendix F's E2; here just remember inputs, outputs, and the acceptance criterion.
-</p>
-
-<h3>4. Losslessness: why text works and audio does not</h3>
-<p class="bridge">
-  <strong>Connecting back:</strong> you know what the trainer, encoder, and decoder each handle.
-  <strong>What this section adds:</strong> the same pipeline restores text losslessly but cannot do so for audio — the reason is math, not implementation.
-  <strong>How to read it:</strong> grab the one dividing line "countable vs uncountable"; it explains why audio always has a nonzero distortion floor.
-</p>
-<p>
-  Text tokenization is lossless, structurally: a merge just renames two adjacent chunks, and the expanded byte string is exactly unchanged,
-  so however the rules are designed, decoding equals the original. After encoding no rule remains usable, so one pass is enough — no repeated scanning.
-</p>
-<p>
-  Audio discretization is necessarily lossy, not because engineering is poor but because the input space is continuous.
-  A finite codebook plus finite-length indices cannot one-to-one match every waveform in a continuous world.
-  Text's input is countable, so a lossless correspondence exists — the merge table is a ready-made construction.
-  So do not ask why audio coding cannot be lossless; ask whether the distortion at this bitrate is acceptable.
-</p>
-<div class="acc" data-t="Optional · Second pass: the boundary between lossless and lossy" data-badge="Optional">
-  <div class="acc-body">
-    <p>
-      Read this on the second pass. A countable set can be packed into sequences of finite codes; an uncountable set cannot.
-      Text is the former, so losslessness holds mathematically. Audio waveforms are the latter, so any finite bitrate has a distortion floor above zero, and lower bitrate raises that floor.
-      Low bitrate sounding like phone quality is not a training failure — the floor at that bitrate is simply there.
-    </p>
-  </div>
-</div>
-
-<h3>5. Pre-tokenization: merges happen only inside chunks</h3>
-<p class="bridge">
-  <strong>Connecting back:</strong> the last section confirmed text can be lossless, provided the split rules behave.
-  <strong>What this section adds:</strong> pre-tokenization — first use rules to cut text into chunks, then merge only within chunks.
-  <strong>How to read it:</strong> the rule itself is one sentence, but the five split examples below must be checked one by one; many of the model's "silly" spelling and arithmetic errors root here.
-</p>
-<p>
-  Merging happens only inside pre-tokenized segments, whose boundaries are set by one regex. The vertical bar is left-to-right OR, and the first branch that matches wins,
-  so branch order itself carries information. Letter and digit classes each consume their own, so mixed letter-digit writing is always split into two — the key to the vocabulary not degenerating.
-</p>
-
-<h4>5.1 Five numbers showing why you must cut first</h4>
-<p>Each row below is the split result from actually running the real rule, with literally written test strings you can re-check:</p>
 <table class="tbl small">
-  <thead><tr><th>Input</th><th>Split result</th><th>Chunks</th><th>Why this way</th></tr></thead>
+  <thead><tr><th>Algorithm</th><th>How it builds the vocabulary</th><th>How it encodes new text</th><th>Famous models</th></tr></thead>
   <tbody>
-    <tr><td><code> strawberry</code></td><td><code>[" strawberry"]</code></td><td>1</td><td>space is absorbed by the following word</td></tr>
-    <tr><td><code> 1234567890</code></td><td><code>[" ", "123", "456", "789", "0"]</code></td><td>5</td><td>digit branch takes at most 3 digits</td></tr>
-    <tr><td><code>x = 3.14159;</code></td><td><code>["x", " =", " ", "3", ".", "141", "59", ";"]</code></td><td>8</td><td>each side of decimal point is its own chunk</td></tr>
-    <tr><td><code>I'm not</code></td><td><code>["I", "'m", " not"]</code></td><td>3</td><td>contraction branch comes first</td></tr>
-    <tr><td><code>  \n  indented</code></td><td><code>["  \n", " ", " indented"]</code></td><td>3</td><td>indent and newline bound into one chunk</td></tr>
+    <tr><td><strong>Byte-level / SentencePiece BPE</strong></td><td>Bottom-up: start from 256 bytes (or Unicode chars + byte fallback), greedily merge the most frequent pair</td><td>Iteratively apply lowest-rank merge rule until no pair matches (marks spaces with <code>Ġ</code> or <code>▁</code>)</td><td>GPT-2/4/4o, Llama 3/4, Qwen 2.5/3, DeepSeek-V3; Llama 1/2, Mistral, Gemma 1–3 (SentencePiece BPE)</td></tr>
+    <tr><td><strong>WordPiece</strong></td><td>Bottom-up: merge the pair maximizing the normalized co-occurrence score \(\frac{\text{count}(a,b)}{\text{count}(a)\,\text{count}(b)}\) (a proxy for likelihood gain)</td><td>Greedy longest-match-first from left to right (marks continuations with <code>##</code>, e.g. <code>play</code> + <code>##ing</code>)</td><td>BERT, DistilBERT, Electra</td></tr>
+    <tr><td><strong>Unigram (SentencePiece)</strong></td><td>Top-down: start with a huge seed vocabulary and iteratively prune tokens that hurt corpus likelihood least</td><td>Find the single highest-probability segmentation via dynamic programming (Viterbi); marks spaces with <code>▁</code></td><td>T5, ALBERT, XLNet, mBART</td></tr>
   </tbody>
 </table>
 <p>
-  Row five's literal input is two spaces, a newline, two spaces, then indented; the table writes it with escaped newline notation.
-</p>
-<p>
-  <strong>Why limit digits to 3?</strong> This is a publicly explained design: make digit IDs right-aligned and grouped by 3,
-  so at least complete three-digit numbers and thousands separators can be represented. Side effect: the model never learns a whole long number as one ID,
-  so it has no positional sense for long numbers and reversing a digit string collapses immediately.
+  Notice the trade-off: WordPiece favors strongly co-occurring pairs even if individual letters are rare; Unigram optimizes a genuine probabilistic objective over full segmentations and supports <em>subword regularization</em> (sampling alternate splits during training to make models tougher against typos).
 </p>
 
-<h4>5.2 Three design invariants</h4>
-<ol>
-  <li><strong>Bounded digits</strong>: a chunk carries at most 3 digits; digit count and position map globally fixed.</li>
-  <li><strong>Space travels with following word</strong>: spaces are not their own IDs but stick to the following word, preserving leading-space information.</li>
-  <li><strong>Letters and digits do not cross</strong>: letters consume only letters, digits only digits; mixed writing always splits, preventing cross-category merges.</li>
-</ol>
-
-<h4>5.3 Boundary handling: who handles what</h4>
-<ul>
-  <li><strong>Contraction branch first</strong>: otherwise contractions are treated as standalone punctuation, and indent + newline cannot learn into one ID.</li>
-  <li><strong>Indent and newline bound together</strong>: so code-block indentation IDs are stable.</li>
-  <li><strong>Punctuation forms chunks</strong>: punctuation plus following newline form a chunk; the preceding optional space is the "space sticks to following word" reason.</li>
-  <li><strong>Finest-grained lookahead</strong>: it deliberately consumes only the first of the last two spaces, leaving the final space for the next chunk to stick to a word.
-      Construct a one-space vs two-space contrast to verify; the extra space is emitted alone precisely to attach to the following word.</li>
-</ul>
-
-<h3>6. Why models are silly about spelling, reversal, and addition</h3>
+<h3>3. Trainer, encoder, decoder, and the lossless boundary</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know merges happen only within chunks drawn by pre-tokenization.
-  <strong>What this section adds:</strong> revisit a batch of classic "why so dumb" symptoms and find their root.
-  <strong>How to read it:</strong> this is the application check on earlier sections. For each symptom, first judge yourself "is this caused by tokenization?" then read the answer.
+  Training builds the merge table once; at inference time, encoding and decoding must form an exact round-trip—a guarantee that holds for discrete text but breaks on continuous signals.
 </p>
 <p>
-  The common structure: <strong>the task needs to operate inside an ID, but tokenization defined the ID as an indivisible atom.</strong>
+  Every tokenizer splits cleanly into three pieces: the <strong>trainer</strong> scans a corpus and emits the merge table; the <strong>encoder</strong> takes raw text plus that table and outputs integer IDs; the <strong>decoder</strong> maps IDs back to the exact original string.
+  Crucially, BPE encoding is <strong>iterative</strong>, not single-pass: merging <code>(e, s) → es</code> creates the new adjacent pair <code>(es, t)</code>, which then triggers <code>(es, t) → est</code>. Encoding keeps firing the lowest-rank applicable rule until no pair matches any rule, and stops.
 </p>
-
-<h4>6.1 Spelling and letter counting</h4>
 <p>
-  Common whole words are one segment at pre-tokenization and often one ID in the vocabulary.
-  So for counting tasks the model sees a single vector with no input signal telling it how many letters that vector contains.
-  Such tasks require the model to additionally unpack the ID back into letters, and the pretraining objective never taught that unpacking directly — it can only guess via indirect memorization.
+  There is one non-negotiable acceptance test for unnormalized byte-level tokenizers: <strong>encode followed by decode must reproduce the exact input string</strong>—including empty strings, trailing spaces, multi-byte UTF-8 characters, and emoji (tokenizers that apply NFC/NFKC normalization are lossless up to normalization).
 </p>
-
-<h4>6.2 Reversing strings</h4>
 <p>
-  Reversal requires moving characters between positions, but the unit moved is the ID, far coarser than a character, and intra-word split points depend on the original text.
-  The model must split then rearrange, and training text contains almost no examples of outputting a word backwards.
-  Short strings are often cut small enough to cope; slightly longer ones start collapsing — that length-threshold phenomenon is the most convincing evidence.
+  <strong>Why text tokenization is lossless while audio discretization never can be:</strong> Every BPE merge merely renames two adjacent discrete symbols, so expanding every ID back to bytes recovers the original string identically. Text lives in a <strong>countable</strong> discrete space, so an exact lossless bijection exists. Continuous audio waveforms live in an <strong>uncountable</strong> continuous space—no finite codebook and finite bitrate can represent every possible waveform one-to-one. So never ask why a neural audio codec is lossy; ask whether its distortion at a given bitrate is low enough for your ears.
 </p>
 
-<h4>6.3 Simple arithmetic</h4>
-<p>Arithmetic fails for two layers, of which tokenization is only the first:</p>
-<ol>
-  <li><strong>Representation layer</strong>: numbers are split in groups of three, right-aligned. The ones digit's relative position differs across IDs, while carry is essentially cross-boundary alignment — and boundaries are fixed by rule.</li>
-  <li><strong>Algorithm layer</strong>: even with perfect representation, the model must learn a per-digit loop, while one forward pass is parallel over all positions — naturally good at parallel, bad at serial dependency.</li>
-</ol>
-<p>
-  The practical conclusion: do not ask the model for exact arithmetic on long digit strings — use tools. Nor expect it to count exactly how many IDs it emitted; that is the same class of problem.
-</p>
-
-<h4>6.4 When these dumb questions actually work</h4>
-<p>Conversely, several task types are not blocked by tokenization — do not generalize too broadly:</p>
-<ul>
-  <li><strong>Tasks needing no intra-letter information</strong>: semantic retrieval, topic classification, compressing a sentence into a vector.</li>
-  <li><strong>Long tail of rare words</strong>: byte fallback means rare names and technical terms can still be spelled out, though costing more IDs.</li>
-  <li><strong>Code and math symbols</strong>: code has high ID density because indentation, brackets, and identifier suffixes are highly repetitive short patterns.</li>
-</ul>
-
-<h3>7. Vocabulary size is a trade-off</h3>
+<h3>4. Pre-tokenization: why you must cut before you merge</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you have seen how the cut directly changes model behavior.
-  <strong>What this section adds:</strong> the vocabulary-size hyperparameter — the engineering trade-offs of increasing or decreasing it.
-  <strong>How to read it:</strong> watch only "average segments," the conversion coefficient between length, cost, and context capacity.
+  Let BPE merge freely across spaces and punctuation and your vocabulary quickly bloats with near-duplicates like <code>dog.</code>, <code>dog?</code>, and <code>dog!</code>.
 </p>
-<table class="tbl">
-  <thead><tr><th>Choice</th><th>Benefit</th><th>Cost</th></tr></thead>
+<p>
+  To prevent cross-boundary clutter, modern BPE pipelines first run <span class="t" data-tterm="Pre-tokenization" data-d="Splitting raw text into protected chunks with regex rules before BPE runs so merges never cross word, digit, or punctuation boundaries.">pre-tokenization</span>: a regular expression that carves raw text into protected chunks before any merge is allowed to fire. OpenAI's <code>cl100k_base</code> (GPT-4) uses six ordered branches (evaluated left-to-right, first match wins):
+</p>
+<table class="tbl small">
+  <thead><tr><th>Priority</th><th>Pattern role</th><th>What it protects</th></tr></thead>
   <tbody>
-    <tr><td>Larger vocabulary</td><td>Shorter sequences, more content in context, faster training</td><td>Both-end parameters grow, rare IDs undertrained</td></tr>
-    <tr><td>Smaller vocabulary</td><td>Fewer parameters, each ID more frequent</td><td>Longer sequences, higher pairwise compute cost</td></tr>
-    <tr><td>Pure bytes</td><td>No rare characters, fair across languages</td><td>Very long sequences, slower training and inference</td></tr>
+    <tr><td>1</td><td>English contractions<br /><code>(?i:'s|'t|'re|'ve|'m|'ll|'d)</code></td><td>Keeps contractions intact as clean units instead of splitting off the apostrophe as punctuation</td></tr>
+    <tr><td>2</td><td>Optional leading char + letters<br /><code>[^\r\n\p{L}\p{N}]?\p{L}+</code></td><td>Glues a single leading space (or punctuation char) onto the following word (<code>"&nbsp;strawberry"</code>) and stops letters from merging with digits</td></tr>
+    <tr><td>3</td><td>Digits capped at 1–3<br /><code>\p{N}{1,3}</code></td><td>Slices numbers left-to-right into chunks of at most 3 digits so huge numbers do not bloat the vocabulary</td></tr>
+    <tr><td>4</td><td>Optional space + punctuation + newlines<br /><code>[ ]?[^\s\p{L}\p{N}]+[\r\n]*</code></td><td>Keeps punctuation separate from words (e.g., <code>"&nbsp;="</code>) while binding punctuation cleanly to trailing line breaks</td></tr>
+    <tr><td>5</td><td>Whitespace + newlines<br /><code>\s*[\r\n]+</code></td><td>Binds indentation and newlines together into clean formatting chunks</td></tr>
+    <tr><td>6</td><td>Trailing whitespace with lookahead<br /><code>\s+(?!\S)|\s+</code></td><td>Leaves the final space right before a word free so Branch 2 can attach it to that word</td></tr>
   </tbody>
 </table>
 <p>
-  Vocabulary size directly determines parameter count at both ends. At common hidden dimensions, growing vocabulary from tens of thousands to 200k can take these two terms
-  from a few hundred million to over a billion — a few to twenty-plus percent of total model parameters, worth its own line in the cost table.
+  Watch those six rules act on five concrete inputs:
 </p>
-
-<h4>7.1 Average segments is the only number to remember</h4>
-<section class="blk blk-m">
-  <h4><span class="ic">∑</span>Definition and conversion</h4>
-  <p>
-    Average segments means: on average how many IDs a word or character is cut into.
-    It is the conversion coefficient connecting text length to billing and context length. Cost = ID count ÷ 1 million × unit price, and ID count = word count × average segments.
-  </p>
-  <p>
-    Measured values: English about a quarter ID per character, Chinese on a Chinese-friendly vocabulary about 0.6–0.8, on an English-dominant vocabulary often 1.5–2.2.
-    So the same meaning in Chinese can cost 2–4× more on an English-dominant vocabulary — not different pricing, just worse tokenization efficiency.
-  </p>
-  <p>
-    Context likewise: characters that fit = window IDs ÷ IDs per character.
-    For a very large window, the three cases fit about 500k characters in English, 180k with a Chinese-friendly vocabulary, and 60k with an English-dominant vocabulary — under one eighth of the first.
-  </p>
-  <table class="tbl small">
-    <thead><tr><th>Language and vocabulary</th><th>IDs per character</th><th>Characters in a large window</th><th>Intuition</th></tr></thead>
-    <tbody>
-      <tr><td>English</td><td>about a quarter</td><td>about 500k</td><td>baseline</td></tr>
-      <tr><td>Chinese-friendly vocabulary</td><td>about 0.7</td><td>about 180k</td><td>a bit under half of English</td></tr>
-      <tr><td>English-dominant vocabulary</td><td>about 2</td><td>about 60k</td><td>under one eighth</td></tr>
-    </tbody>
-  </table>
-  <p>
-    Now the "3× becomes 9×" account: 10,000 Chinese characters is about 6,000 IDs on a Chinese-friendly vocabulary and about 18,000 on an English-dominant one — 3× length.
-    But pairwise compute grows with length squared, and 3² = 9, so that 3× length brings about 9× compute, 3× cache, and 3× billing.
-  </p>
-  <table class="tbl small">
-    <thead><tr><th>Case</th><th>ID count</th><th>Pairwise compute</th><th>Cache and billing</th></tr></thead>
-    <tbody>
-      <tr><td>Chinese-friendly vocabulary</td><td>6,000</td><td>1×</td><td>1×</td></tr>
-      <tr><td>English-dominant vocabulary</td><td>18,000</td><td>about 9×</td><td>about 3×</td></tr>
-    </tbody>
-  </table>
-  <p>
-    The highest-value move for long context is often switching vocabulary, not switching model. Lowering average segments turns into several times the effective context at the same budget.
-  </p>
-</section>
+<table class="tbl small">
+  <thead><tr><th>Input</th><th>Pre-tokenized chunks</th><th>Count</th><th>Rule in action</th></tr></thead>
+  <tbody>
+    <tr><td><code>"&nbsp;strawberry"</code></td><td><code>["&nbsp;strawberry"]</code></td><td>1</td><td>Branch 2 glues the leading space onto the word</td></tr>
+    <tr><td><code>"&nbsp;1234567890"</code></td><td><code>["&nbsp;", "123", "456", "789", "0"]</code></td><td>5</td><td>Branch 3 slices digits <strong>left-to-right</strong> in groups of up to 3</td></tr>
+    <tr><td><code>"x&nbsp;=&nbsp;3.14159;"</code></td><td><code>["x", "&nbsp;=", "&nbsp;", "3", ".", "141", "59", ";"]</code></td><td>8</td><td>Letters, punctuation, and digits never mix</td></tr>
+    <tr><td><code>"I'm&nbsp;not"</code></td><td><code>["I", "'m", "&nbsp;not"]</code></td><td>3</td><td>Branch 1 catches <code>'m</code> before punctuation rules fire</td></tr>
+    <tr><td><code>"&nbsp;&nbsp;\n&nbsp;&nbsp;indented"</code></td><td><code>["&nbsp;&nbsp;\n", "&nbsp;", "&nbsp;indented"]</code></td><td>3</td><td>Branch 5 binds indent+newline; Branch 6 saves the last space for <code>"&nbsp;indented"</code></td></tr>
+  </tbody>
+</table>
 <p>
-  <strong>Rule-of-thumb quick reference</strong>: English about a quarter, Chinese-friendly about 0.7, code about 0.3, pure digits about 0.4.
-  Do not memorize these — measure once on your own corpus in Appendix F's E2.
+  <strong>Notice the hidden trap in Row 2:</strong> GPT-4 and Llama 3 cap digit runs at 3 digits, slicing <strong>left-to-right</strong> (<code>123&nbsp;|&nbsp;456&nbsp;|&nbsp;789&nbsp;|&nbsp;0</code>)—<em>not</em> right-to-left like thousands commas (<code>1&nbsp;|&nbsp;234&nbsp;|&nbsp;567&nbsp;|&nbsp;890</code>). Adding a single leading digit shifts every chunk boundary, scrambling where the ones, tens, and hundreds places sit inside each token. That is why models such as Gemma 2/3 and Qwen 2.5/3 tokenize every digit individually (<code>0</code>–<code>9</code>) to keep place value aligned, while research (Singh &amp; Strouse, 2024) showed that switching to <strong>right-aligned</strong> 3-digit grouping fixes place-value alignment without lengthening numeric tokens.
 </p>
 <div class="flow">
   <div class="nd">Raw text</div><div class="ar">→</div>
   <div class="nd">Pre-tokenization</div><div class="ar">→</div>
-  <div class="nd">Merge rules</div><div class="ar">→</div>
-  <div class="nd hi">ID sequence</div><div class="ar">→</div>
-  <div class="nd">Table lookup into vectors</div>
+  <div class="nd">BPE merges (rank order)</div><div class="ar">→</div>
+  <div class="nd hi">Token ID sequence</div><div class="ar">→</div>
+  <div class="nd">Embedding lookup</div>
 </div>
+
+<h3>5. Why models stumble on spelling, reversal, and arithmetic</h3>
+<p class="bridge">
+  Now that you have seen how pre-tokenization and BPE carve text into indivisible atoms, three famous LLM blind spots become completely predictable.
+</p>
 <p>
-  In the flow chart pre-tokenization is a separate step, not part of merging, but implementations often write them in the same function.
-  When debugging a wrong split, the order is always: print pre-tokenized segments first, then merged IDs.
+  Every failure below shares the exact same cause: <strong>the task asks the model to operate inside a token, but tokenization sealed that token into a single indivisible integer ID.</strong>
+</p>
+<ul>
+  <li><strong>Spelling and letter counting:</strong> A common word arrives as a single vector (or 2–3 subword chunks) with zero input signal exposing its individual letters. To count letters without spelling them out, the model has to recall character counts indirectly from memorized associations.</li>
+  <li><strong>Reversing strings:</strong> Reversing requires permuting characters, yet the model moves whole multi-letter tokens—and training corpora contain almost no reversed words. Short strings often fall into small enough chunks to succeed; slightly longer strings collapse abruptly.</li>
+  <li><strong>Multi-digit arithmetic:</strong> Arithmetic hits two separate walls: first, left-to-right 3-digit chunking scrambles place-value alignment across numbers of different lengths; second, carrying digits is a strictly serial loop, whereas a single Transformer forward pass processes positions in parallel. For exact long arithmetic, hand the calculation to a calculator tool or let a reasoning model write out intermediate steps.</li>
+</ul>
+
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild (2024): the viral "How many r's in strawberry?" meltdown</h4>
+  <p>
+    In summer 2024, a five-word prompt—<code>How many r's in strawberry?</code>—went viral because GPT-4o, Claude 3.5 Sonnet, and Llama 3 all confidently insisted the answer was <strong>two</strong>.
+    In GPT-4o's <code>o200k_base</code>, <code>"&nbsp;strawberry"</code> (with its leading space) collapses into a single token ID—and even standalone, OpenAI's tokenizers split <code>strawberry</code> into chunks like <code>["str", "aw", "berry"]</code> (GPT-4) or <code>["st", "raw", "berry"]</code> (GPT-4o) rather than ten separate letters, leaving the model blind to the characters sealed inside each token ID.
+    Frontier models only began passing reliably after reasoning models like OpenAI's o1 (September 2024) learned to spell the word out letter by letter inside their chain of thought—forcing each character into its own token so attention could actually count them.
+  </p>
+</section>
+
+<p>
+  <strong>Where tokenization does <em>not</em> hurt:</strong> Tasks that care about meaning rather than spelling—semantic search, summarization, translation, and classification—thrive on multi-character tokens. And byte fallback guarantees rare names and technical terms can still be represented cleanly, just at a higher token count.
 </p>
 
-<h3>8. Special tokens and templates</h3>
-<p>Besides natural text, the vocabulary contains a class of control IDs that decide how the model tells who is speaking:</p>
+<h3>6. Vocabulary size, glitch tokens, and fertility</h3>
+<p class="bridge">
+  How many merges you learn—your vocabulary size \(V\)—sets a direct trade-off between shorter sequences and heavier embedding matrices, governed by one metric that drives your real bill: fertility.
+</p>
 <table class="tbl small">
-  <thead><tr><th>Token</th><th>Role</th><th>Easy trap</th></tr></thead>
+  <thead><tr><th>Choice</th><th>Benefit</th><th>Cost</th></tr></thead>
   <tbody>
-    <tr><td>Sequence boundary</td><td>Mark the end</td><td>Forgetting to add it in data means the model never stops</td></tr>
-    <tr><td>Role markers</td><td>Label who is speaking</td><td>Training template must match inference exactly — one space off costs points</td></tr>
-    <tr><td>Padding</td><td>Align batch length</td><td>Many models use the same ID as end-of-sequence; set it explicitly or loss gets contaminated</td></tr>
-    <tr><td>Tool call</td><td>Structured output, function calling</td><td>Parser and template must be designed as a pair</td></tr>
+    <tr><td>Larger vocabulary (128k–256k)</td><td>Shorter sequences, more text inside the context window, faster generation</td><td>Input/output embedding tables balloon; rare tokens get under-trained</td></tr>
+    <tr><td>Smaller vocabulary (32k)</td><td>Smaller embedding tables; every ID receives plenty of gradient updates</td><td>Longer sequences; quadratic attention compute rises</td></tr>
+    <tr><td>Pure bytes (256)</td><td>Zero language bias; tiny embedding table</td><td>4×–8× longer sequences; far slower attention and decoding</td></tr>
   </tbody>
 </table>
 <p>
-  The template is part of the tokenizer's assets. Printing it out and looking is the fastest step for debugging why fine-tuning has no effect.
+  <strong>Can we skip static tokenizers altogether?</strong> Dynamic byte-patching architectures—such as Meta's <strong>Byte Latent Transformer (BLT, Dec 2024)</strong> (arXiv:2412.09871) and <strong>H-Net (July 2025)</strong> (arXiv:2507.07955)—read raw UTF-8 bytes directly and learn to group predictable runs into variable-length patches inside the network, narrowing the compute gap with BPE while avoiding fixed-vocabulary artifacts, though static BPE remains the 2026 production standard.
 </p>
 <p>
-  One detail you must know: special tokens occupy ID space. Later-added special tokens were not in the original statistics,
-  so when trimming the vocabulary you must use the count that includes them, or inference will go out of range.
+  <span class="t" data-tterm="Vocabulary size" data-d="The total number of distinct token IDs a tokenizer supports, directly setting the size of the model's input embedding and output projection tables.">Vocabulary size</span> \(V\) directly prices both ends of the Transformer—the input embedding table and the final output projection, costing \(2 \times V \times d\) parameters when untied. At hidden width \(d = 4{,}096\), expanding \(V\) from \(32{,}000\) to \(200{,}000\) inflates those two matrices from \(2 \times 32\text{k} \times 4{,}096 \approx \mathbf{262\text{M}}\) parameters to \(2 \times 200\text{k} \times 4{,}096 \approx \mathbf{1.64\text{B}}\) parameters—consuming 5% to 20%+ of a mid-sized model all by themselves.
 </p>
 
-<h3>9. 5 Chat template: why the same answer gets cut into different tasks</h3>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild (2024): "Fishing for Magikarp" and under-trained glitch tokens</h4>
+  <p>
+    Enlarging a vocabulary carries a quieter hazard: tokens that make it into the BPE merge table during tokenizer training, yet rarely or never appear in the cleaned dataset used to pretrain the model itself.
+    After researchers spotted <code>SolidGoldMagikarp</code> (a prolific Reddit username filtered out of model pretraining) breaking GPT-3, a May 2024 study—<em>Fishing for Magikarp</em> (Land &amp; Bartolo, EMNLP 2024, arXiv:2405.05417)—audited modern 100k–256k vocabularies (Llama 3, Gemma, Qwen, and GPT-4's <code>cl100k_base</code>) and uncovered hundreds of fresh <strong>glitch tokens</strong> (including obscure spam fragments, raw markup strings, and intermediate BPE merge artifacts—the same family as GPT-2's <code>TheNitrome</code>).
+    Because those IDs received almost no gradient updates, their embedding vectors stayed near random initialization—acting like numerical black holes that triggered gibberish loops, hallucinations, or safety bypasses when pasted into a prompt.
+  </p>
+</section>
+
+<h4>6.1 Fertility: the single number that governs cost and context</h4>
 <p>
-  A chat model receives not a set of bare messages but a sequence with special tokens. Boundaries of system, user, and assistant messages are encoded into text;
-  if fine-tuning computes loss only on the assistant part, the model learns how to answer, not how to memorize the user's question as an answer.
+  Two models can advertise the exact same 128k-token context window and still hold wildly different amounts of text—because a token is not a fixed number of characters.
+  The conversion rate between human text and model tokens is called <span class="t" data-tterm="Fertility" data-d="The average number of tokens a tokenizer produces per character (or per word), directly governing API cost and effective context length.">fertility</span>.
+  <em>(Note: NLP papers classically report fertility per word—roughly \(1.3\) tokens/word for English; here we measure <strong>tokens per character</strong> so spaceless scripts like Chinese can be compared on the exact same axis.)</em>
+</p>
+<section class="blk blk-m">
+  <h4><span class="ic">Σ</span>Fertility conversion and the 3×-to-9× cost ledger</h4>
+  <p>
+    Fertility links raw text length straight to billing and context capacity:
+    \[ \text{tokens} = \text{characters} \times \text{fertility}, \qquad \text{characters that fit} = \frac{\text{context window}}{\text{fertility}} \]
+  </p>
+  <p>
+    Typical measured values: English averages \(\approx 0.25\) tokens/char (~4 chars/token); Chinese on a Chinese-friendly vocabulary (like Qwen or DeepSeek) averages \(\approx 0.6\text{–}0.8\) tokens/char, while on an English-heavy vocabulary it jumps to \(\approx 1.8\text{–}2.1\) tokens/char—costing 2–3× more for the exact same passage.
+  </p>
+  <table class="tbl small">
+    <thead><tr><th>Language &amp; tokenizer</th><th>Tokens / char</th><th>Chars in a 128k window</th><th>Comparison vs. English</th></tr></thead>
+    <tbody>
+      <tr><td>English</td><td>\(\approx 0.25\)</td><td>\(\approx 512\text{k}\)</td><td>Baseline (1×)</td></tr>
+      <tr><td>Chinese (Chinese-friendly vocab)</td><td>\(\approx 0.70\)</td><td>\(\approx 183\text{k}\)</td><td>Just over one-third in raw characters (closer in meaning, since each hanzi packs more information than one Latin letter)</td></tr>
+      <tr><td>Chinese (English-dominant vocab)</td><td>\(\approx 2.00\)</td><td>\(\approx 64\text{k}\)</td><td>One-eighth of English character capacity</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Now watch a 3× fertility gap turn into a <strong>9×</strong> compute penalty: \(10{,}000\) Chinese characters take roughly \(6{,}000\) tokens on a Chinese-friendly tokenizer (\(0.6\) tokens/char) versus \(18{,}000\) tokens on an English-heavy one (\(1.8\) tokens/char). Because pairwise self-attention scales with sequence length squared (\(3^2 = 9\)), that 3× token bloat demands <strong>9× attention compute</strong>, 3× KV Cache VRAM, and 3× API billing.
+  </p>
+</section>
+
+<div class="acc" data-t="Optional · When should you train your own tokenizer (and what changed in GPT-4o's o200k)?" data-badge="Optional">
+  <div class="acc-body">
+    <p><strong>Train a custom tokenizer only when pretraining from scratch</strong> on domain text that differs sharply from general web text (such as DNA sequences or specialized multilingual corpora). <strong>Never swap tokenizers during fine-tuning:</strong> changing token IDs invalidates every pretrained embedding row, wiping out everything pretraining bought you. Always save the merge table, pre-tokenization regex, and special-token map together as one versioned artifact—losing any one silently corrupts decoding.</p>
+    <p><strong>What GPT-4o's 200k vocabulary (<code>o200k_base</code>) changed over GPT-4's <code>cl100k_base</code>:</strong> finer case-aware letter splitting, explicit support for Unicode combining marks (crucial for Indic and Arabic scripts), and tens of thousands of non-English high-frequency subwords—cutting fertility in many non-English languages by roughly 25%–40%.</p>
+  </div>
+</div>
+
+<h3>7. Special tokens, chat templates, and four training-data formats</h3>
+<p class="bridge">
+  A chat model never sees a structured list of messages—it receives one flat stream of token IDs held together by invisible control tokens.
+</p>
+<p>
+  Alongside ordinary text tokens, every vocabulary reserves special control IDs that tell the model where conversations begin, who is speaking, and when to stop:
 </p>
 <table class="tbl small">
-  <thead><tr><th>Layer</th><th>Example</th><th>Symptom when mismatched</th></tr></thead>
+  <thead><tr><th>Control token</th><th>Role</th><th>Classic failure trap</th></tr></thead>
   <tbody>
-    <tr><td>Message structure</td><td>system first, user middle, assistant last</td><td>Model treats system instructions as user question; role boundaries muddled</td></tr>
-    <tr><td>Special tokens</td><td>control tokens for start and end</td><td>Generation will not stop, or emits control markers verbatim</td></tr>
-    <tr><td>Training labels</td><td>loss only on assistant part</td><td>Model repeats prompt; training score drops but answers worsen</td></tr>
-    <tr><td>Inference template</td><td>same format for training and deployment</td><td>Training set looks great, real conversation degrades when template changes</td></tr>
+    <tr><td>End-of-sequence (EOS)</td><td>Marks where generation stops</td><td>Omitting it in training data produces a model that rambles forever</td></tr>
+    <tr><td>Role markers</td><td>Labels <code>system</code>, <code>user</code>, <code>assistant</code> turns</td><td>Even one missing space or newline between training and inference degrades answers sharply</td></tr>
+    <tr><td>Padding (PAD)</td><td>Aligns uneven lengths in a batch</td><td>Reusing EOS as PAD without an attention/loss mask corrupts stopping behavior</td></tr>
+    <tr><td>Tool &amp; reasoning tags</td><td>Wraps structured tool calls, results, and <code>&lt;think&gt;</code> blocks</td><td>Template and output parser must match verbatim</td></tr>
   </tbody>
 </table>
+<p>
+  Modern pretraining avoids padding waste altogether via <span class="t" data-tterm="Sequence packing" data-d="Concatenating multiple short training samples into one fixed-length sequence to eliminate padding waste, while masking attention across sample boundaries."><strong>sequence packing</strong></span>: gluing multiple short documents end-to-end inside one fixed-length context window (separated by EOS/BOS tokens with a block-diagonal attention mask preventing cross-document attention) so nearly 100% of GPU compute lands on real text instead of filler padding.
+</p>
+<p>
+  During chat fine-tuning, two rules make or break the model: the <span class="t" data-tterm="Chat template" data-d="The exact formatting rule that renders system, user, and assistant messages with special control tokens into a single token stream."><strong>chat template</strong></span> must match identically between training and serving, and a <span class="t" data-tterm="Loss mask" data-d="A binary mask that excludes non-target tokens (such as user prompts and padding) from cross-entropy loss during training."><strong>loss mask</strong></span> zeroes out cross-entropy on prompt and padding tokens so gradients update only on assistant replies (otherwise the model learns to hallucinate follow-up user questions). Remember too that special tokens occupy real ID slots—sizing your embedding table without counting them causes out-of-range crashes at inference.
+</p>
 
-<h3>10. Three training-data formats</h3>
-<table class="tbl">
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild (2024–2026): Llama 3's <code>&lt;|eot_id|&gt;</code> stop-token failure</h4>
+  <p>
+    When Meta released Llama 3 in April 2024, it split "end of document" (<code>&lt;|end_of_text|&gt;</code>) from "end of chat turn" (<code>&lt;|eot_id|&gt;</code>).
+    In the first week after launch, dozens of serving stacks still configured only <code>&lt;|end_of_text|&gt;</code> as the stop token.
+    As a result, Llama 3 politely answered the user, emitted <code>&lt;|eot_id|&gt;</code>, wasn't stopped—and immediately began role-playing both User and Assistant in an endless hallucinated conversation until hitting the max-token limit.
+    Similar chat-template and thinking-tag mismatches resurfaced across 2025–2026 open-weight deployments (including early DeepSeek-R1 and Qwen wrappers), leaking raw control tags or slashing benchmark scores overnight until servers updated their exact template strings.
+  </p>
+</section>
+
+<h4>7.1 Four stages of training data—and how each computes loss</h4>
+<p>
+  Once text is tokenized and wrapped with special tokens, the four major stages of LLM training differ mainly in data shape and how the training loss is computed:
+</p>
+<table class="tbl small">
   <thead><tr><th>Stage</th><th>Data shape</th><th>How loss is computed</th></tr></thead>
   <tbody>
-    <tr><td>Pretraining</td><td>Continuous text</td><td>All positions counted</td></tr>
-    <tr><td>Instruction fine-tuning</td><td>Role dialogue</td><td>Only assistant IDs counted, or model learns to generate user questions</td></tr>
-    <tr><td>Preference optimization</td><td>Prompt plus two answers</td><td>Compare likelihood difference of two complete answers</td></tr>
-    <tr><td>Reinforcement learning</td><td>Prompt only, reward from rules or model</td><td>Sample several answers, weight by reward</td></tr>
+    <tr><td>Pretraining</td><td>Packed continuous text</td><td>Every token position is scored</td></tr>
+    <tr><td>Instruction fine-tuning (SFT)</td><td>Role-tagged dialogue</td><td>Loss mask scores only assistant tokens</td></tr>
+    <tr><td>Preference optimization (DPO)</td><td>Prompt + chosen &amp; rejected replies</td><td>Maximizes log-probability margin of chosen over rejected reply (relative to a reference model)</td></tr>
+    <tr><td>Reinforcement learning (RLVR/GRPO)</td><td>Prompt only + automated verifier</td><td>Samples multiple replies and reinforces verified winners</td></tr>
   </tbody>
 </table>
 
 <section class="blk blk-warn">
-  <h4><span class="ic">⚠</span>The three most expensive things in data engineering</h4>
+  <h4><span class="ic">⚠</span>The three most expensive mistakes in training data</h4>
   <ol>
-    <li><strong>Contamination</strong>: test set mixed into training. Model gets stronger on the leaderboard, real ability unchanged. Do overlap detection on both.</li>
-    <li><strong>Duplication</strong>: the same document appearing multiple times makes the model memorize it. Use near-dedup, typically removing 10%–40%.</li>
-    <li><strong>Label quality</strong>: one wrong example does more damage than ten correct ones do good. Prefer a little clean data over lots of noise.</li>
+    <li><strong><span class="t" data-tterm="Contamination" data-d="Test or benchmark examples accidentally leaking into the training set, inflating evaluation scores without improving real capability.">Data contamination</span></strong>: benchmark answers leak into training data. Scores jump while real capability stays flat; always check both exact and near-duplicate overlap.</li>
+    <li><strong>Duplication</strong>: repeating documents pushes the model to memorize verbatim rather than generalize. Near-deduplication routinely strips 10%–40% of a raw web crawl.</li>
+    <li><strong>Label noise</strong>: one sloppy example can undo ten spotless ones. A smaller, verified dataset consistently beats a giant noisy dump.</li>
   </ol>
 </section>
 
-<h3>11. Tokenization beyond text: audio discretization</h3>
+<h3>8. Tokenization beyond text: neural audio codecs</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the text line is complete at this point.
-  <strong>What this section adds:</strong> carry the same "cutting" idea to audio and see what extra trouble appears.
-  <strong>How to read it:</strong> this section sets up crossfade-style audio tasks; it is loosely coupled to the text part, read as needed.
+  Text is already discrete, so BPE can compress it losslessly. How does the same "turn input into integer token IDs" blueprint extend to continuous sound waves?
 </p>
 <p>
-  Turning a continuous waveform into a discrete ID sequence is the same kind of thing as turning text into an integer sequence.
-  The only difference is whether the input is countable or continuous — Section 4 drew that line clearly.
-</p>
-
-<h4>10.1 The three-stage structure of neural audio codecs</h4>
-<p>
-  The structure maps directly onto text tokenization:
+  Modern multimodal models speak and listen by passing audio through a <strong>neural audio codec</strong>—replacing BPE merge tables with learned vector <span class="t" data-tterm="Codebook" data-d="A finite lookup table of learned prototype vectors (typically a power of two in size) used by a quantizer to turn continuous vectors into integer IDs.">codebooks</span>:
 </p>
 <div class="flow">
   <div class="nd">Continuous waveform</div><div class="ar">→</div>
-  <div class="nd">Encoder into continuous representation</div><div class="ar">→</div>
-  <div class="nd hi">Layer-by-layer quantization into IDs</div><div class="ar">→</div>
+  <div class="nd">Encoder into latent vectors</div><div class="ar">→</div>
+  <div class="nd hi">Residual quantization into IDs</div><div class="ar">→</div>
   <div class="nd">Decoder reconstructs waveform</div>
 </div>
 <p>
-  The text side corresponds exactly: original text becomes bytes, bytes become IDs through merges. The quantization step in the middle is unique to audio because text is already discrete.
-  Merging corresponds to nearest-neighbor lookup — both find the most similar item in a learned codebook.
+  Check the real bitrate arithmetic first: uncompressed wideband mono speech (24 kHz, 16-bit PCM) streams at \(24{,}000 \times 2 = 48\text{ kB/s} = \mathbf{384\text{ kbps}}\) (\(48 \times 8\text{ bits/byte}\)). A low-bitrate neural codec like Meta's <strong>EnCodec</strong> (Défossez et al., arXiv:2210.13438) squeezes that down to <strong>6 kbps</strong>—a <strong>64×</strong> compression ratio.
 </p>
 <p>
-  <strong>Compute raw bitrate first, then look at compression ratio</strong>: phone-quality mono is about 48 kilobytes per second.
-  A low-bitrate setting compresses that to about 1/60. Converted, each frame is exactly a sum of a few small codebooks each carrying 10 bits of information.
-  This is the same account as the text side: codebook layers correspond to vocabulary size, frames per second to average segments.
-  For streaming applications check bitrate first, then whether distortion is acceptable — the same move as checking ID count before judging quality when choosing a tokenizer.
+  <strong>Why codecs peel away the error layer by layer (<span class="t" data-tterm="Residual quantization" data-d="Approximating a continuous vector across multiple stages, where each codebook quantizes the leftover error (residual) from the previous stage.">Residual Vector Quantization</span>):</strong>
+  At 6 kbps and a <span class="t" data-tterm="Frame rate" data-d="The number of discrete token frames an audio encoder outputs per second.">frame rate</span> of \(75\) frames/second, each frame carries \(6{,}000 / 75 = \mathbf{80\text{ bits}}\) of information. A single codebook storing all 80-bit combinations would require \(2^{80} \approx 1.2 \times 10^{24}\) prototype vectors—roughly the atoms in a small pebble (\(\sim 15\text{ cm}^3\) of rock). As Google's <strong>SoundStream</strong> (Zeghidour et al., arXiv:2107.03312) showed, stacking <strong>8 small codebooks</strong> of \(1{,}024 = 2^{10}\) entries each delivers the exact same \(8 \times 10 = 80\text{ bits/frame}\) using only \(8{,}192\) total vectors. Layer 1 captures the coarse sound, subtracts it out, and Layer 2 quantizes the leftover error—like painting the broad background first and adding finer brushstrokes layer by layer. Newer speech-LLM codecs (such as Kyutai's <strong>Mimi</strong> at 12.5 Hz) push frame rates down from 75 Hz to 12.5–25 Hz so long spoken dialogues fit comfortably inside text-LLM context windows.
 </p>
-
-<h4>10.2 Why you must eat the residual layer by layer</h4>
-<p>
-  Residual means: quantize the main component first, then keep quantizing the remaining difference, layer by layer.
-  What is transmitted is only each layer's ID. Why layers? SoundStream's original paper (Zeghidour et al.,
-  <a href="https://arxiv.org/abs/2107.03312" target="_blank" rel="noopener">SoundStream: An End-to-End Neural Audio Codec</a>, arXiv:2107.03312)
-  puts it plainly: at low bitrate each frame carries about 80 bits of information; a single codebook would need 2^80 codewords, obviously impossible to store, so it must split into several small codebooks.
-  EnCodec's low-bitrate setting (Défossez et al.,
-  <a href="https://arxiv.org/abs/2210.13438" target="_blank" rel="noopener">High Fidelity Neural Audio Compression</a>, arXiv:2210.13438)
-  uses 8 codebooks per frame with 1,024 entries each — exactly 2^10 per book, so 80 bits per frame, times 75 frames per second gives the published low bitrate.
-</p>
-<p class="small">
-  Source note: residual quantization from SoundStream (Zeghidour et al., arXiv:2107.03312); low-bitrate configuration from EnCodec (Défossez et al., arXiv:2210.13438).
-</p>
-
-<h4>10.3 Item-by-item comparison with text tokenization</h4>
 <table class="tbl small">
-  <thead><tr><th>Dimension</th><th>Text merging</th><th>Audio quantization</th></tr></thead>
+  <thead><tr><th>Dimension</th><th>Text BPE</th><th>Audio RVQ codec</th></tr></thead>
   <tbody>
-    <tr><td>Input space</td><td>Countable</td><td>Continuous</td></tr>
-    <tr><td>Discretization step</td><td>Encoding lossless</td><td>Encoding + quantization lossy</td></tr>
-    <tr><td>How codebook is learned</td><td>Count frequency, no gradient</td><td>Clustering + backprop, with gradient</td></tr>
-    <tr><td>Selection criterion</td><td>Max frequency</td><td>Min distance</td></tr>
-    <tr><td>Residual structure</td><td>Unmerged adjacency relations</td><td>Explicit residual vectors</td></tr>
-    <tr><td>Budget hyperparameter</td><td>Vocabulary size</td><td>Number of active codebook layers</td></tr>
-    <tr><td>Can it be lossless?</td><td>Yes</td><td>No</td></tr>
-    <tr><td>Failure samples</td><td>Random strings, rare names</td><td>High-frequency hiss, reverb tails, percussive transients</td></tr>
+    <tr><td>Input space</td><td>Countable (bytes)</td><td>Continuous (waveforms)</td></tr>
+    <tr><td>Lossless?</td><td>Yes (exact round-trip)</td><td>No (nonzero distortion floor)</td></tr>
+    <tr><td>How built</td><td>Gradient-free frequency counting (minutes)</td><td>End-to-end neural backprop (GPU-days)</td></tr>
+    <tr><td>Selection rule</td><td>Most frequent adjacent pair</td><td>Nearest prototype vector in codebook</td></tr>
+    <tr><td>Budget knob</td><td>Vocabulary size \(V\)</td><td>Number of active codebook layers (dropped randomly during training for variable bitrates)</td></tr>
+    <tr><td>What each extra "layer" does</td><td>More merges build <em>longer</em> subwords</td><td>More codebooks carve away <em>finer</em> residual errors</td></tr>
+    <tr><td>Hardest inputs</td><td>Random strings, rare names</td><td>High-frequency hiss, reverb tails, sharp percussive transients</td></tr>
   </tbody>
 </table>
-<p>
-  The key row is the budget hyperparameter. During audio training, later codebook layers are randomly dropped,
-  so one model can run at different bitrate settings. This is the same thing as one vocabulary giving different average segments on different texts.
-</p>
-
-<h4>10.4 The key differences</h4>
-<p>Three things differ — if you cannot state them clearly you can only say "they are a bit alike"; stating them clearly is understanding:</p>
-<ol>
-  <li><strong>The residual's type differs</strong>: text's is combinatorial, audio's is vectorial. The former is a discrete graph structure, the latter a projection in continuous space.</li>
-  <li><strong>The learning signal differs</strong>: text is gradient-free frequency statistics, tens of minutes per training run. Audio needs end-to-end backprop, costing orders of magnitude more. That is why text tokenizers are computed while audio encoders are trained.</li>
-  <li><strong>The direction of adding layers differs</strong>: in text, more merges mean a longer representation. In audio, more codebook layers mean finer residuals. Both are called layers, but a layer means completely different things.</li>
-</ol>
-<p>
-  A minimal runnable residual-quantization demo is in Appendix F's ideas section: train no network, use only a random codebook,
-  and you can watch residuals being eaten quickly in the first few layers and why random codebooks fail in later layers.
-  In a real encoder residuals decrease monotonically because each layer is trained on that layer's real residual.
-</p>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>Taking a small task as an example: is it worth it? Compute three accounts first</h4>
+  <h4><span class="ic">◈</span>Decision guide: when to discretize continuous signals vs. use plain regression</h4>
   <p>
-    There are two possible routes using tokenization; conclusion first: <strong>one is very worthwhile, the other probably unnecessary.</strong>
-  </p>
-  <dl class="kv">
-    <dt>Route 1 · Worth doing</dt>
-    <dd>
-      <strong>Discretize continuous features into text IDs</strong>, then use an off-the-shelf text model for conditional generation.
-      Bin each dimension into several levels, one ID per level, so rendering a spectrum becomes predicting a string of IDs.
-      Benefit: reuse a mature model's entire pipeline without training your own encoder. Cost: resolution limited by bin count, so only suitable for tasks where a rough target suffices.
-    </dd>
-    <dt>Route 2 · Probably unnecessary</dt>
-    <dd>
-      <strong>Train your own audio encoder as a tokenizer.</strong>
-      Not recommended for small tasks. It needs end-to-end training on massive audio, while a small task demands neither high-fidelity reconstruction nor open-domain generalization.
-      A fixed-dimension regression head predicting features directly is usually more accurate and cheaper than discretization plus generation.
-    </dd>
-    <dt>Route 3 · Most valuable in the report</dt>
-    <dd>
-      <strong>Use average segments as an explicit metric when writing up.</strong>
-      Whichever route you take, measure once how many IDs each feature value costs.
-      That is the best kind of thing in application materials: a quantity you defined yourself, measured yourself, and that changes with bin count,
-      letting you explain in one sentence why you chose that number of bins.
-    </dd>
-  </dl>
-  <p>
-    <strong>One-line summary</strong>: the core of tokenization is choosing a discretization so the subsequent model only has to learn as little as possible.
-    Text uses merging because it is cheap, reproducible, and nearly lossless. Audio uses quantization because the input is continuous and there is no choice.
+    Facing a narrow continuous task (like predicting audio envelopes or sensor curves)? <strong>Discretizing numbers into coarse text bins</strong> lets you reuse an off-the-shelf LLM when coarse precision is enough. <strong>Training a custom neural codec from scratch</strong> is almost always overkill for a narrow task—a lightweight neural network predicting the continuous numbers directly is usually both cheaper and more accurate.
   </p>
 </section>
 
-<h3>12. Module glossary</h3>
+<h3>9. Chapter glossary</h3>
 <ul>
-  <li><span class="t" data-tterm="Tokenizer" data-d="The component mapping strings to integer sequences and back; vocabulary and merge rules are trained.">Tokenizer</span>、<span class="t" data-tterm="Vocabulary size" data-d="Vocabulary size, determines parameter count at both ends, usually tens of thousands to 200k.">Vocabulary size</span>。</li>
-  <li><span class="t" data-tterm="Sequence packing" data-d="Joining several short samples into one fixed-length sequence to reduce padding waste, taking care not to leak across samples.">Sequence packing</span>、<span class="t" data-tterm="Loss mask" data-d="Masking IDs in the loss that are not target parts, e.g. user questions.">Loss mask</span>。</li>
-  <li><span class="t" data-tterm="Chat template" data-d="Rendering rules from role messages to a string.">Chat template</span>、<span class="t" data-tterm="Contamination" data-d="Test data appearing in training, inflating evaluation.">Data contamination</span>。</li>
-  <li><span class="t" data-tterm="Code point" data-d="An abstract character number, ranging up to over a million.">Code point</span>、<span class="t" data-tterm="UTF-8" data-d="Variable-length encoding of code points into 1–4 bytes; a Chinese character takes 3 bytes.">Variable-length encoding</span>、<span class="t" data-tterm="Pre-tokenization" data-d="Cutting text into chunks by rules before merging; merges happen only inside chunks.">Pre-tokenization</span>。</li>
-  <li><span class="t" data-tterm="Merge rank" data-d="The order in which a merge rule was learned; applied from smallest rank first at inference.">Merge rank</span>、<span class="t" data-tterm="Fertility" data-d="How many IDs a word or character is cut into on average, the conversion coefficient between length and cost.">Average segments</span>。</li>
-  <li><span class="t" data-tterm="Residual quantization" data-d="Layer-by-layer approximating the residual with smaller codebooks; bitrate is frame rate times each codebook's information.">Residual quantization</span>、<span class="t" data-tterm="Codebook" data-d="The set of codewords of a quantizer, usually a power of two in size; IDs correspond to bitrate.">Codebook</span>、<span class="t" data-tterm="Frame rate" data-d="How many frames of IDs the encoder outputs per second.">Frame rate</span>。</li>
+  <li><strong>Tokenizer &amp; Vocabulary size (\(V\))</strong> — maps text to integer IDs and back; \(V\) (typically 32k–262k) sets both embedding tables (\(2Vd\) parameters when untied).</li>
+  <li><strong>Code point &amp; UTF-8</strong> — Unicode defines over 1.1 million possible code points; UTF-8 encodes each into 1–4 bytes, giving byte-level BPE a universal 256-symbol alphabet.</li>
+  <li><strong>Pre-tokenization &amp; Merge rank</strong> — regex rules split text into protected chunks before BPE replays merge rules iteratively from lowest rank first.</li>
+  <li><strong>Fertility</strong> — average tokens spent per character (or per word), linking text length directly to API cost, context capacity, and \(O(T^2)\) attention compute.</li>
+  <li><strong>Chat template, Loss mask &amp; Sequence packing</strong> — special control tokens format dialogue turns; loss masks restrict training gradients to assistant replies; sequence packing eliminates padding waste.</li>
+  <li><strong>Residual quantization, Codebook &amp; Frame rate</strong> — neural audio codecs approximate continuous latent vectors across stacked prototype tables emitted at a fixed frame rate.</li>
 </ul>
-
-
-<div class="acc" data-t="Paper and pencil: hand-compute BPE pair frequencies and merge compression" data-badge="Grab a pen">
-  <div class="acc-body">
-    <p><strong>Setup</strong>: simulate byte-pair encoding (BPE)'s first two greedy merges and compression ratio on a small toy frequency table:</p>
-    <p>
-      Word frequencies: <code>"low": 5, "lower": 2, "newest": 6, "widest": 3</code>.<br/>
-      Character split init (append word boundary marker <code>_</code>):<br/>
-      <code>l o w _</code> (freq 5)<br/>
-      <code>l o w e r _</code> (freq 2)<br/>
-      <code>n e w e s t _</code> (freq 6)<br/>
-      <code>w i d e s t _</code> (freq 3)
-    </p>
-    <ol>
-      <li><strong>Count global frequency of all adjacent character pairs</strong>:
-        <ul>
-          <li><code>(e, s)</code>: in <code>newest</code> (6) and <code>widest</code> (3), total \(6 + 3 = 9\).</li>
-          <li><code>(s, t)</code>: in <code>newest</code> (6) and <code>widest</code> (3), total \(6 + 3 = 9\).</li>
-          <li><code>(l, o)</code>: in <code>low</code> (5) and <code>lower</code> (2), total \(5 + 2 = 7\).</li>
-          <li><code>(o, w)</code>: in <code>low</code> (5) and <code>lower</code> (2), total \(5 + 2 = 7\).</li>
-          <li><code>(e, w)</code>: only in <code>newest</code>, total 6.</li>
-        </ul>
-      </li>
-      <li><strong>First highest-frequency merge</strong>: highest is 9, choose <code>(e, s) \to es</code> by dictionary order. Vocabulary gains subword <code>es</code>.</li>
-      <li><strong>Update vocabulary and do the second merge</strong>:
-         after update pair <code>(es, t)</code> appears in <code>newest</code> (6) and <code>widest</code> (3), total 9. Highest merge is <code>(es, t) \to est</code>.
-      </li>
-      <li><strong>Compute sequence compression (example "newest")</strong>:
-        <ul>
-          <li>Before merges: <code>[n, e, w, e, s, t]</code>, 6 tokens.</li>
-          <li>After two merges: <code>[n, e, w, est]</code>, shrunk to 4 tokens.</li>
-          <li>Sequence length reduction: \[ \frac{6 - 4}{6} = \frac{2}{6} \approx 33.3\% \]</li>
-        </ul>
-      </li>
-    </ol>
-    <p><em>What you should notice</em>: BPE's essence is greedy coding compression. Each merge compresses the most frequently co-occurring contiguous subsequence into a single integer ID. That directly lowers the Transformer's input sequence length \(T\), and the quadratic compute \(\mathcal{O}(T^2)\) drops by the square of that factor.</p>
-  </div>
-</div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Growing vocabulary from tens of thousands to 200k, what are the two most direct consequences?</p>
+  <p class="q">Expanding a model's vocabulary from 32k to 200k produces which most direct trade-off?</p>
   <ul class="opts">
-    <li>Inference slows down and overfitting gets easier</li>
-    <li data-ok>Fewer IDs for the same text, but both-end parameters grow</li>
-    <li>Cross-entropy loss is guaranteed to rise</li>
-    <li>Special tokens are no longer needed</li>
+    <li>Longer token sequences, paired with smaller embeddings and faster softmax</li>
+    <li>Lower cross-entropy per byte, paired with smaller output projection tables</li>
+    <li>Smaller embedding tables, paired with uniform updates across every token</li>
+    <li data-ok>Shorter token sequences, paired with larger embeddings and under-trained IDs</li>
   </ul>
   <p class="why">
-    A bigger vocabulary means each ID covers more characters on average, so sequences shorten, but parameters at both ends grow and rare IDs are undertrained.
+    More merges let each ID cover more characters (lowering fertility and shortening sequences), but untied input and output embedding tables grow as \(2Vd\) and rare tokens receive fewer gradient updates (creating glitch-token risk).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">During instruction fine-tuning you forget to mask loss on user questions. What happens?</p>
+  <p class="q">During instruction fine-tuning, you omit the loss mask on user prompts. What happens?</p>
   <ul class="opts">
-    <li>No effect, the model ignores it automatically</li>
-    <li>Training throws an error directly</li>
-    <li data-ok>The model also learns to generate user questions, showing as self-questioning or role confusion</li>
-    <li>Only the loss number grows, performance unchanged</li>
+    <li>Causal attention ignores user turns automatically, leaving training normal</li>
+    <li>The optimizer diverges because role markers cannot take cross-entropy loss</li>
+    <li data-ok>Model learns to predict user turns too, hallucinating follow-up prompts</li>
+    <li>Reported loss rises slightly, while greedy decoding behavior stays unchanged</li>
   </ul>
   <p class="why">
-    Loss tells the model what to imitate. Including user questions teaches it to imitate the user. The correct approach computes loss only on assistant segments.
+    Cross-entropy trains the model to imitate every unmasked token. Masking out user prompts ensures gradients only reinforce how to respond as the assistant.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">Same content, 100 English words vs 100 Chinese words — Chinese usually costs more. Why?</p>
+  <p class="q">The same 500-word article in Chinese often costs 2–3× more tokens than in English on an English-heavy model. Why?</p>
   <ul class="opts">
-    <li>Chinese code points are longer</li>
-    <li data-ok>Mainstream vocabularies are trained mostly on English, so Chinese average segments is higher and the same meaning needs more IDs</li>
-    <li>Chinese models are bigger</li>
-    <li>It is the vendor's pricing strategy, unrelated to tokenization</li>
+    <li>BPE cannot merge multi-byte UTF-8 sequences, leaving every hanzi as 3 IDs</li>
+    <li data-ok>Chinese starts at 3 UTF-8 bytes per char and gets far fewer BPE merges</li>
+    <li>Chinese lacks spaces, preventing BPE from merging any adjacent byte pairs</li>
+    <li>Pre-tokenization regexes force every hanzi to split into separate bytes</li>
   </ul>
   <p class="why">
-    IDs are the basic unit of billing and context. Merge frequency follows the language distribution of the corpus, so on an English-heavy vocabulary Chinese is cut more finely.
+    Billing and context limits count token IDs. Because Chinese starts at 3 bytes per character and gets a smaller slice of merge rules in an English-heavy tokenizer, the same meaning requires far more token IDs.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">Text merging can be lossless while audio quantization is always lossy. What is the most fundamental reason?</p>
+  <p class="q">Why can byte-level text BPE be strictly lossless while neural audio quantization is fundamentally lossy?</p>
   <ul class="opts">
-    <li data-ok>Text input is countable while continuous waveform space is continuous. A finite codebook cannot one-to-one match a continuous set</li>
-    <li>Text vocabularies are bigger than audio codebooks</li>
-    <li>Text has no noise while audio does</li>
-    <li>Because merging is a lossless algorithm and quantization is a lossy algorithm</li>
+    <li data-ok>Bytes form a countable discrete space; continuous waves are uncountable</li>
+    <li>Audio waveforms vary over time, whereas BPE only encodes static text lines</li>
+    <li>BPE preserves exact byte order, while audio encoders drop quiet frames</li>
+    <li>Text BPE uses deterministic merges, while audio codecs sample randomly</li>
   </ul>
   <p class="why">
-    The real dividing line is countability. Enlarging the vocabulary cannot create losslessness. Noise is only a perceptual explanation, not the mathematical cause. The last option treats the conclusion as the cause.
+    Countability is the mathematical boundary. Text lives in a countable discrete byte space admitting an exact bijection, whereas even an enormous finite codebook leaves a nonzero distortion floor on an uncountable continuous signal space.
   </p>
 </div>
 
-
-
-<div class="acc" data-t="Deep dive: when should you train your own tokenizer?" data-badge="Optional">
-  <div class="acc-body">
-    <p><strong>Train your own</strong>: domain text differs greatly from general corpus and you have enough data to retrain the whole model.</p>
-    <p><strong>Do not train your own</strong>: you are only fine-tuning. Changing the tokenizer invalidates all pretrained representations — you throw away everything pretraining bought you.</p>
-    <p>Practical order: get things running with an off-the-shelf tokenizer, then measure average segments and cost, and only consider switching when the benefit is clear.</p>
-    <p><strong>Three practical traps</strong>: corpus must already be pre-tokenized or learned rules cross boundaries they should not. Whether digits need separate handling depends on whether you want the model to learn digit-position alignment. When saving, store only the merge table, not the whole table — the former is over 10× smaller.</p>
-  </div>
-</div>
-
-<div class="acc" data-t="Deep dive: byte mapping and three changes in larger vocabularies" data-badge="Advanced">
-  <div class="acc-body">
-    <p><strong>Why make that mapping?</strong> Because statistics must be done on text while raw bytes contain values unsafe to write to files. The approach builds a one-to-one mapping from bytes to printable non-whitespace symbols, so the whole vocabulary can be distributed as ordinary text.</p>
-    <p><strong>What is it related to?</strong> Directly to losslessness: the table is another encoding of bytes to text and introduces no loss either. The special-symbol traces you see in vocabularies are this layer.</p>
-    <p><strong>What did larger vocabularies change?</strong> Mainly three things: letter classes are split finer to distinguish case forms; combining marks are explicitly included in letter classes, decisive for combining scripts; many non-English high-frequency fragments were added, lowering average segments in many languages by about a third. Note digit rules differ, so do not carry over the "at most a few digits per ID" conclusion across vocabularies.</p>
-    <p><strong>Implication for selection</strong>: bigger vocabulary means shorter ID sequences for the same text. But context-window conversion must be redone — character counts differ across vocabularies.</p>
-  </div>
-</div>
-<div class="quiz quiz-blank" data-ans="2.5" data-tol="0.05">
-  <div class="qlabel">Fill in · Work it out</div>
-  <p class="q">A raw test corpus has 100 characters. After encoding with a trained BPE tokenizer, the token sequence length shrinks to 40 tokens. What is the compression ratio (original characters / tokens) on this corpus? (Enter a decimal, e.g. 2.5)</p>
+<div class="quiz quiz-blank" data-ans="3.75" data-tol="0.05">
+  <div class="qlabel">Work it out</div>
+  <p class="q">A test passage contains 150 characters. After encoding with a trained BPE tokenizer, it becomes 40 tokens. What is the compression ratio (characters per token) on this passage? (Give a decimal, e.g. 2.15)</p>
   <div class="blank-wrap">
-    <input type="text" class="blank-input" placeholder="Enter compression ratio and click submit to check..." />
+    <input type="text" class="blank-input" placeholder="Enter compression ratio..." />
     <button class="blank-btn">Submit</button>
     <span class="blank-feedback"></span>
   </div>
   <p class="why">
-    Compression ratio = \(\frac{\text{chars}}{\text{tokens}} = \frac{100}{40} = 2.5\) chars/token. Modern mainstream LLMs (e.g. LLaMA-3, Qwen-2.5) have BPE vocabularies of 100k–150k, with average compression on multilingual corpora usually between 2.5 and 4.0.
+    \(\text{Compression ratio} = \frac{150\text{ characters}}{40\text{ tokens}} = \mathbf{3.75}\text{ chars/token}\) (equivalently, fertility \(= 40/150 \approx 0.27\) tokens/char). Modern 128k–262k vocabularies (Llama 3 at 128k, Qwen 2.5/3 at 152k, GPT-4o and Llama 4 at ~200k, Gemma 3 at 262k) typically achieve roughly 3.5–4.2 chars/token on English prose.
   </p>
 </div>
-
 
 `
 

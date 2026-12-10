@@ -48,7 +48,7 @@ const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
 const ALLOWED_CLASSES = new Set([
-  'blk', 'blk-tip', 'blk-q', 'blk-m', 'blk-lab', 'blk-warn', 'blk-eco',
+  'blk', 'blk-tip', 'blk-q', 'blk-m', 'blk-lab', 'blk-warn', 'blk-eco', 'blk-def',
   'tbl', 'small', 'flow', 'nd', 'hi', 'ar', 'col', 'grid2', 'srcs', 'card', 'kv',
   'acc', 'acc-body', 'quiz', 'qlabel', 'q', 'opts', 'why', 'quiz-blank', 'blank-wrap', 'blank-input', 'blank-btn', 'blank-feedback',
   't', 'cm', 'kw', 'st', 'calc', 'viz', 'lead', 'callout', 'pill', 'ic', 'bridge'
@@ -140,7 +140,7 @@ function checkClasses(mod, html) {
     for (const c of m[1].split(/\s+/).filter(Boolean)) {
       if (ALLOWED_CLASSES.has(c)) continue;
       if (SOFT_CLASSES.has(c)) { warn(mod, `class="${c}" 不在内容 DSL 白名单里（index.html 虽有样式，但建议用标准结构）`); continue; }
-      err(mod, `未知 class="${c}"（白名单见 STYLE-CONTRACT.md 第 2 节）`);
+      err(mod, `未知 class="${c}"（请使用 ALLOWED_CLASSES 内容白名单）`);
     }
   }
 }
@@ -168,6 +168,7 @@ for (const item of active) {
   // forbidden template-literal hazards
   if (/`/.test(body)) err(id, 'body 里出现反引号，会提前结束 String.raw 模板串');
   if (/\$\{/.test(body)) err(id, 'body 里出现 ${，会被当成模板插值');
+  if (/\t/.test(body)) err(id, 'body 里出现真实 TAB 字符（请用空格，避免 \\times 等被吃成制表符）');
   if (/<style[\s>]/i.test(body)) err(id, 'body 里出现 <style>');
   if (/\sstyle="/i.test(body)) warn(id, 'body 里出现行内 style=');
   if (/<script[\s>]/i.test(body)) err(id, 'body 里出现 <script>');

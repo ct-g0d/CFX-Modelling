@@ -10,24 +10,22 @@ COURSE.registerEn({
 
   body: String.raw`
 <p class="lead">
-  Attention has been the most successful inductive bias of the past decade, but it comes with two bills: the <strong>square</strong> of sequence length
-  and a <strong>KV cache</strong> that grows linearly with context. This module walks through attempts to go beyond attention:
-  state space models, linear attention, sliding windows and hybrid architectures, and MLA's low-rank KV compression.
-  Then we'll look at the same question in a different setting. When a model can also <em>see images, hear audio, and watch video</em>,
-  what does "sequence" mean?
+  Feed a 128K-token (131,072-token) 300-page research report into a standard Transformer and two bills explode at once: prefill compute scales with the <strong>square</strong> of sequence length, and the <strong>KV cache</strong> eats 16 GiB of GPU memory for a single request.
+  Now imagine replacing that full lookback with a fixed-size running summary vector \(h_t = A h_{t-1} + B x_t\) that updates in constant memory on every token — fast and linear, yet forced to compress the entire past into a fixed number of floats.
+  This module walks through the main ways modern architectures tackle attention's bills: state space models, linear and delta-rule attention, sliding windows, hybrid stacks, MLA's low-rank KV compression, diffusion decoders, and neural test-time memory — before asking what happens to a "sequence" when the inputs are images, audio, or video.
 </p>
 
 <h3>1. Ask why you'd switch architectures before looking at the new equations</h3>
 <p>
-  A new architecture only makes sense once you know what's holding the old one back: the context is too long, the KV cache is too big, throughput is too low, or the input goes beyond plain text.
-  Map out your task's input shape, target output, sequence length, and latency budget first. If those stay the same, swapping in a more cutting-edge name usually gives you little you can verify.
+  Before swapping out a standard Transformer, pinpoint which bottleneck actually hurts your workload: quadratic prefill on long inputs, a KV cache crowding out concurrency, low decode throughput, or non-text inputs like images and audio.
+  Map out your input shape, sequence length, and latency budget first; if a standard dense Transformer already fits comfortably, a newer architecture name rarely buys a measurable gain.
 </p>
 <section class="blk blk-tip">
   <h4><span class="ic">✓</span>A simple decision table for choosing an architecture</h4>
   <table class="tbl small">
     <thead><tr><th>What you see</th><th>What to try</th><th>Comparison to keep</th></tr></thead>
     <tbody>
-      <tr><td>VRAM for long sequences blows up with (T^2)</td><td>Sparse attention, linear attention, or state space models</td><td>Quality and throughput with the same data and context length</td></tr>
+      <tr><td>VRAM for long sequences blows up with \(T^2\)</td><td>Sparse attention, linear attention, or state space models</td><td>Quality and throughput with the same data and context length</td></tr>
       <tr><td>The KV cache is the main cost</td><td>KV compression, such as MQA / GQA / MLA</td><td>Regression tests for long-context retrieval and multi-turn conversations</td></tr>
       <tr><td>The input includes images, audio, or tables</td><td>A multimodal encoder and a projection layer</td><td>A text-only baseline and cross-modal alignment errors</td></tr>
       <tr><td>The task only uses short sequences</td><td>Stick with a mature dense Transformer to start</td><td>Cost, interpretability, and maintainability of the simpler model</td></tr>
@@ -36,16 +34,12 @@ COURSE.registerEn({
 </section>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Start here if you're new</h4>
+  <h4><span class="ic">✓</span>The core trade-off in one picture</h4>
   <p>
-    <strong>Quick analogy</strong>: Soft attention is like rereading an entire book before you say each sentence.
-    A state space model is like keeping notes in a notebook of fixed thickness as you read. The notebook stays the same size,
-    so you read at the same speed no matter how long the book is. But you might forget "that number on line 4 of page 37."<br />
-    <strong>The intuition to build here</strong>: Linear complexity comes at a price.
-    You trade "precise retrieval by content" for "fixed-capacity memory."
-    This whole module is about where that trade-off hits its limits and how hybrid architectures can make up for it.<br />
-    <strong>By the end, you can answer</strong>: Why does Mamba have high throughput but lose accuracy on exact recall over long contexts?
-    What does MLA actually cache, and how does it relate to GQA? Does a multimodal model "see" the image or read a description of it?
+    <strong>Exact lookup vs. fixed-size notes</strong>: standard attention is like rereading every earlier page before writing the next sentence — accurate, but slower and heavier as the book grows.
+    A state space model is like keeping notes in a notebook of fixed thickness: you read at constant speed no matter how long the book gets, but you might forget an exact number from line 4 of page 37.<br />
+    <strong>The intuition to keep</strong>: linear-time models trade <em>exact content lookup</em> for <em>fixed-capacity memory</em>. Every architecture in this chapter either navigates that trade-off, compresses the lookup cache, or interleaves both.<br />
+    <strong>What you will be able to answer</strong>: why Mamba achieves high throughput yet struggles with exact long-range recall, what MLA caches compared to GQA, and how a multimodal model turns pixels into tokens.
   </p>
 </section>
 
@@ -66,22 +60,20 @@ COURSE.registerEn({
 
 <h3>2. The two bills for attention</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: Section 0 asked why you might want to change architectures.
-  <strong>One new thing here</strong>: Split attention's cost into two bills, one for prefill compute and one for decode VRAM.
-  <strong>How to read this</strong>: Remember which bill makes long context expensive. Each new architecture below tackles one of the bills.
+  To see why different architectures make very different promises, split attention's cost into two separate bills: quadratic compute during prefill and linear KV-cache memory during decode.
 </p>
-<p>Start by splitting the bill. This builds on module 03 (where \(O(T^2)\) comes from) and module 08 (the KV cache and decode bottleneck).</p>
+<p>Start by splitting the bill. This builds on Module 03 (where \(O(T^2)\) comes from) and Module 08 (the KV cache and decode bottleneck).</p>
 <p>
-  <strong>Bill A: \(O(T^2)\) in prefill.</strong> The attention score matrix has \(T \times T\) elements.
-  Use \(B = 1\), \(h = 32\), \(T = 32768\), and fp16 (2 bytes):
+  <strong>Bill A: \(O(T^2)\) in prefill.</strong> Each layer's attention score matrix has \(T \times T\) elements per head.
+  Use batch size \(B = 1\), attention heads \(h = 32\), sequence length \(T = 32768\), and fp16 (\(b = 2\) bytes per value):
 </p>
-\[ 32 \times 32768^{2} \times 2 \ \text{B} \approx 6.9 \times 10^{10} \ \text{B} \approx 68.7 \ \text{GB} \]
+\[ 32 \times 32768^{2} \times 2 \ \text{B} \approx 6.9 \times 10^{10} \ \text{B} \approx 68.7 \ \text{GB (64 GiB per layer)} \]
 <p>
-  That's the space it takes to <em>materialize</em> one score matrix in a naive implementation. FlashAttention skips materializing it,
+  That's the space it takes to <em>materialize</em> one layer's score matrix in a naive implementation. FlashAttention skips materializing it,
   but still does \(T^2\) <strong>multiplications</strong>. The savings are in VRAM. The FLOPs are still there.
 </p>
 <p>
-  <strong>Bill B: The KV cache during decode.</strong> Here's how many bytes you need to cache per token:
+  <strong>Bill B: The KV cache during decode.</strong> For a model with \(L\) layers, \(h_{kv}\) key/value heads per layer, head dimension \(d_h\), and \(b\) bytes per value (the factor of 2 stores both K and V), here is how many bytes you cache per token:
 </p>
 \[ M_{\text{kv}} = 2 \cdot L \cdot h_{kv} \cdot d_h \cdot b \quad (\text{bytes per token}) \]
 <p>
@@ -90,7 +82,7 @@ COURSE.registerEn({
 \[ M_{\text{kv}} = 2 \times 32 \times 8 \times 128 \times 2 = 131072 \ \text{B} = 128 \ \text{KiB} \]
 <p>
   That's 128 KiB/token. With a 128K context, \(128\ \text{KiB} \times 131072 = 16\ \text{GiB}\).
-  <strong>One sequence eats two-thirds of a 24 GB card</strong> before you even count the weights.
+  <strong>One sequence eats two-thirds of a 24 GiB (24 GB) card</strong> before you even count the weights.
   That's why, in practice, long context is mostly a VRAM problem. The algorithm is only part of the picture.
 </p>
 <p>
@@ -107,12 +99,12 @@ COURSE.registerEn({
       <td>Dependencies outside the window can only pass indirectly across layers</td>
     </tr>
     <tr>
-      <td>Linear attention</td><td>A (\(O(T^2) \to O(T)\))</td>
+      <td>Linear attention</td><td>A + B (\(O(T)\) compute; fixed state)</td>
       <td>Replace softmax with a kernel and use associativity to compute \(K^{\top}V\) first</td>
       <td>Less expressive, with fixed state capacity</td>
     </tr>
     <tr>
-      <td>State space model</td><td>A (\(O(T)\))</td>
+      <td>State space model</td><td>A + B (\(O(T)\) compute; fixed state)</td>
       <td>Recurrence \(h_t = A h_{t-1} + B x_t\)</td>
       <td>Weak exact recall over long distances. Parallel training needs a custom kernel.</td>
     </tr>
@@ -136,28 +128,33 @@ COURSE.registerEn({
 
 <h3>3. State space models: From retrieval to recurrence</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: You know the bottleneck comes from looking back at the whole history at each step.
-  <strong>One new thing here</strong>: Try a different mechanism. Pack the history into a fixed-size state and carry it forward without looking it up.
-  <strong>How to read this</strong>: Take the recurrence \(h_t = A h_{t-1} + B x_t\) as given for now. How discrete \(\bar A, \bar B\) come from a continuous system can wait for a second pass.
+  Both bills above come from looking back at every earlier token at every step. State space models take the opposite route: fold the entire history into one fixed-size hidden vector \(h_t\) and update it recurrently as each token arrives.
 </p>
 <p>
-  The structured state space model (S4) comes from linear systems in control theory. Its continuous form is
-  (<a href="https://arxiv.org/abs/2111.00396" target="_blank" rel="noopener">Efficiently Modeling Long Sequences with Structured State Spaces</a>, arXiv:2111.00396):
+  The structured state space model (S4) comes from linear systems in control theory (Gu et al., <em>Efficiently Modeling Long Sequences with Structured State Spaces</em>, <em>arXiv:2111.00396</em>, 2021). Using \(h(t)\) for hidden state and \(x(t)\) for input throughout, its continuous form is:
 </p>
-\[ x'(t) = A\,x(t) + B\,u(t), \qquad y(t) = C\,x(t) + D\,u(t) \]
-<p>Discretize it and you get about as ordinary a recurrence as you can imagine (we drop the bars that mark discretization below):</p>
+\[ h'(t) = A\,h(t) + B\,x(t), \qquad y(t) = C\,h(t) + D\,x(t) \]
+<p>Discretize it over step size \(\Delta\) (setting \(D = 0\) and dropping the bars that mark discretization below) and you get about as ordinary a recurrence as you can imagine:</p>
 \[ h_t = A\,h_{t-1} + B\,x_t, \qquad y_t = C\,h_t \]
 <p>
   That's the whole
-  <span class="t" data-tterm="State Space Model" data-d="State space model: Updates a fixed-size hidden state h recurrently to compress the entire history. The update is linear, so complexity grows linearly with sequence length.">state space model</span>
-  in a nutshell: <strong>a fixed-size hidden state \(h_t \in \mathbb{R}^{N}\) that stays the same size however many tokens you read.</strong>
+  <span class="t" data-tterm="State Space Model" data-d="State space model: Updates a fixed-size hidden state h recurrently to compress the entire history. The update is linear, so complexity grows linearly with sequence length.">state space model</span> (SSM)
+  in a nutshell: <strong>a fixed-size hidden state \(h_t \in \mathbb{R}^{N}\) per channel that stays the same size no matter how many tokens you read.</strong>
+  In a real language model with hidden width \(D\) (say \(D = 2560\) and \(N = 16\)), each layer maintains \(D\) independent \(N\)-dimensional states — \(D \times N\) floats total, still completely constant in sequence length \(T\).
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>State space model (SSM)</strong> is a sequence architecture that folds the entire past into a fixed-size hidden state \(h_t\) updated via a linear recurrence, giving \(O(T)\) complexity and constant inference memory.</p>
+</section>
+<p>
+  Put simply, instead of keeping every earlier token in a growing KV cache, an SSM maintains one fixed-thickness summary vector — trading exact verbatim lookback for constant-memory streaming speed.
 </p>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Why complexity is linear and why you can't parallelize it directly</h4>
   <p>
-    Each step does one matrix-vector product with a structured \(N \times N\) matrix (diagonal or low-rank in practice, since a dense matrix-vector product is \(O(N^2)\)) and one \(N \times 1\) addition. Both are \(O(N)\).
-    With sequence length \(T\), the total is \(O(NT)\). Compare that with the \(O(T^2)\) attention score matrix.
+    Each step does one matrix-vector product with a structured \(N \times N\) matrix (diagonal or diagonal-plus-low-rank, DPLR, in practice, since a dense matrix-vector product is \(O(N^2)\)) and one \(N \times 1\) addition. Both are \(O(N)\) per channel.
+    With sequence length \(T\), the total is \(O(NT)\) per channel (\(O(DNT)\) across all \(D\) channels). Compare that with the \(O(T^2)\) attention score matrix.
     On long sequences, the difference is decisive.
   </p>
   <p>
@@ -169,8 +166,8 @@ COURSE.registerEn({
   \[ K = (CB,\ CAB,\ CA^{2}B,\ \dots) \]
   <p>
     The whole SSM is equivalent to <strong>one convolution of length \(T\)</strong>. An FFT gets it down to \(O(T\log T)\),
-    fully parallel during training. Another key S4 contribution is how it initializes \(A\) (with a structure like HiPPO),
-    so the state can actually remember long-range information before it decays exponentially.
+    fully parallel during training. Another key S4 contribution is initializing \(A\) via <strong>HiPPO</strong> (High-Order Polynomial Projection Operators — a matrix construction that compresses past history onto orthogonal polynomials),
+    so the state remembers long-range signals smoothly instead of decaying exponentially to zero.
   </p>
   <p>
     <strong>Trade-off 2: The convolution view requires time invariance, which limits expressiveness.</strong>
@@ -186,34 +183,36 @@ COURSE.registerEn({
   </p>
   <p>
     <strong>Trade-off 3 (the real cost): The state is lossy compression.</strong>
-    \(h_t\) holds only \(N\) numbers. No matter how long the history, it has to fit into those \(N\) numbers.
+    Each channel's \(h_t\) holds only \(N\) numbers (giving \(D \times N\) per layer). No matter how long the history, it has to fit into that fixed state.
     It handles <em>cumulative</em> information well (a count, a trend, a topic).
     It's worse at <em>indexed</em> information (did this identifier appear 40K tokens ago, and what was its value?).
-    That's an unavoidable capacity limit even with good engineering. Sections 3 and 6 come back to this.
+    That's an unavoidable capacity limit even with good engineering. Sections 5 and 9 come back to this.
   </p>
 </section>
 <p>
-  The numbers in the Mamba paper are worth remembering. Inference throughput is about <strong>5 times</strong> that of a similarly sized Transformer.
+  The numbers in the Mamba paper are worth remembering. Generation throughput is up to <strong>5 times</strong> that of a similarly sized Transformer.
   It scales linearly with sequence length and can keep improving on million-token sequences.
   On language modeling, Mamba-3B beats the same-sized Transformer and matches one twice its size
-  (<a href="https://arxiv.org/abs/2312.00752" target="_blank" rel="noopener">Mamba: Linear-Time Sequence Modeling with Selective State Spaces</a>, arXiv:2312.00752).
+  (Gu &amp; Dao, <em>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</em>, <em>arXiv:2312.00752</em>, 2023).
 </p>
 
-<h3>4. 5 Charles's scratch work: From continuous SSMs and ZOH discretization to Mamba's selectivity</h3>
+<h3>4. From continuous SSMs and ZOH discretization to Mamba's selectivity</h3>
 <p>
-  Some math scratch work for Charles: Transformer attention is essentially "static retrieval over the full history" (quadratic complexity).
-  Modern state space models (SSMs such as S4 and Mamba) are rooted in classical control theory and differential dynamical systems. They use a first-order linear differential equation to compress an unlimited history into a fixed-size hidden state.
-  To run a continuous dynamical system on a digital computer, you need to <strong>integrate the continuous equation</strong> and <strong>discretize it with a zero-order hold (ZOH)</strong>.
+  Standard Transformer attention performs exact lookup over the full history at quadratic cost.
+  State space models (S4, Mamba) start from a continuous first-order linear differential equation that compresses history into a fixed-size state vector.
+  To run that continuous equation on discrete tokens, you hold each token's input constant across one time step \(\Delta\) and integrate exactly — a sampling rule called
+  <strong>zero-order hold (ZOH)</strong> —
+  and Mamba goes one step further by letting the step size \(\Delta_t\) depend on the current token.
 </p>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>The results first: Discretization and selectivity (expand the derivation below)</h4>
+  <h4><span class="ic">∑</span>The results first: Discretization and selectivity</h4>
   <p>
-    These are the only two theorem results you need to take away. The expandable section below has the full proof by variation of constants, the \(N=2\) hand calculation, and the analysis of extreme step sizes:
+    These are the only two theorem results you need to take away. The deep-dive derivation below gives the full integrating-factor proof, the \(N=2\) hand calculation, and the analysis of extreme step sizes:
   </p>
   <p>
-    <strong>Start with the 1D Further-Maths version (1-minute intuition)</strong>: treat \(A, B\) as plain numbers (\(a &lt; 0\)), and the equation is a standard first-order linear ODE \(h'(t) = a h(t) + b x_k\).
-    Integrating over one step \(\Delta\) gives \(h_{k+1} = e^{a\Delta} h_k + \frac{e^{a\Delta}-1}{a} b x_k\) — old memory decays exponentially by \(e^{a\Delta}\), and the new token is weighted by the shaded area under the decay curve (try the interactive figure below). The matrix formula right below is literally this same 1D equation applied to \(N\) memory channels at once.
+    <strong>Start with the 1D intuition (1 minute)</strong>: treat \(A, B\) as plain numbers (\(a \lt 0\)), and the equation is a standard first-order linear ODE \(h'(t) = a h(t) + b x_k\).
+    Integrating over one step \(\Delta\) gives \(h_{k+1} = e^{a\Delta} h_k + \frac{e^{a\Delta}-1}{a} b x_k\) — old memory decays exponentially by \(e^{a\Delta}\), and the new token is weighted by the shaded area under the decay curve (shown in the decay diagram right below). The matrix formula is literally this same 1D equation applied to \(N\) memory channels at once.
   </p>
   <p>
     <strong>Theorem 1 (exact ZOH discretization)</strong>:
@@ -226,22 +225,22 @@ COURSE.registerEn({
   </p>
   \[ B_t = W_B x_t, \qquad C_t = W_C x_t, \qquad \Delta_t = \mathrm{softplus}(W_{\Delta} x_t + b_{\Delta}) \]
   <p>
-    Remember the shape: \(\Delta_t > 0\) is a scalar gate. Near 0, it passes the state through (remember). When it gets much larger, it clears the old state (forget).
-    The expandable section works through the two limits.
+    Remember the shape: \(\Delta_t \gt 0\) is a scalar gate. Near 0, it passes the state through (remember). When it gets much larger, it clears the old state (forget).
+    The deep-dive derivation below works through both limits.
   </p>
 </section>
+
+<div class="viz" data-viz="ssm"></div>
 
 <div class="acc" data-t="Deep dive: From continuous SSMs and ZOH discretization to Mamba's selectivity" data-badge="Advanced">
   <div class="acc-body">
     <p>
-      <strong>Take crossfade as an example. Use a Mamba-style recurrence for streaming audio, and add attention when comparing timbre across segments. You can use this as a rule of thumb for future projects.</strong>
-      Here's why for each case. When you process audio one frame at a time, an SSM holds a fixed \(O(N)\) numbers in its hidden state, regardless of how long playback has been running.
-      Memory stays constant and decode throughput is about 5 times that of a same-sized Transformer (see the paper's numbers in section 2). That's a good fit for a player's frame-by-frame streaming path.
-      But comparing timbre across crossfade segments (does second 3 of A match second 40 of B?) takes <em>indexed recall</em>.
-      A lossy state will smooth away those details, so you need a hybrid architecture with global attention layers (see sections 3 and 8).
-      There's a cost to flag up front. Selectivity breaks time invariance, so S4's FFT trick for parallel training stops working.
-      Training needs a hardware-aware parallel scan kernel that keeps state in SRAM. If you can't write or tune that kind of kernel, use an existing hybrid implementation and skip building your own.
-      Below are the full derivations using continuous integration, matrix exponentials, and variation of constants, plus the \(N=2\) hand calculation and the limits of \(\Delta_t\). You can skip them on a first read.
+      <strong>Concrete streaming example: use a Mamba-style recurrence for continuous log or transcript streams, and add attention when cross-referencing exact IDs across distant segments.</strong>
+      Here is why. Processing tokens one at a time, an SSM holds a fixed \(O(D \cdot N)\) state per layer regardless of how long the stream has been running — giving constant memory and up to 5× decode throughput over a same-sized Transformer (Section 3).
+      But checking whether an exact account ID on page 3 matches a clause on page 240 takes <em>indexed recall</em>.
+      A lossy state smooths away those details, so practical long-context systems pair SSM layers with periodic global attention (Sections 5 and 9).
+      Note also the kernel trade-off: selectivity breaks time invariance so S4's FFT trick stops working, requiring a hardware-aware parallel scan (or Mamba-2's chunked matmul duality in Section 5.1).
+      Below are the full derivations using continuous integration, matrix exponentials, and integrating factors, plus the \(N=2\) hand calculation and the limits of \(\Delta_t\). You can skip them on a first read.
     </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Scratch work A: Definitions and notation (continuous-time SSMs, ZOH, and matrix exponentials)</h4>
@@ -255,13 +254,13 @@ COURSE.registerEn({
   </p>
   <p>
     <strong>Definition 2 (zero-order hold, or ZOH, sampling assumption):</strong>
-    Let the sampling interval be \(\Delta > 0\), the discrete sample times be \(t_k = k \Delta\), and the corresponding discrete input be \(x_k = x(k \Delta)\).
-    Zero-order hold assumes the input stays constant in the continuous interval \(k\Delta \le t < (k+1)\Delta\) between neighboring sample times:
+    Let the sampling interval be \(\Delta \gt 0\), the discrete sample times be \(t_k = k \Delta\), and the corresponding discrete input be \(x_k = x(k \Delta)\).
+    Zero-order hold assumes the input stays constant in the continuous interval \(k\Delta \le t \lt (k+1)\Delta\) between neighboring sample times:
   </p>
-  \[ x(t) \equiv x_k, \qquad \forall t: k\Delta \le t < (k+1)\Delta \]
+  \[ x(t) \equiv x_k, \qquad \forall t: k\Delta \le t \lt (k+1)\Delta \]
   <p>
     <strong>Definition 3 (matrix exponential):</strong>
-    For any square matrix \(M \in \mathbb{R}^{N \times N}\), the absolutely convergent Peano series (a Taylor series) defines its matrix exponential:
+    For any square matrix \(M \in \mathbb{R}^{N \times N}\), the matrix Taylor series defines its matrix exponential:
   </p>
   \[ \exp(M) = e^M = \sum_{j=0}^{\infty} \frac{1}{j!} M^j = I + M + \frac{1}{2!} M^2 + \frac{1}{3!} M^3 + \dots \]
   <p>
@@ -282,10 +281,10 @@ COURSE.registerEn({
   </p>
   \[ \bar{A} = \exp(\Delta A), \qquad \bar{B} = (\Delta A)^{-1}(\exp(\Delta A) - I) \cdot (\Delta B) = A^{-1}(\exp(\Delta A) - I) B \]
   <p>
-    <strong>Algebraic proof (Charles's scratch work on integrating an ordinary differential equation by variation of constants):</strong>
+    <strong>Algebraic proof (integrating the ODE step by step via integrating factor / variation of constants):</strong>
   </p>
   <p>
-    This is a first-order linear nonhomogeneous ordinary differential equation. Multiply both sides on the left by the integrating factor \(e^{-A t}\):
+    This is a first-order linear ODE with a driving input \(B x(t)\) (nonhomogeneous). Just like multiplying a scalar ODE by \(e^{-at}\), multiply both sides on the left by the matrix integrating factor \(e^{-A t}\) (which commutes with \(A\) so \(e^{A t_1} e^{-A t_2} = e^{A(t_1 - t_2)}\)):
   </p>
   \[ e^{-A t} h'(t) - e^{-A t} A h(t) = e^{-A t} B x(t) \implies \frac{d}{dt}\left( e^{-A t} h(t) \right) = e^{-A t} B x(t) \]
   <p>
@@ -307,17 +306,17 @@ COURSE.registerEn({
   </p>
   \[ \int_{k\Delta}^{(k+1)\Delta} e^{A((k+1)\Delta - t)} dt = \int_{0}^{\Delta} e^{A \tau} d\tau \]
   <p>
-    Use the definite integral of the matrix exponential: \(\int_{0}^{\Delta} e^{A \tau} d\tau = A^{-1}(e^{\Delta A} - I)\). Plug it in to get:
+    Use the definite integral of the matrix exponential (valid whenever \(A\) is invertible): \(\int_{0}^{\Delta} e^{A \tau} d\tau = A^{-1}(e^{\Delta A} - I)\). Plug it in to get:
   </p>
   \[ \bar{B} = \left( \int_{0}^{\Delta} e^{A \tau} d\tau \right) B = A^{-1}(\exp(\Delta A) - I) B \]
   <p>
     <strong>A simple hand calculation with small numbers: Walk through a diagonal damped system in \(N=2\) dimensions</strong>
   </p>
   <p>
-    Pick a clean set of numbers and use scratch paper to verify discretization and the state update yourself.
+    Pick a clean set of numbers and verify discretization and the state update by hand.
   </p>
   <p>
-    Set the hidden state dimension to \(N = 2\). For stability, make the continuous evolution matrix \(A\) negative definite and diagonal, with input vector \(B\):
+    Set the hidden state dimension to \(N = 2\). For stability, make the continuous evolution matrix \(A\) diagonal with strictly negative entries (negative definite, so old memory decays instead of exploding), with input vector \(B\):
   </p>
   \[ A = \begin{bmatrix} -1 & 0 \\ 0 & -2 \end{bmatrix}, \qquad B = \begin{bmatrix} 1 \\ 2 \end{bmatrix} \]
   <p>
@@ -363,13 +362,13 @@ COURSE.registerEn({
   </p>
   \[ B_t = W_B x_t, \qquad C_t = W_C x_t, \qquad \Delta_t = \mathrm{softplus}(W_{\Delta} x_t + b_{\Delta}) \]
   <p>
-    Here \(\mathrm{softplus}(z) = \log(1 + e^z) > 0\) keeps the discrete step size strictly positive.
+    Here \(\mathrm{softplus}(z) = \log(1 + e^z) \gt 0\) keeps the discrete step size strictly positive.
   </p>
   <p>
     <strong>Work out the limits on paper: How \(\Delta_t\) gates the dynamics</strong>
   </p>
   <p>
-    Put the input-dependent step size \(\Delta_t\) back into the discrete recurrence \(h_t = \exp(\Delta_t A) h_{t-1} + \bar{B}_t x_t\). On scratch paper, look at two mathematical extremes:
+    Put the input-dependent step size \(\Delta_t\) back into the discrete recurrence \(h_t = \exp(\Delta_t A) h_{t-1} + \bar{B}_t x_t\). Look at two mathematical extremes:
   </p>
   <ul>
     <li>
@@ -386,7 +385,7 @@ COURSE.registerEn({
     <li>
       <strong>Limit 2: A major shift in meaning, a new paragraph, or a reset of a key concept (the model makes \(\Delta_t\) much larger, so \(\Delta_t \to +\infty\))</strong>
       <br />
-      Since all eigenvalues of continuous matrix \(A\) are negative (\(A_{ii} < 0\)), as \(\Delta_t\) grows:
+      Since every diagonal entry (eigenvalue) of continuous matrix \(A\) is negative (\(A_{ii} \lt 0\)), as \(\Delta_t\) grows:
       \[ \bar{A}_t = \exp(\Delta_t A) \to 0 \]
       \[ \bar{B}_t = A^{-1}(0 - I) B_t = -A^{-1} B_t \]
       Plug these into the state update:
@@ -399,80 +398,104 @@ COURSE.registerEn({
     Think of the LSTM forget gate \(f_t \in (0, 1)\) and the GRU update gate \(z_t\).
     Mamba's \(\bar{A}_t = \exp(\Delta_t A)\) acts like a continuous adaptive forget gate derived straight from continuous control theory.
     More importantly, the nonlinear activation in a traditional RNN prevents the state recurrence from running in parallel, while Mamba has a <strong>purely linear time-varying dynamical system</strong> inside.
-    Operators compose associatively, so modern GPUs can use a <strong>hardware-aware parallel associative scan</strong> in SRAM to train in parallel with an \(O(\log T)\) time span.
+    Linear operators compose associatively, so modern GPUs can pair adjacent updates in a binary tree (a <strong>parallel associative scan</strong>) in SRAM, finishing a length-\(T\) sequence in \(O(\log T)\) parallel rounds.
   </p>
 </section>
   </div>
 </div>
 
-<div class="viz" data-viz="ssm"></div>
-
-<h3>5. Linear attention, sliding windows, and hybrid architectures</h3>
+<h3>5. Linear attention, Mamba-2/DeltaNet, sliding windows, and hybrid architectures</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: You've seen how an SSM squeezes the history into a fixed-size state.
-  <strong>One new thing here</strong>: Other ways to reach the same goal: make attention linear, look only at a window, or mix the two approaches.
-  <strong>How to read this</strong>: For each approach, remember one sentence about what it gives up and what it gets back. You can skip deriving every formula.
+  State space models aren't the only way to escape quadratic cost. You can rewrite attention with a linear kernel, unify SSMs with gated/delta-rule linear attention, restrict each token to a local window, or interleave fast linear layers with periodic global attention layers.
 </p>
 <p>
   <span class="t" data-tterm="Linear attention" data-d="Linear attention: Replace softmax's exponential similarity with a kernel. Matrix multiplication is associative, so you can compute K transpose times V first and make complexity linear in sequence length.">Linear attention</span>
-  is more direct than an SSM. The softmax normalization term couples all the positions, which keeps you from reordering the multiplications.
-  If you replace the similarity with the kernel
-  \(\mathrm{sim}(q,k) = \phi(q)^{\top}\phi(k)\) (\(\phi\) is positive, for example \(\mathrm{elu}(\cdot) + 1\)),
-  you can move the normalization outside:
+  is more direct than an SSM. The softmax normalization term couples all positions, preventing us from reordering the matrix products.
+  If you replace the similarity with a positive feature kernel
+  \(\mathrm{sim}(q,k) = \phi(q)^{\top}\phi(k)\) (for example \(\phi(x) = \mathrm{elu}(x) + 1\)),
+  associativity lets you compute \(\phi(K)^{\top}V\) first (where \(\mathbf{1}\) is the all-ones vector):
 </p>
 \[ \mathrm{Attn}(Q,K,V) = \frac{\phi(Q)\big(\phi(K)^{\top} V\big)}{\phi(Q)\big(\phi(K)^{\top}\mathbf{1}\big)} \]
 <p>
-  The size of the intermediate \(\phi(K)^{\top}V\) only depends on the feature dimensions, <strong>regardless of sequence length</strong>.
-  Time drops to \(O(T)\) and state stays a constant size. Katharopoulos et al. (ICML 2020) used this rewrite to go
-  from \(O(N^2)\) to \(O(N)\), noted that it's equivalent to an RNN,
-  and reported up to 4000× speedup for autoregressive prediction on very long sequences. That's the best case
-  <em>against a naive softmax attention implementation</em>. It doesn't describe end-to-end speedups in general
-  (<a href="https://arxiv.org/abs/2006.16236" target="_blank" rel="noopener">Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention</a>, arXiv:2006.16236).
+  In autoregressive (causal) decoding, you simply maintain two running sums — a fixed-size matrix state \(S_t\) and normalizer vector \(z_t\):
+</p>
+\[ S_t = S_{t-1} + \phi(k_t)\,v_t^{\top}, \qquad z_t = z_{t-1} + \phi(k_t), \qquad y_t = \frac{\phi(q_t)^{\top} S_t}{\phi(q_t)^{\top} z_t} \]
+<p>
+  The size of \(S_t\) depends only on the head dimensions, <strong>regardless of sequence length</strong>.
+  Time drops to \(O(T)\) and inference state stays constant. Katharopoulos et al. (<em>Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention</em>, ICML 2020, <em>arXiv:2006.16236</em>) showed this equivalence and reported up to 4000× speedup on very long sequences <em>against a naive softmax implementation</em> (not against FlashAttention).
+  The trade-off is sharp: pure additive accumulation \(S_t = S_{t-1} + \phi(k_t)v_t^{\top}\) never forgets old key-value pairs, so distinct keys collide inside the fixed matrix and exact retrieval degrades.
+</p>
+
+<h4>5.1 Mamba-2 (SSD duality), gated recurrences, and DeltaNet</h4>
+<p>
+  From 2023 to 2026, SSMs and linear attention merged into one unified family of <strong>fast-weight linear recurrences</strong>:
+</p>
+<table class="tbl small">
+  <thead><tr><th>Architecture</th><th>Core state update</th><th>Why it matters</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>Mamba-2 / SSD</strong><br />Dao &amp; Gu, <em>arXiv:2405.21060</em>, 2024</td>
+      <td>Restricts \(A_t = a_t I\) (one scalar decay per head), proving exact <strong>State Space Duality (SSD)</strong> with masked linear attention via semiseparable matrices</td>
+      <td>Replaces custom scalar scans with chunkwise matrix multiplications that saturate GPU Tensor Cores (2–8× faster training than Mamba-1)</td>
+    </tr>
+    <tr>
+      <td><strong>RWKV-6 / RetNet / GLA</strong><br />Peng et al. 2023; Sun et al. 2023; Yang et al. 2024</td>
+      <td>Adds fixed exponential decay (RetNet) or data-dependent decay gates \(S_t = G_t \odot S_{t-1} + k_t v_t^{\top}\) (GLA, RWKV-6)</td>
+      <td>Lets the recurrent matrix selectively forget stale context rather than overflowing like un-gated linear attention</td>
+    </tr>
+    <tr>
+      <td><strong>DeltaNet, Gated DeltaNet &amp; RWKV-7</strong><br />Yang et al., <em>arXiv:2412.06464</em>, 2024; Peng et al., <em>arXiv:2503.14456</em>, 2025</td>
+      <td>Online error-correcting overwrite (using transposed state \(S_t \in \mathbb{R}^{d_v \times d_k}\)): \(S_t = \alpha_t S_{t-1}(I - \beta_t k_t k_t^{\top}) + \beta_t v_t k_t^{\top}\) (or RWKV-7's vector-gated generalized delta rule)</td>
+      <td>Reads the old value stored at key \(k_t\), erases it, and writes the new value — sharply closing the associative-recall gap (used in Qwen3-Next and Kimi Linear)</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>
+  <span class="t" data-tterm="Sliding-window attention" data-d="Sliding window attention: Each position attends to only the previous W positions. The window bounds both attention compute and caching, so costs grow roughly linearly with sequence length.">Sliding-window attention</span>
+  is another practical route. Each token only looks at the previous \(W\) positions.
+  Mistral 7B combines GQA with sliding-window attention to bound inference cost (Jiang et al., <em>Mistral 7B</em>, <em>arXiv:2310.06825</em>, 2023).
+  Information still travels across layers one hop at a time: layer \(l\) sees \(W\) tokens, so layer \(l+1\) sees up to \(2W\), growing the effective receptive field linearly with depth.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Linear attention</strong> replaces softmax similarity with a feature kernel \(\phi(q)^{\top}\phi(k)\) so the running state \(S_t\) updates in \(O(T)\) time with constant memory.</p>
+  <p><strong>Sliding-window attention</strong> restricts each token to attend only to its previous \(W\) tokens, capping attention compute and KV cache per layer at \(O(W)\).</p>
+</section>
+<p>
+  In plain words, linear and delta-rule recurrences compress the whole past into a fixed fast-weight matrix, while sliding-window attention keeps sharp focus on a recent neighborhood and passes older facts forward hop by hop.
 </p>
 <p>
-  The trade-off is just as clear. The kernel is a <strong>lossy approximation</strong> of softmax, so the model's retrieval accuracy drops.
-  That's why hybrid designs are what actually saw large-scale adoption after 2024, while purely linear ones didn't.
+  <strong>Hybrid architectures</strong> split sequence modeling cleanly into two jobs: <strong>(a) accumulation</strong> (tracking topics, tone, running code structure — handled cheaply by SSM or gated-linear layers) and <strong>(b) exact lookup</strong> (retrieving an exact identifier from 40K tokens back — handled by occasional global softmax attention layers).
+  Because information propagates across layers, a single global attention layer every 4–8 blocks lets nearby linear layers reuse exact lookups.
+  Jamba (Lieber et al., <em>Jamba: A Hybrid Transformer-Mamba Language Model</em>, <em>arXiv:2403.19887</em>, 2024) interleaves Transformer and Mamba layers (1:7 ratio) with MoE, fitting 256K context on a single 80 GB GPU.
+  The layer-mixing ratio is a real workload hyperparameter: summarization leans toward accumulation, whereas contract or codebase lookup needs more global layers.
 </p>
-<p>
-  <span class="t" data-tterm="Sliding-window attention" data-d="Sliding window attention: Each position attends to only the previous W positions. The window bounds both attention compute and caching, so costs grow roughly linearly with sequence length.">Sliding window attention</span>
-  is another very practical approach. Each token only looks at the previous \(W\) positions.
-  Mistral 7B uses both GQA and sliding window attention. The paper describes it as
-  "handling sequences of arbitrary length with a reduced inference cost"
-  (<a href="https://arxiv.org/abs/2310.06825" target="_blank" rel="noopener">Mistral 7B</a>, arXiv:2310.06825).
-  That leaves long-range dependencies unresolved and bets that information can travel across layers one hop at a time.
-  Layer \(l\) can only see a window of \(W\), but layer \(l+1\) can already see the information layer \(l\) collected.
-  That makes the receptive field grow linearly with depth.
-</p>
-<p>
-  <strong>Hybrid architectures</strong> stitch the two approaches together. Most layers use cheap operators to accumulate information,
-  with a global attention layer every few layers to look things up. Jamba is a full example: it interleaves Transformer and Mamba layers
-  and adds MoE to some layers. The paper says the whole setup fits on one 80 GB GPU
-  and still gets strong results with 256K context
-  (<a href="https://arxiv.org/abs/2403.19887" target="_blank" rel="noopener">Jamba: A Hybrid Transformer-Mamba Language Model</a>, arXiv:2403.19887).
-</p>
-<p>
-  Here's an engineering rule you can reuse: <strong>Global attention layers provide exact retrieval. Cheap layers provide high throughput.</strong>
-  The design choice goes beyond whether to use attention. Decide how many layers to put between global attention layers.
-</p>
+
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild · The 2024–2026 hybrid-architecture consensus</h4>
+  <p>
+    Between 2024 and 2026, frontier labs repeatedly scaled pure SSM and pure linear-attention models and hit the same practical wall: the <strong>associative recall gap</strong> (measured by Multi-Query Associative Recall, MQAR).
+    Because a fixed-size recurrent state compresses the past lossily, pure linear models stumbled on exact verbatim lookup — such as copying an arbitrary order ID or key-value pair from 50 pages back — even when their overall perplexity matched Transformers.
+    That ceiling drove a clear industry consensus toward <strong>hybrid stacks</strong>: AI21's <strong>Jamba</strong> (1:7 attention-to-Mamba), Zyphra's <strong>Zamba</strong> (shared global attention blocks interleaved with Mamba), NVIDIA's <strong>Nemotron-H</strong> (mostly Mamba-2 with ~8% attention layers), Tencent's <strong>Hunyuan-TurboS</strong> (Mamba-2 + Attention MoE, <em>arXiv:2505.15431</em>), <strong>MiniMax-01</strong> (linear Lightning Attention with periodic full softmax layers across 4M-token context), <strong>Qwen3-Next</strong> (3:1 Gated DeltaNet to Gated Attention), and Moonshot's <strong>Kimi Linear</strong> (3:1 Kimi Delta Attention to MLA, <em>arXiv:2510.26692</em>) all converged on mixing cheap recurrent layers with sparse global attention to recover exact recall at a fraction of the KV bill.
+  </p>
+</section>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Positional extrapolation: Why YaRN scales different frequency bands differently</h4>
   <p>
-    <strong>Take crossfade as an example. At just one or two thousand frames, you usually won't need YaRN. But you should know when it can mislead you.</strong>
-    With open-source weights "trained on 4K and run straight at 128K," relative positions in the very long part of the sequence come from extrapolation.
-    If a later evaluation lands in that range, a lower score can come from positional encoding even if the model itself is just as capable.
+    <strong>When you actually need YaRN — and when it can mislead you.</strong> On short 1K–2K-token tasks, you won't need YaRN at all.
+    But with open-source weights "trained on 4K and run straight at 128K," relative positions in the very long part of the sequence come from extrapolation.
+    If an evaluation lands in that range, a lower score can come from positional encoding even if the model itself is just as capable.
     From a deployment point of view, scaling like YaRN leaves weight GB and per-token compute alone and changes only how quality drops with context length.
     You pay for one short fine-tuning run (about 0.1% of the tokens). Inference adds only a table of per-position scaling constants, with almost no change in tok/s.
-    Below is what you can use right away. The derivation is folded away.
+    Below is the practical takeaway; the frequency-band rules follow right after.
   </p>
   <p>
     Start with three ideas in plain English. RoPE assigns each dimension a rotation frequency. High-frequency components rotate quickly (they see neighbors clearly).
-    Low-frequency components rotate slowly (they sense long distances). Stretch the position indices directly and all frequencies rotate through more turns than they saw in training.
-    The fine-grained high-frequency scale breaks first. YaRN (Peng et al.,
-    <a href="https://arxiv.org/abs/2309.00071" target="_blank" rel="noopener">arXiv:2309.00071</a>) handles this
-    <strong>by frequency band</strong>. It barely scales high frequencies (to preserve local precision), stretches low frequencies proportionally (to cover long distances), and transitions smoothly in between.
-    In practice, with brief fine-tuning, Llama-2 goes from 4K context to 64K–128K and perplexity goes up by only a fraction of a point.
-    Almost all the cost is in fine-tuning, with little at inference. When is it a bad deal? If your task already fits the training window, scaling is pure overhead. Turn it off.
+    Low-frequency components rotate slowly (they sense long distances). Run directly past the training window and slow, low-frequency bands swing into unseen phase angles; compress all positions uniformly (Position Interpolation) and fast, high-frequency bands lose adjacent-token resolution. YaRN (Peng et al., <em>arXiv:2309.00071</em>, 2023) handles this
+    <strong>by frequency band</strong>. It leaves high frequencies unscaled (preserving local precision), stretches low frequencies proportionally (covering long distances), and blends smoothly in between via a linear ramp (see Module 13 for the full worked derivation).
+    In practice, with brief fine-tuning, Llama-2 goes from 4K context to 64K–128K with minimal perplexity increase. If your task already fits the training window, turn scaling off.
   </p>
 </section>
 
@@ -480,25 +503,21 @@ COURSE.registerEn({
   <div class="acc-body">
     <p>
       For RoPE dimension pair \(i\), write its rotation frequency as \(\omega_i = \theta^{-2i/d}\) (\(\theta\) is often 10000 or 500000).
-      Set wavelength \(\lambda_i = 2\pi/\omega_i\) and length ratio \(r = L'/L\) (target length divided by training length).
-      Define relative coverage \(\gamma_i = L/\lambda_i\). YaRN splits the bands like this:
+      Set wavelength \(\lambda_i = 2\pi/\omega_i\) and length ratio \(s = L'/L\) (target length divided by training length).
+      Define relative coverage \(r_i = L/\lambda_i\) (how many full turns that dimension completed during training). YaRN splits the bands like this:
     </p>
-    \[ \gamma_i < \alpha \;\Rightarrow\; \text{full scale}, \qquad \gamma_i > \beta \;\Rightarrow\; \text{no scale} \]
+    \[ r_i \lt \alpha \;\Rightarrow\; \text{full scale}, \qquad r_i \gt \beta \;\Rightarrow\; \text{no scale} \]
     <p>
-      In the middle, cosine annealing gives a smooth transition. The paper defaults to \(\alpha = 1\) and \(\beta = 32\).
-      Here's the intuition. Low-frequency dimensions with wavelengths much longer than the training length (small \(\gamma_i\)) never even completed a turn in training. They need full scaling when you extend the context.
-      High-frequency dimensions (large \(\gamma_i\)) have short wavelengths and have already seen countless turns. Touching them only breaks local precision.
-      Dynamic NTK and pure position interpolation (PI) are special cases of this function (scaling only high frequencies and scaling every frequency uniformly, respectively).
-      That's why YaRN consistently beats them on long-context leaderboards. It only pays where it has to.
+      In the middle (\(\alpha \le r_i \le \beta\)), a <strong>piecewise linear ramp</strong> \(\gamma(r_i) = (r_i - \alpha)/(\beta - \alpha)\) interpolates smoothly between the two regimes (default \(\alpha = 1, \beta = 32\)).
+      Here is the intuition: low-frequency dimensions with wavelengths longer than the training window (small \(r_i\)) never completed a full turn in training and need full interpolation when extending context, whereas high-frequency dimensions (large \(r_i\)) already saw countless turns and lose local precision if stretched.
+      By comparison, pure position interpolation (PI) scales every frequency uniformly by \(1/s\), while <strong>NTK-aware</strong> (Neural Tangent Kernel) and Dynamic NTK scaling raise the base \(\theta\) so scaling shifts onto <strong>low frequencies</strong> while leaving the highest frequencies mostly untouched. YaRN's explicit three-band split plus attention temperature scaling (\(1/t\) logit factor) consistently outperforms both.
     </p>
   </div>
 </div>
 
 <h3>6. MLA: Low-rank KV compression and how it relates to MQA / GQA</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: You've seen linear attention, sliding windows, and hybrid architectures.
-  <strong>One new thing here</strong>: Keep attention itself and shrink what it has to cache. That's MLA.
-  <strong>How to read this</strong>: Focus on KV bytes per token. Put MHA / GQA / MLA in one table and the difference is clear.
+  Instead of replacing attention, Multi-head Latent Attention (MLA) keeps full attention intact and attacks Bill B directly — compressing the cached keys and values into a tiny shared latent vector.
 </p>
 <p>
   MQA / GQA let several Q heads share KV heads. The compression ratio is \(h / h_{kv}\).
@@ -506,101 +525,95 @@ COURSE.registerEn({
   Sharing does hurt quality, so GQA usually uses 4–8 groups.
 </p>
 <p>
-  MLA (Multi-head Latent Attention) changes a different dimension: <strong>Keep the number of heads, compress the whole KV representation into a low-dimensional latent vector, cache only that vector, and project it back up when needed.</strong>
+  <span class="t" data-tterm="MLA" data-d="Multi-head Latent Attention: compresses K and V into one low-rank latent vector per token and caches only that vector plus a tiny shared RoPE key.">Multi-head Latent Attention (MLA)</span> attacks a different dimension: <strong>keep the full head count, compress the whole KV representation into a low-dimensional latent vector, cache only that vector, and project it back up when needed.</strong>
 </p>
 \[ c_t^{KV} = W^{DKV} h_t \]
 \[ k_t^{C} = W^{UK}\, c_t^{KV}, \qquad v_t^{C} = W^{UV}\, c_t^{KV} \]
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>Multi-head Latent Attention (MLA)</strong> is an attention variant that projects keys and values into one shared low-rank latent vector \(c_t^{KV}\) (plus a small decoupled RoPE key), slashing KV-cache VRAM without reducing head count.</p>
+</section>
 <p>
-  Here \(W^{DKV}\) compresses the \(d\)-dimensional hidden state into a \(d_c\)-dimensional latent space.
-  \(W^{UK}\) and \(W^{UV}\) project it back up to K/V for the individual heads.
-  Only \(c_t^{KV}\) gets cached, regardless of the number of heads.
+  Concretely, \(W^{DKV}\) compresses the \(d\)-dimensional hidden state into a \(d_c\)-dimensional latent vector, while \(W^{UK}\) and \(W^{UV}\) expand it back into per-head keys and values.
+  Only \(c_t^{KV}\) gets cached, regardless of how many heads the layer has.
 </p>
 <p>
   But RoPE can't go straight into this low-rank path. Rotary positional encoding acts on K,
   and the positional term and low-rank compressed K don't allow the same absorption.
-  So MLA also caches a tiny <strong>decoupled RoPE key</strong> \(k_t^{R}\). All heads share it, and it's only a few dozen dimensions per token.
+  So MLA also caches a tiny <strong>decoupled RoPE key</strong> \(k_t^{R}\). All heads share it, and it is only 64 dimensions per token in DeepSeek-V2/V3.
 </p>
 <p>
-  MLA's neatest trick is at inference: \(W^{UK}\) <strong>can be absorbed into \(W^{Q}\)</strong>,
-  and \(W^{UV}\) <strong>can be absorbed into \(W^{O}\)</strong>.
-  Decode never needs to build full K/V heads explicitly, and the matrix shapes don't have to change.
-  That's how MLA saves VRAM without much slowdown. It rewrites the work into existing projections so it doesn't have to do it later.
+  MLA's neatest trick is at inference: each head's up-projection \(W_i^{UK}\) <strong>can be absorbed into its query projection \(W_i^{Q}\)</strong>,
+  and \(W_i^{UV}\) <strong>can be absorbed into the output projection \(W^{O}\)</strong>.
+  Decode never needs to materialize full K/V heads explicitly.
 </p>
 <p>
-  For short-sequence tasks like crossfade, you don't have to work through the shapes by hand right now. Write them out and absorption stops looking like magic. Let \(d\) be the hidden dimension, \(h\) the head count, \(d_h\) the per-head dimension, and \(d_c\) the latent dimension:
-  The query is \(q = W^{Q}h\), with \(W^{Q}\) shaped \((h d_h) \times d\).
-  The compressed key is \(k^{C} = W^{UK}c\), with \(W^{UK}\) shaped \((h d_h) \times d_c\). The cached \(c\) has only \(d_c\) dimensions.
-  The attention score is \(q^{\top}k^{C} = h^{\top}(W^{Q\top}W^{UK})c\).
-  The term in parentheses, \((W^{Q\top}W^{UK})\), is \(d \times d_c\) and independent of the input. You can <strong>multiply it offline</strong> and save it as the new
-  \(W^{Q,\text{abs}}\). During decode, just take the dot product of \(W^{Q,\text{abs}}h\) and the cached \(c\),
-  without ever building a full \((h d_h)\)-dimensional K head. That's literally what "\(W^{UK}\) is absorbed into \(W^{Q}\)" means:
-  one matrix multiplication moves from online to offline. When you deploy it, you save KV bytes (1.125 KiB/token)
-  at the cost of more complex code. For sequences of just a few thousand tokens, that's a bad trade (see section 8).
+  Write the matrix shapes out for a single attention head \(i \in \{1,\dots,h\}\) and weight absorption stops looking like magic. Let \(d\) be the hidden dimension, \(d_h\) the per-head dimension, and \(d_c\) the latent dimension:
+  head \(i\)'s query is \(q_i = W_i^{Q} h \in \mathbb{R}^{d_h}\) (with \(W_i^{Q}\) shaped \(d_h \times d\)), and its compressed key is \(k_i^{C} = W_i^{UK} c \in \mathbb{R}^{d_h}\) (with \(W_i^{UK}\) shaped \(d_h \times d_c\) and cached latent \(c \in \mathbb{R}^{d_c}\)).
+  Head \(i\)'s content attention score is:
+</p>
+\[ q_i^{\top} k_i^{C} = (W_i^{Q} h)^{\top} (W_i^{UK} c) = h^{\top} (W_i^{Q\top} W_i^{UK}) c = \big(\underbrace{W_i^{UK\top} W_i^{Q}}_{W_i^{Q,\text{abs}} \in \mathbb{R}^{d_c \times d}} h\big)^{\top} c \]
+<p>
+  Because \(W_i^{Q,\text{abs}} = W_i^{UK\top} W_i^{Q}\) has shape \(d_c \times d\) and does not depend on the input, you <strong>multiply it offline once</strong>.
+  During decode, each head simply projects \(h\) into \(\mathbb{R}^{d_c}\) via \(W_i^{Q,\text{abs}} h\) and dots directly against the cached \(c\), never materializing a full per-head key tensor.
+  When you deploy it, you save massive KV bytes per layer (1.125 KiB/token per layer in DeepSeek-V2) at the cost of more complex kernels — a huge win at long context, though overkill for short 2K-token workloads (Section 10.1).
 </p>
 <p>
   At scale, the DeepSeek-V2 paper reports that compared with DeepSeek 67B,
   the KV cache fell <strong>93.3%</strong>, maximum generation throughput rose to <strong>5.76 times</strong>,
-  and training costs fell 42.5%
-  (<a href="https://arxiv.org/abs/2405.04434" target="_blank" rel="noopener">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a>, arXiv:2405.04434).
+  and training costs fell 42.5% (combining MLA with DeepSeekMoE)
+  (DeepSeek-AI, <em>DeepSeek-V2</em>, <em>arXiv:2405.04434</em>, 2024).
   DeepSeek-V3 kept MLA and DeepSeekMoE, reaching 671B total parameters / 37B active parameters
-  (<a href="https://arxiv.org/abs/2412.19437" target="_blank" rel="noopener">DeepSeek-V3 Technical Report</a>, arXiv:2412.19437).
+  (DeepSeek-AI, <em>DeepSeek-V3 Technical Report</em>, <em>arXiv:2412.19437</em>, Dec 2024).
 </p>
 
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Work it out by hand: KV bytes per token for MHA, GQA, and MLA</h4>
+  <h4><span class="ic">∑</span>Work it out by hand: KV bytes per token (per layer and full model) for MHA, GQA, and MLA</h4>
   <p>
-    Use DeepSeek-V2's public <code>config.json</code> (checked field by field against the model repository on Hugging Face):
+    Use DeepSeek-V2's published architecture configuration (\(L = 60\) layers):
   </p>
   <table class="tbl small">
     <thead><tr><th>Field</th><th>Value</th><th>Meaning</th></tr></thead>
     <tbody>
-      <tr><td><code>num_attention_heads</code></td><td>128</td><td>Number of attention heads</td></tr>
+      <tr><td><code>num_hidden_layers</code></td><td>60</td><td>Total Transformer layers \(L\)</td></tr>
+      <tr><td><code>num_attention_heads</code></td><td>128</td><td>Number of query heads \(H_q\)</td></tr>
       <tr><td><code>qk_nope_head_dim</code></td><td>128</td><td>Part of K in each head without position information</td></tr>
       <tr><td><code>qk_rope_head_dim</code></td><td>64</td><td>Dimension of the decoupled RoPE key (<strong>shared by all heads</strong>)</td></tr>
       <tr><td><code>v_head_dim</code></td><td>128</td><td>Dimension of V in each head</td></tr>
       <tr><td><code>kv_lora_rank</code></td><td>512</td><td>KV latent vector dimension \(d_c\)</td></tr>
     </tbody>
   </table>
-<table class="tbl">
-  <thead><tr><th>Setting</th><th>MHA baseline</th><th>Grouped GQA</th><th>Single-head MQA</th></tr></thead>
-  <tbody>
-    <tr><td>Query heads \(H_q\)</td><td>128</td><td>128</td><td>128</td></tr>
-    <tr><td>KV heads \(H_{kv}\)</td><td>128</td><td>8</td><td>1</td></tr>
-    <tr><td>KV VRAM multiplier</td><td>1.0x (100%)</td><td>0.0625x (6.25%)</td><td>0.0078x (0.78%)</td></tr>
-  </tbody>
-</table>
-  <p>That gives the <strong>number of elements</strong> to cache per token (multiply by 2 bytes for fp16/bf16):</p>
-  <p>
-    <strong>MHA baseline (128 KV heads)</strong>: \(128 \times (128 + 64 + 128) = 40960\) elements → <strong>80 KiB/token</strong><br />
-    <strong>GQA (assuming 8 KV heads)</strong>: \(8 \times 320 = 2560\) elements → <strong>5 KiB/token</strong><br />
-    <strong>MLA</strong>: \(d_c + d_{\text{rope}} = 512 + 64 = 576\) elements → <strong>1.125 KiB/token</strong>
-  </p>
+  <p>Compare the <strong>per-layer</strong> elements cached per token across attention families (multiply by 2 bytes for fp16/bf16):</p>
+  <table class="tbl small">
+    <thead><tr><th>Setting (per layer)</th><th>Cached elements / token</th><th>Bytes / token / layer</th><th>Relative to MHA</th><th>Full 60-layer total at 128K</th></tr></thead>
+    <tbody>
+      <tr><td><strong>MHA baseline</strong> (\(H_{kv}=128\))</td><td>\(128 \times (128 + 64 + 128) = 40{,}960\)</td><td><strong>80 KiB</strong></td><td>1.00× (100%)</td><td>\(60 \times 10\text{ GiB} = \mathbf{600\text{ GiB}}\)</td></tr>
+      <tr><td><strong>GQA-8</strong> (\(H_{kv}=8\))</td><td>\(8 \times 320 = 2{,}560\)</td><td><strong>5 KiB</strong></td><td>0.0625× (6.25%)</td><td>\(60 \times 640\text{ MiB} = \mathbf{37.5\text{ GiB}}\)</td></tr>
+      <tr><td><strong>MQA</strong> (\(H_{kv}=1\))</td><td>\(1 \times 320 = 320\)</td><td><strong>0.625 KiB</strong></td><td>0.0078× (0.78%)</td><td>\(60 \times 80\text{ MiB} = \mathbf{4.69\text{ GiB}}\)</td></tr>
+      <tr><td><strong>MLA</strong> (\(d_c=512, d_{\text{rope}}=64\))</td><td>\(512 + 64 = 576\)</td><td><strong>1.125 KiB</strong></td><td>0.0141× (1.41%)</td><td>\(60 \times 144\text{ MiB} = \mathbf{8.44\text{ GiB}}\)</td></tr>
+    </tbody>
+  </table>
   \[ \frac{80\ \text{KiB}}{1.125\ \text{KiB}} \approx 71\times, \qquad \frac{5\ \text{KiB}}{1.125\ \text{KiB}} \approx 4.4\times \]
-  <p>Now apply that to 128K context (131072 tokens):</p>
   <p>
-    MLA: \(1.125\ \text{KiB} \times 131072 \approx 144\ \text{MiB}\)<br />
-    GQA: \(5\ \text{KiB} \times 131072 \approx 640\ \text{MiB}\)<br />
-    MHA baseline: \(80\ \text{KiB} \times 131072 \approx 10\ \text{GiB}\)
-  </p>
-  <p>
-    <strong>Takeaway</strong>: MLA uses about two orders of magnitude less than fully uncompressed MHA
-    and is still about 4.4 times smaller than the already lean GQA.
-    That's why the extra implementation complexity pays off.
-    <em>These factors come from different changes. GQA uses fewer KV heads. MLA reduces how many dimensions each head needs.</em>
+    <strong>Takeaway</strong>: always multiply per-layer KV bytes by layer count \(L\) when checking VRAM budgets.
+    At 128K context across all 60 layers, MLA uses <strong>8.44 GiB</strong> — about 71× smaller than uncompressed MHA (600 GiB) and 4.4× smaller than GQA-8 (37.5 GiB), while preserving all 128 distinct attention heads.
+    <em>GQA saves memory by sharing fewer KV heads; MLA compresses how many dimensions each layer stores.</em>
   </p>
 </section>
+<p>
+  <strong>Orthogonal axis — trainable sparse attention:</strong> MLA compresses <em>what</em> each cached token stores, whereas trainable sparse attention cuts <em>which</em> stored positions a query reads on ultra-long contexts.
+  <strong>DeepSeek NSA</strong> (<em>arXiv:2502.11089</em>, 2025) and <strong>Moonshot MoBA</strong> (<em>arXiv:2502.13189</em>, 2025) route queries dynamically to compressed, selected, and local blocks (Module 13), and <strong>DeepSeek-V3.2's DeepSeek Sparse Attention (DSA)</strong> (<em>arXiv:2512.02556</em>, 2025) pairs MLA directly with a lightweight indexer that routes each query to only the top-\(k\) relevant past tokens.
+</p>
 
-<h3>7. Beyond one-token-at-a-time autoregression: Multi-token prediction and diffusion language models</h3>
+<h3>7. Beyond one-token-at-a-time autoregression: Multi-token prediction, diffusion LMs, and test-time memory</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: So far, the changes have all been about how to compute attention.
-  <strong>One new thing here</strong>: Change generation itself. Predict several tokens at once, or stop generating strictly from left to right.
-  <strong>How to read this</strong>: This section is furthest out on the frontier and least tied to the main thread. Just remember that several paths can draft in parallel.
+  Every change so far modified how layers read past tokens while still generating one token at a time. The next frontier changes generation itself — predicting multiple future tokens at once, refining a whole block via diffusion, or updating neural memory weights on the fly at test time.
 </p>
 <p>
-  The first four sections changed how attention is computed. This one changes <strong>what you predict</strong> and <strong>which order you generate in</strong>.
+  The first six sections changed how attention and recurrence read context. This section changes <strong>what you predict</strong>, <strong>which order you generate in</strong>, and <strong>what counts as "state"</strong>.
 </p>
 
-<h4>5.1 Multi-token prediction (MTP)</h4>
+<h4>7.1 Multi-token prediction (MTP)</h4>
 <p>
   The traditional objective is "given the first \(t\) tokens, predict token \(t+1\)."
   <span class="t" data-tterm="Multi-token prediction" data-d="Multi-token prediction: Put n separate output heads on a shared backbone to predict the next n tokens at once. This improves sample efficiency and gives you a ready-made draft at inference.">Multi-token prediction</span>
@@ -612,47 +625,62 @@ COURSE.registerEn({
 </p>
 <p>
   <strong>Why it can speed up inference</strong>: The \(n\) heads produce \(n\) candidate tokens in one forward pass.
-  That's a ready-made draft you can plug directly into the speculative decoding from module 08.
+  That's a ready-made draft you can plug directly into the speculative decoding from Module 08.
   The draft comes from the backbone's own heads, so there's no need to train a separate small draft model.
 </p>
 <p>
-  The numbers (Gloeckle et al., 2024): A 13B model solved <strong>12%</strong> more problems on HumanEval
+  The numbers (Gloeckle et al., <em>Better &amp; Faster Large Language Models via Multi-token Prediction</em>, <em>arXiv:2404.19737</em>, 2024): A 13B model solved <strong>12%</strong> more problems on HumanEval
   and <strong>17%</strong> more on MBPP. The 4-token prediction model ran inference up to <strong>3 times</strong> as fast,
-  even with very large batches, and added <em>no</em> training time
-  (<a href="https://arxiv.org/abs/2404.19737" target="_blank" rel="noopener">Better &amp; Faster Large Language Models via Multi-token Prediction</a>, arXiv:2404.19737).
-  DeepSeek-V3 also uses multi-token prediction as a training objective
-  (<a href="https://arxiv.org/abs/2412.19437" target="_blank" rel="noopener">DeepSeek-V3 Technical Report</a>, arXiv:2412.19437).
+  even with very large batches, and added <em>no</em> training time.
+  DeepSeek-V3 also uses multi-token prediction as a training objective (<em>arXiv:2412.19437</em>, Dec 2024).
 </p>
 <p>
   One engineering detail that's easy to miss: MTP's gains <strong>grow with model size</strong> and may be too small to measure on small models.
   If it doesn't seem to help in a 1B experiment, that alone doesn't rule out the method.
 </p>
 
-<h4>5.2 Diffusion language models</h4>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild · DeepSeek-V3's MLA + MTP shockwave (Dec 2024 – Jan 2025)</h4>
+  <p>
+    When DeepSeek-V3's open weights dropped in late December 2024 — triggering an industry-wide shockwave across January 2025 alongside DeepSeek-R1 — the real surprise was not only how cheaply a 671B-parameter (37B active) model trained, but how cheaply it served live traffic.
+    Two architectural choices from these sections worked in tandem: <strong>MLA</strong> shrank the per-token KV cache by over 90% relative to standard MHA so GPUs could pack far larger batches and longer contexts, while the <strong>Multi-Token Prediction (MTP)</strong> heads trained alongside the backbone doubled at inference time as built-in speculative-decoding draft predictors — delivering faster decode with no separate draft model to host.
+    The release proved that architecture-level KV compression and native multi-token drafting can move serving economics by an order of magnitude without abandoning full attention.
+  </p>
+</section>
+
+<h4>7.2 Diffusion language models</h4>
 <p>
   <span class="t" data-tterm="Diffusion language model" data-d="Diffusion language model: Start by replacing the whole text with masks. Then unmask it iteratively. Each step can settle the tokens at several positions in parallel, without a strict left-to-right order.">Diffusion language models</span>
   change the <em>order</em> of generation.
   Autoregression goes strictly left to right, one token at a time, with each step depending on every previous token (the KV cache exists for that order).
-  Masked diffusion starts by replacing the whole text with masks,
-  then unmasks it iteratively. At each step, the model looks at the current partially masked sequence, predicts the masked tokens,
-  and commits to some of them. LLaDA is an 8B model pretrained from scratch using this "forward masking / reverse generation" process
-  (<a href="https://arxiv.org/abs/2502.09992" target="_blank" rel="noopener">Large Language Diffusion Models</a>, arXiv:2502.09992).
+  Masked diffusion (formalized in <strong>MDLM</strong>, Sahoo et al., <em>arXiv:2406.07524</em>, 2024) trains by masking each token independently with probability \(t \in (0, 1]\) and minimizing masked cross-entropy weighted by \(1/t\) — a clean variational upper bound on negative log-likelihood.
+  At inference, generation starts from a fully masked block and iteratively unmasks the highest-confidence positions in parallel over a fixed number of denoising steps. <strong>LLaDA</strong> is an 8B model pretrained from scratch using this forward-masking / reverse-unmasking process
+  (Nie et al., <em>Large Language Diffusion Models</em>, <em>arXiv:2502.09992</em>, 2025).
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Multi-token prediction (MTP)</strong> attaches \(n\) parallel output heads to one shared backbone to predict the next \(n\) tokens at once, boosting sample efficiency and supplying built-in speculative drafts.</p>
+  <p><strong>Diffusion language model</strong> generates text by starting from masked tokens and iteratively unmasking multiple positions in parallel in any order, rather than strictly left to right.</p>
+</section>
+<p>
+  Put simply, MTP keeps left-to-right generation while looking several tokens ahead, whereas masked diffusion edits the whole block at once like sharpening a blurry draft into focus.
 </p>
 <table class="tbl small">
   <thead><tr><th>Dimension</th><th>Autoregression (AR)</th><th>Masked diffusion (DLM)</th></tr></thead>
   <tbody>
     <tr><td>Generation order</td><td>Strictly left to right</td><td>Any order, with several positions settled in one step</td></tr>
     <tr><td>Generation steps</td><td>= output length</td><td>Can be tens of steps, independent of length</td></tr>
-    <tr><td>Caching strategy</td><td>KV cache grows token by token</td><td>Can still cache a settled prefix. Each block takes repeated forward passes.</td></tr>
+    <tr><td>Caching strategy</td><td>KV cache grows token by token</td><td>Block-diffusion designs can cache a settled prefix; full-sequence masks recompute each step.</td></tr>
     <tr><td>Best-fit tasks</td><td>Open-ended generation, conversation, streaming</td><td>Filling blanks, correcting errors, generation with global structure constraints</td></tr>
     <tr><td>Ecosystem maturity</td><td>Very high (serving stacks, speculative decoding, and prefix caching are all built around it)</td><td>Early days, with a serving stack still taking shape</td></tr>
   </tbody>
 </table>
 <p>
-  The paper is clear about what it can do. LLaDA 8B is comparable to LLaMA3 8B at in-context learning.
+  The paper is clear about what it can do. LLaDA 8B is comparable to Llama-3-8B at in-context learning.
   After SFT, it's good at following instructions, including in multi-turn conversations.
   It even beats GPT-4o on tasks like completing a poem in reverse. The authors attribute this to diffusion models being free of
-  autoregression's <em>reversal curse</em> (same paper, arXiv:2502.09992).
+  autoregression's <em>reversal curse</em> (Nie et al., <em>arXiv:2502.09992</em>, 2025).
+  Subsequent open releases pushed the paradigm further: <strong>LLaDA-1.5</strong> (<em>arXiv:2505.19223</em>, 2025) added variance-reduced preference optimization, and <strong>Dream 7B</strong> (Ye et al., <em>arXiv:2508.15487</em>, 2025) showed discrete diffusion models can initialize directly from pretrained autoregressive weights.
 </p>
 <p>
   The current limits are concrete too:
@@ -664,18 +692,43 @@ COURSE.registerEn({
   <em>So take this section as an introduction to what diffusion language models can do. Autoregression still has its place.</em>
 </p>
 
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild · Inception Labs Mercury and Google Gemini Diffusion break 1,000 tok/s (2025)</h4>
+  <p>
+    Until 2025, discrete diffusion language models were widely viewed as a research curiosity — clever in theory, but far behind autoregressive APIs in quality and tooling.
+    That perception shifted when <strong>Inception Labs' Mercury</strong> (February 2025) and <strong>Google's Gemini Diffusion</strong> preview (May 2025) pushed commercial discrete diffusion models past <strong>1,000 tokens per second</strong> on code generation and editing — roughly an order of magnitude faster than comparable autoregressive models.
+    By refining whole blocks of tokens in parallel over a handful of denoising steps rather than emitting one token per memory pass, they proved non-autoregressive decoding has crossed into production latency territory for code completion, structured edits, and rapid boilerplate generation.
+  </p>
+</section>
+
+<h4>7.3 Neural memory at test time and latent world models: TTT, Titans, and JEPA</h4>
+<p>
+  Two further frontier directions challenge the premise that a sequence model must either cache every token or compress history into a linear vector:
+</p>
+<ul>
+  <li>
+    <strong>Test-Time Training (TTT) &amp; Titans (neural fast-weight memory):</strong>
+    In an SSM or linear-attention layer, the hidden state is a linear vector or matrix updated by a fixed algebraic rule.
+    <strong>TTT layers</strong> (Sun et al., <em>arXiv:2407.04620</em>, 2024) replace that vector with a tiny neural network whose weights \(W_t\) update via a step of self-supervised gradient descent on every incoming token: \(W_t = W_{t-1} - \eta \nabla \ell(W_{t-1}; x_t)\).
+    Google's <strong>Titans</strong> (Behrouz et al., <em>arXiv:2501.00663</em>, 2025) extends this into a "surprise-gated" neural long-term memory paired with short-window attention: unexpected tokens produce larger gradients and are stored strongly, while predictable tokens barely alter memory.
+  </li>
+  <li>
+    <strong>JEPA &amp; World Models (predicting latents, not raw pixels):</strong>
+    Autoregressive video and multimodal models waste huge capacity predicting unpredictable pixel-level details (leaf flicker, camera grain).
+    <strong>Joint-Embedding Predictive Architectures</strong> — I-JEPA and <strong>V-JEPA 2</strong> (Assran et al., <em>arXiv:2301.08243</em>, 2023; Assran, Bardes et al., <em>arXiv:2506.09985</em>, 2025) — mask out image or video regions and predict their abstract <em>encoder embeddings</em> rather than raw pixels, learning compact predictive world models of physics, motion, and robotic planning without pixel reconstruction.
+  </li>
+</ul>
+
 <h3>8. Multimodality: The three-part architecture, contrastive learning, and training stages</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: The earlier sections changed the language model's own backbone.
-  <strong>One new thing here</strong>: Let the model read images and text together. That's multimodality.
-  <strong>How to read this</strong>: Start with the three parts: encoder + projection layer + language model. Come back to training stages and evaluation details on a second pass.
+  When the input is an image, an audio waveform, or a video instead of text, the language model still expects a sequence of vectors. Multimodal architectures bridge that gap with three parts: a modality encoder, a projection layer, and the language model backbone.
 </p>
 <p>
-  The first five sections worked within the language model. Multimodality asks a more basic question:
+  The previous sections worked within the language model. Multimodality asks a more basic question:
   When the input might be pixels or a sound wave, where does the token sequence come from?
 </p>
 
-<h4>6.1 The three-part architecture</h4>
+<h4>8.1 The three-part architecture</h4>
 <div class="flow">
   <div class="nd">Image / audio / video</div><div class="ar">→</div>
   <div class="nd">Encoder</div><div class="ar">→</div>
@@ -692,6 +745,9 @@ COURSE.registerEn({
   Pay attention to that last step: <strong>The language model sees a sequence of vectors. It never sees the pixels directly.</strong>
   It has no way to "take another look." That fact shapes the entire discussion of hallucinations below.
 </p>
+<p>
+  Production VLMs have also moved beyond fixed-crop LLaVA pipelines along two axes: <strong>dynamic-resolution vision encoders</strong> (such as NaViT and Qwen2.5-VL's 2D-RoPE ViT) process arbitrary aspect ratios without distorting fine print, while <strong>native early-fusion ("any-to-any")</strong> backbones interleave image, audio, and text tokens inside one unified Transformer trained end to end.
+</p>
 <table class="tbl small">
   <thead><tr><th>Modality</th><th>Typical encoder</th><th>Additional challenges</th></tr></thead>
   <tbody>
@@ -700,7 +756,7 @@ COURSE.registerEn({
       <td>Higher resolution means more tokens. Needs tiling / pooling / dynamic resolution.</td>
     </tr>
     <tr>
-      <td>Audio</td><td>Log-Mel spectrogram → encoder</td>
+      <td>Audio</td><td>Log-Mel spectrogram (time-by-frequency loudness map scaled to human pitch perception) → encoder</td>
       <td>Varying length, no natural boundaries, silence, and noise. Whisper uses a 30-second window and a multitask token sequence, trained on 680,000 hours of multilingual weakly supervised data.</td>
     </tr>
     <tr>
@@ -713,26 +769,31 @@ COURSE.registerEn({
   The Whisper paper reports that after training on 680,000 hours of multilingual, multitask weak supervision,
   the model's zero-shot transfer was competitive with fully supervised methods on several benchmarks
   and approached human accuracy and robustness
-  (<a href="https://arxiv.org/abs/2212.04356" target="_blank" rel="noopener">Robust Speech Recognition via Large-Scale Weak Supervision</a>, arXiv:2212.04356).
+  (Radford et al., <em>Robust Speech Recognition via Large-Scale Weak Supervision</em>, <em>arXiv:2212.04356</em>, 2022).
 </p>
 
-<h4>6.2 CLIP-style contrastive learning: InfoNCE and an example you can work out by hand</h4>
+<h4>8.2 CLIP-style contrastive learning: InfoNCE and an example you can work out by hand</h4>
 <p>
   <span class="t" data-tterm="Contrastive learning" data-d="Contrastive learning: Instead of predicting labels, move matching pairs closer in embedding space and push mismatched pairs apart. CLIP uses it to align images and text in the same space.">Contrastive learning</span>
   has a simple goal. Take a batch of \(N\) (image, text) pairs.
-  In the shared embedding space, make image \(i\) closest to text \(i\) and far from the other \(N-1\) texts.
+  In the shared embedding space, pull image \(i\) toward its matching caption \(i\) and push it away from the other \(N-1\) captions.
 </p>
 \[ \mathcal{L} = -\frac{1}{N}\sum_{i=1}^{N} \log \frac{\exp(s_{ii}/\tau)}{\sum_{j=1}^{N}\exp(s_{ij}/\tau)} \]
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>Contrastive learning</strong> trains encoders to map matching cross-modal pairs (such as an image and its caption) close together in a shared embedding space while pushing mismatched pairs apart.</p>
+</section>
 <p>
-  That's the InfoNCE loss, which comes from contrastive predictive coding
-  (<a href="https://arxiv.org/abs/1807.03748" target="_blank" rel="noopener">Representation Learning with Contrastive Predictive Coding</a>, arXiv:1807.03748).
+  In other words, instead of classifying every photo into a fixed list of 1,000 labels, contrastive training turns open-ended text captions themselves into the supervision signal.
+  The formula above is the InfoNCE loss, which comes from contrastive predictive coding
+  (van den Oord et al., <em>arXiv:1807.03748</em>, 2018).
   Here \(s_{ij} = \mathrm{sim}(z_i^{I}, z_j^{T})\) is the similarity between image \(i\) and text \(j\).
   The diagonal \(s_{ii}\) is the positive pair, and the other \(N-1\) entries are negatives.
   The temperature \(\tau\) controls how sharp the distribution is. Usually \(\mathrm{sim}\) is a dot product of normalized vectors (cosine similarity).
   CLIP runs the calculation symmetrically in both directions (image → text and text → image) and averages the two.
   After training on 400 million (image, text) pairs, it could use natural language to refer to visual concepts directly
   and match the original ResNet-50's ImageNet accuracy zero-shot
-  (<a href="https://arxiv.org/abs/2103.00020" target="_blank" rel="noopener">Learning Transferable Visual Models From Natural Language Supervision</a>, arXiv:2103.00020).
+  (Radford et al., <em>CLIP</em>, <em>arXiv:2103.00020</em>, 2021).
 </p>
 
 <section class="blk blk-m">
@@ -748,7 +809,7 @@ COURSE.registerEn({
   <p>
     Symmetric InfoNCE also adds the text → image direction. Column 1 has \(\exp(3.0) = 20.09\) and \(\exp(0.5) = 1.649\), totaling 21.739,
     with \(p = 0.924\) and \(-\log p = 0.079\). Column 2 has \(\exp(1.0) = 2.72\) and \(\exp(2.0) = 7.389\), totaling 10.109,
-    with \(p = 0.731\) and \(-\log p = 0.314\). The average across both directions is \(\mathcal{L} = (0.127 + 0.201 + 0.079 + 0.314)/4 \approx 0.180\).
+    with \(p = 0.731\) and \(-\log p = 0.313\). The average across both directions is \(\mathcal{L} = (0.127 + 0.201 + 0.079 + 0.313)/4 = 0.180\).
   </p>
   <p><strong>Three observations you can use right away:</strong></p>
   <p>
@@ -758,7 +819,7 @@ COURSE.registerEn({
   </p>
   <p>
     <strong>② Lowering temperature \(\tau\) widens the differences between similarities.</strong>
-    With \(\tau < 1\), the gap between \(3.0\) and \(1.0\) can grow to the gap between \(6.0\) and \(2.0\). The distribution gets sharper
+    With \(\tau \lt 1\), the gap between \(3.0\) and \(1.0\) can grow to the gap between \(6.0\) and \(2.0\). The distribution gets sharper
     and the gradient concentrates on the hardest negatives. If \(\tau\) gets too large, the distribution approaches uniform and what you learn gets fuzzy.
   </p>
   <p>
@@ -769,12 +830,12 @@ COURSE.registerEn({
   </p>
 </section>
 
-<h4>6.3 Three training stages: Understanding an image and reasoning about it</h4>
+<h4>8.3 Three training stages: Understanding an image and reasoning about it</h4>
 <p>
   <strong>Stage 1: Align the modalities (alignment).</strong>
-  Freeze the encoder and language model and <em>train only the projection layer</em>.
+  Freeze the encoder and language model and <em>train only the projection layer</em> using standard autoregressive next-token cross-entropy on image-caption pairs (note: InfoNCE pretrained the CLIP vision encoder beforehand; Stage 1 trains the projector to speak the LLM's token language).
   The goal is to land visual tokens in an area of the embedding space the language model can understand.
-  This stage is cheap and can use simple description pairs. It's essentially finding a translation dictionary.
+  This stage is cheap and acts like finding a translation dictionary.
 </p>
 <p>
   <strong>Stage 2: Instruction fine-tuning.</strong>
@@ -782,7 +843,7 @@ COURSE.registerEn({
   LLaVA is an early example that made visual instruction tuning work.
   It used text-only GPT-4 to generate multimodal instruction-following data, then trained end to end.
   The paper reports a relative score of 85.1% against GPT-4 on a synthetic multimodal instruction set
-  (<a href="https://arxiv.org/abs/2304.08485" target="_blank" rel="noopener">Visual Instruction Tuning</a>, arXiv:2304.08485).
+  (Liu et al., <em>Visual Instruction Tuning</em>, <em>arXiv:2304.08485</em>, 2023).
   This step gives you an assistant. Stage 1 only gives you an encoder that can align with the language model.
 </p>
 <p>
@@ -796,14 +857,14 @@ COURSE.registerEn({
   they need carefully designed probes. POPE uses polling-style questions to test whether the model describes objects that aren't in the image at all.
   The paper found serious object hallucinations across the leading LVLMs of the time.
   <em>Objects that appear often in visual instructions or co-occur with objects in the image are the easiest to hallucinate</em>
-  (<a href="https://arxiv.org/abs/2305.10355" target="_blank" rel="noopener">Evaluating Object Hallucination in Large Vision-Language Models</a>, arXiv:2305.10355).
+  (Li et al., <em>POPE</em>, <em>arXiv:2305.10355</em>, 2023).
   Here's what that means in practice. Mentioning an object in your prompt can itself trigger a hallucination.
 </p>
 <p>
   <strong>Being able to reason</strong>: Bring together subject knowledge, read charts, and work through several steps.
   MMMU tests this with 11.5K college-level questions across disciplines and 30 distinct image types, including charts, maps, sheet music, and chemical structures.
   The paper reports that even GPT-4V and Gemini Ultra, the strongest models at the time, scored only 56% and 59%
-  (<a href="https://arxiv.org/abs/2311.16502" target="_blank" rel="noopener">MMMU: A Massive Multi-discipline Multimodal Understanding and Reasoning Benchmark for Expert AGI</a>, arXiv:2311.16502).
+  (Yue et al., <em>MMMU</em>, <em>arXiv:2311.16502</em>, 2023).
 </p>
 <p>
   <strong>Why report them separately?</strong> A model might get OCR right (strong perception)
@@ -817,22 +878,15 @@ COURSE.registerEn({
   Changing any one of these can shift the score by more than 10 points.
 </p>
 
-
-
-<h3>9. Architecture selection table: What each of the six architecture families pays for</h3>
+<h3>9. Architecture selection table: What each of the seven architecture families pays for</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: You've seen how the six architecture families work.
-  <strong>One new thing here</strong>: Put them side by side and see what each family pays for.
-  <strong>How to read this</strong>: This is the section most worth taking away. Ask whether your bottleneck is VRAM, latency, or throughput, then find the corresponding row.
+  Putting all seven architecture families into one comparison table turns theory into an engineering choice: match your real bottleneck — VRAM, latency, or throughput — to the trade-off you can afford.
 </p>
 <p>
-  The last six sections covered the principles one by one. This one puts them in a table you can take straight into a meeting.
-  Start with the compute per token and KV bytes per token columns. They determine the bill.
-  Then read the exact long-range recall column. It tells you whether you'll run into trouble in evaluation.
-  Finally, look at maturity to see if you need to write your own kernels.
+  The previous sections covered the principles one by one. This table puts them side by side so you can compare compute per token, KV bytes per token, exact long-range recall, and serving maturity at a glance.
 </p>
 <table class="tbl small">
-  <thead><tr><th>Architecture family</th><th>Compute per token</th><th>KV bytes per token</th><th>Exact long-range recall</th><th>Serving stack maturity</th><th>When to choose it</th></tr></thead>
+  <thead><tr><th>Architecture family</th><th>Compute (per token / sequence)</th><th>KV bytes per token</th><th>Exact long-range recall</th><th>Serving stack maturity</th><th>When to choose it</th></tr></thead>
   <tbody>
     <tr>
       <td>Dense autoregression<br />(global attention + GQA)</td>
@@ -869,7 +923,7 @@ COURSE.registerEn({
     <tr>
       <td>MoE</td>
       <td>Depends on <strong>active</strong> parameters (typically 1/5 to 1/10 of the total)</td>
-      <td>Same as a dense model of the same size</td>
+      <td>Same as a dense model with the same layers and attention heads (independent of expert count \(E\))</td>
       <td>Depends on the attention layers</td>
       <td>High: mainstream inference frameworks support it</td>
       <td>You have VRAM to spare and want to spend it on capacity rather than compute</td>
@@ -877,7 +931,7 @@ COURSE.registerEn({
     <tr>
       <td>Diffusion language model</td>
       <td>Steps times sequence length (independent of generation length)</td>
-      <td>Can cache the prefix. Each block needs repeated forward passes.</td>
+      <td>Block-diffusion designs can cache a settled prefix; full-sequence masks recompute each step.</td>
       <td>Medium: bidirectional, with no reversal curse</td>
       <td>Low: the serving stack is still taking shape</td>
       <td>Fill in blanks, correct errors, or generate with global structure constraints</td>
@@ -901,23 +955,23 @@ COURSE.registerEn({
 <h3>10. Work it out under one budget: One 24 GB card, 128K context, 4 concurrent sequences</h3>
 <p>
   Here's a full walk-through of choosing an architecture. The constraints are hard: <strong>one 24 GB card, 128K context, 4 sequences served at once, and reasonable decode speed per sequence.</strong>
-  Keep the reference GQA model from section 1 (\(L=32\), \(h_{kv}=8\), \(d_h=128\)) and start with fp16 KV.
-  For general long-context mechanisms (windows, budgets, failure modes), see <a href="#m13-long-context">module 13 (Long Context)</a>. Here we'll just work out which option fits.
+  Keep the 32-layer reference GQA model from Section 2 (\(L=32\), \(h_{kv}=8\), \(d_h=128\)) and start with fp16 KV.
+  For general long-context mechanisms (windows, budgets, failure modes), see Module 13 (Long Context). Here we'll just work out which option fits.
 </p>
-<p><strong>Step 1. Calculate the KV budget.</strong> First subtract the weights and runtime overhead (allow 3.9 GB for int4 base weights and 2.0 GB for baseline runtime overhead):</p>
-\[ 24 - 3.9 - 2.0 \approx 18 \qquad (\text{GB}) \]
-\[ \text{per-sequence} = \frac{18}{4} = 4.5 \qquad (\text{GB}) \]
-\[ \frac{4.5 \times 2^{30}}{131072} \approx 36 \qquad (\text{KiB/token}) \]
-<p><strong>Step 2. Test the candidates against the budget.</strong></p>
+<p><strong>Step 1. Calculate the KV budget.</strong> First subtract the weights and runtime overhead (allow ~3.6 GiB / 3.9 GB for int4 base weights and ~2.4 GiB for baseline runtime overhead):</p>
+\[ 24 - 3.6 - 2.4 = 18 \qquad (\text{GiB}) \]
+\[ \text{per-sequence} = \frac{18}{4} = 4.5 \qquad (\text{GiB}) \]
+\[ \frac{4.5 \times 2^{30}}{131072} = 36 \qquad (\text{KiB/token across all 32 layers}) \]
+<p><strong>Step 2. Test the candidates against the budget (all totals summed across \(L = 32\) layers).</strong></p>
 <table class="tbl small">
-  <thead><tr><th>Candidate</th><th>KV per token</th><th>One 128K sequence</th><th>Total for 4 concurrent sequences</th><th>Result</th></tr></thead>
+  <thead><tr><th>Candidate (32-layer totals)</th><th>KV per token (all 32 layers)</th><th>One 128K sequence</th><th>Total for 4 concurrent sequences</th><th>Result</th></tr></thead>
   <tbody>
-    <tr><td>GQA + fp16 KV</td><td>128 KiB</td><td>16 GiB</td><td>64 GiB</td><td>❌ 3.5 times the budget (about 2.7 times the whole card)</td></tr>
-    <tr><td>GQA + int8 KV</td><td>64 KiB</td><td>8 GiB</td><td>32 GiB</td><td>❌ Still over budget</td></tr>
-    <tr><td>GQA + int4 KV</td><td>About 34 KiB</td><td>About 4.25 GiB</td><td>About 17 GiB</td><td>⚠ Barely fits, with less than 1 GB to spare</td></tr>
-    <tr><td>All sliding windows \(W=4096\)</td><td>Independent of \(T\): \(4096 \times 128\ \text{KiB}\) per sequence</td><td>512 MiB</td><td>2 GiB</td><td>✅ But long-range dependencies have to pass across layers</td></tr>
-    <tr><td>Hybrid: 8 global layers + 24 sliding window layers</td><td>\(8/32 \times 128 = 32\) KiB for global, plus 384 MiB per sequence for the windows</td><td>4 GiB plus 384 MiB</td><td>About 17.6 GiB</td><td>⚠ Near the limit. int8 KV brings it to about 8.8 GiB ✅</td></tr>
-    <tr><td>MLA-style low-rank KV</td><td>1.125 KiB</td><td>144 MiB</td><td>576 MiB</td><td>✅ But it takes an architecture change and usually retraining</td></tr>
+    <tr><td>GQA + fp16 KV</td><td>128 KiB</td><td>16 GiB</td><td>64 GiB</td><td><strong>No</strong> — ~3.6× the budget (~2.7× the whole card)</td></tr>
+    <tr><td>GQA + int8 KV</td><td>64 KiB</td><td>8 GiB</td><td>32 GiB</td><td><strong>No</strong> — still over budget</td></tr>
+    <tr><td>GQA + int4 KV</td><td>About 34 KiB (32 KiB payload + 2 KiB scales)</td><td>About 4.25 GiB</td><td>About 17 GiB</td><td><strong>Tight</strong> — barely fits, under 1 GiB headroom</td></tr>
+    <tr><td>All sliding windows \(W=4096\)</td><td>Fixed per sequence: \(4096 \times 128\ \text{KiB}\)</td><td>512 MiB</td><td>2 GiB</td><td><strong>Fits</strong> — but long-range deps must hop across layers</td></tr>
+    <tr><td>Hybrid: 8 global + 24 sliding-window layers</td><td>\(32\) KiB (global) + 384 MiB (window) per seq</td><td>4 GiB + 384 MiB (4.375 GiB)</td><td>17.5 GiB</td><td><strong>Tight</strong> — int8 KV halves it to 8.75 GiB (<strong>Fits</strong>)</td></tr>
+    <tr><td>MLA (8B-scaled rank \(d_c=192, d_{\text{rope}}=64\), fp16)</td><td>\(32 \times 256 \times 2\text{ B} = 16\) KiB</td><td>2 GiB</td><td>8 GiB</td><td><strong>Fits</strong> — requires architecture change &amp; retraining (at DeepSeek-V2's \(d_c=512\): 36 KiB/tok → 18 GiB fp16, or 9 GiB int8)</td></tr>
   </tbody>
 </table>
 <p>
@@ -929,20 +983,20 @@ COURSE.registerEn({
   int4 KV: \(3.9\times10^{9} + 4 \times 131072 \times 34816 \approx 2.22\times10^{10}\) B → about 22 ms/step → about 180 tok/s across all 4 sequences
 </p>
 <p>
-  <strong>This result matters more than the first one</strong>. At 128K and 4 concurrent sequences, KV traffic (69 GB)
+  <strong>This result matters more than the first one</strong>. At 128K and 4 concurrent sequences, KV traffic (69 GB / 64 GiB)
   is <strong>18 times</strong> int4 weight traffic (3.9 GB).
-  <em>Quantizing just the weights barely helps when serving long contexts.</em> It's the same serving-bandwidth math from Lectures 08 and 14 —
+  <em>Quantizing just the weights barely helps when serving long contexts.</em> It's the same serving-bandwidth math from Modules 08 and 14 —
   everything connects right here.
 </p>
-<h4>8.1 What to choose under the same budget</h4>
+<h4>10.1 What to choose under the same budget</h4>
 <dl class="kv">
   <dt>Need 128K and can't retrain</dt><dd>The only viable option is "KV quantization + sliding windows/hybrid." Try int8 KV first (no model change). If that's still too big, use sliding windows. Keep global attention in about 1/4 of the layers, bringing attention compute down to about 1/4 too.</dd>
-  <dt>Can retrain</dt><dd>MLA-style low-rank KV is the only option that leaves lots of room at 128K: 1.125 KiB/token, or just 576 MiB for 4 concurrent sequences. You pay with extra projection parameters and more complex implementation.</dd>
+  <dt>Can retrain</dt><dd>MLA-style low-rank KV gives generous headroom at 128K: with an 8B-scaled rank (\(d_c=192, d_{\text{rope}}=64\)), 32 layers take 16 KiB/token — 8 GiB for 4 concurrent 128K sequences in fp16 (or 9 GiB even at DeepSeek-V2's \(d_c=512\) with int8 KV). You pay with extra projection parameters and more complex kernels.</dd>
   <dt>Actual length is only 8K</dt><dd>You can skip all of the above. At 8K, fp16 KV costs just 1 GiB per sequence. The default global attention plus GQA is the best fit. <strong>Don't switch architectures just because something is new</strong>.</dd>
-  <dt>Need model capacity more than context length</dt><dd>MoE. The costs are completely different, as you'll see in 8.2.</dd>
+  <dt>Need model capacity more than context length</dt><dd>MoE. The costs are completely different, as you'll see in Section 10.2.</dd>
 </dl>
 
-<h4>8.2 MoE: Compute and VRAM are separate costs</h4>
+<h4>10.2 MoE: Compute and VRAM are separate costs</h4>
 <p>MoE replaces the FFN with \(E\) experts and a router. Each token goes through only \(k\) of them, so there are two counts:</p>
 \[ N_{\text{total}} = N_{\text{attn+emb}} + E\,N_{ffn} \]
 \[ N_{\text{active}} = N_{\text{attn+emb}} + k\,N_{ffn} \]
@@ -953,7 +1007,7 @@ COURSE.registerEn({
 \[ N_{\text{active}} = 1.60 + 2 \times 5.64 \approx 12.9 \ \text{B} \]
 <p>
   Here's how to read it. <strong>Compute per token is like a 12.9B dense model (about 1.8 times the original 7.2B model).
-  VRAM has to hold 46.7B</strong>, or about 24.8 GB in int4. That won't fit on a 24 GB card, before you even count KV.
+  VRAM has to hold 46.7B</strong>, or about 24.8 GB in int4 (including ~6% group-scale metadata). That won't fit on a 24 GB card, before you even count KV.
   <em>MoE buys model capacity with VRAM, so it makes the memory problem worse.</em>
 </p>
 <p>
@@ -962,18 +1016,18 @@ COURSE.registerEn({
 </p>
 \[ N_{\text{total}} = 1.60 + 4 \times 2.82 \approx 12.9 \ \text{B}, \qquad N_{\text{active}} = 1.60 + 2 \times 2.82 \approx 7.24 \ \text{B} \]
 <p>
-  It takes about 6.9 GB in int4, so it fits, and compute per token stays the same. <strong>That's how to use MoE on a single card:
+  It takes about 6.9 GB in int4 (including ~6% group-scale metadata), so it fits, and compute per token stays the same. <strong>That's how to use MoE on a single card:
   get more total capacity for the same compute.</strong> It takes training from scratch or upcycling, so you make this choice during training. There is no deployment switch for it.
 </p>
 
 <div class="acc" data-t="Deep dive: Why MoE routing needs an auxiliary loss (aux loss and expert collapse)" data-badge="Advanced">
   <div class="acc-body">
     <p>
-      <strong>For tasks like crossfade, you'll probably never train an MoE, but this explains why the MoE costs go against your intuition.</strong>
+      <strong>Even if you never train an MoE from scratch, this explains why MoE routing can waste VRAM.</strong>
       Without an auxiliary loss, the router sends almost every token to a handful of experts (winner takes all). The rest just take up VRAM.
       Most of the parameters in \(N_{\text{total}}\) never get trained properly. In deployment, aux loss is only present during training
       and costs nothing at inference. But it decides how many parameters in the MoE weights you download are actually useful.
-      For how MoE routing and expert parallelism work, see <a href="#m12-moe">module 12 (MoE)</a>.
+      For how MoE routing and expert parallelism work, see Module 12 (MoE).
       When is it a bad deal? On one GPU, pick a dense model as we worked out above, and you don't even need to know aux loss exists.
     </p>
     <p>
@@ -984,23 +1038,21 @@ COURSE.registerEn({
     <p>
       Here \(E\) is the number of experts and \(f_i\) is the fraction of tokens actually assigned to expert \(i\).
       \(p_i\) is the mean gating probability the router gives expert \(i\), and \(\alpha\) is often 0.01.
-      Work it out for uniform routing with \(E = 8\): \(f_i = p_i = 1/8\),
+      Work it out for uniform top-1 routing (where \(\sum f_i = 1\)) with \(E = 8\): \(f_i = p_i = 1/8\),
       so \(\mathcal{L}_{\text{aux}} = 0.01\times8\times8\times(1/64) = 0.01\).
       If routing collapses to 1 expert, \(f_1 = p_1 = 1\) and the rest are 0.
       Then \(\mathcal{L}_{\text{aux}} = 0.01\times8\times1 = 0.08\), 8 times the uniform loss.
-      The gradient pulls the router back. That's why it's called load balancing.
+      The gradient pulls the router back. That's why it's called load balancing. (Modern large MoEs such as DeepSeek-V3 replace this penalty with dynamic per-expert routing biases that balance load without distorting language-modeling gradients — see Module 12.)
     </p>
   </div>
 </div>
 
-<h3>11. A minimal three-part multimodal model: Encoder + projection layer + language model</h3>
+<h3>11. Multimodal token budgets and a 10-line InfoNCE sanity check</h3>
 <p>
-  Section 6.1 showed the flowchart. Here we'll turn it into <strong>the smallest example you can run</strong>
-  and explain what each part does, how many parameters it has, and which part to freeze.
-  Start by working out one cost that's easy to underestimate in a real project: the number of visual tokens.
+  Section 8.1 introduced the three-part VLM architecture. Here we turn it into concrete numbers: how many visual tokens an image or video injects into the KV cache, which parameters stay frozen in Stage 1, and a 10-line InfoNCE sanity check.
 </p>
 <p>
-  Take 16×16 patches. Split the image into patches, then do a 2×2 pixel merge
+  Take 16×16 patches. Split the image into patches, then do a 2×2 patch merge
   (combine 4 neighboring patches into 1 token). The token count is the patch count divided by 4:
 </p>
 <table class="tbl small">
@@ -1009,51 +1061,43 @@ COURSE.registerEn({
     <tr><td>224 × 224</td><td>196</td><td>49</td><td>6.1 MiB</td></tr>
     <tr><td>448 × 448</td><td>784</td><td>196</td><td>24.5 MiB</td></tr>
     <tr><td>1024 × 1024</td><td>4096</td><td>1024</td><td>128 MiB</td></tr>
-    <tr><td>Video: 2 frames × 3840 × 2160</td><td>32400 per frame</td><td>16200</td><td>About 2.0 GiB</td></tr>
+    <tr><td>Video: 2 frames × 3840 × 2160</td><td>32400 per frame (240 × 135)</td><td>~16200 (16320 padded to 136 rows)</td><td>About 2.0 GiB</td></tr>
   </tbody>
 </table>
 <p>
-  The last row is the most important number in this module. <strong>One second of 4K video (at 2 frames per second) can use about 2 GiB of KV</strong>,
-  the same as about 84 images at 448×448. <em>Video in multimodal models costs more because it adds tokens, even if you use the same model.</em>
+  The last row is the most important number in this section. <strong>One second of 4K video (at 2 frames per second) uses about 2 GiB of KV</strong>,
+  the same as about 83 images at 448×448. <em>Video in multimodal models costs more because it adds tokens, even if you use the same model.</em>
   You have three options: lower the resolution, lower the frame rate, or compress across time (combine several frames into one token). All three cost you detail.
 </p>
 
-<h4>9.1 What each part does and how many parameters it has</h4>
-<div class="flow">
-  <div class="nd hi">Pixels / waveform</div><div class="ar">→</div>
-  <div class="nd">Encoder (frozen)</div><div class="ar">→</div>
-  <div class="nd">Projection layer (the only part trained in stage 1)</div><div class="ar">→</div>
-  <div class="nd">Language model</div><div class="ar">→</div>
-  <div class="nd">Text</div>
-</div>
+<h4>11.1 Parameter split across the three parts</h4>
 <dl class="kv">
-  <dt>Encoder</dt><dd>Turns pixels or a spectrogram into a sequence of vectors. It has its own pretraining objective (contrastive learning or masked reconstruction), so <strong>freeze it in stage 1</strong>. A few hundred instruction examples could wreck the representations it already learned.</dd>
-  <dt>Projection layer</dt><dd>A two-layer MLP is enough, or use a few learnable query tokens. Its only job is to move the encoder outputs into the language model's embedding space. It's basically <strong>a translation dictionary</strong>, usually with millions of parameters, and the only part to train in stage 1.</dd>
-  <dt>Language model</dt><dd>Joins the visual and text tokens into one sequence for autoregression. It <em>only sees vectors</em> and has no way to go back to the pixels. That's the source of all the object hallucinations discussed later.</dd>
+  <dt>Encoder (300M–1B, frozen in Stage 1)</dt><dd>Turns pixels or a spectrogram into a sequence of vectors. Because it carries pretrained visual/audio features, freezing it in Stage 1 prevents a few hundred captioning updates from wrecking its representations.</dd>
+  <dt>Projection layer (1M–100M, trained in Stage 1)</dt><dd>A two-layer MLP or a small set of learnable query tokens that translates encoder vectors into the LLM's embedding space. Usually <strong>under 1% of total parameters</strong> are trainable in Stage 1, keeping alignment cheap.</dd>
+  <dt>Language model (1B–10B+, unfrozen in Stage 2)</dt><dd>Processes visual and text tokens together autoregressively. Because it only ever receives projected vectors, visual detail lost in the encoder or projector can never be recovered downstream.</dd>
 </dl>
-<p>
-  The parameter counts are clear. The encoder typically has 300M–1B (frozen, so it generates no gradients), the projection layer has 1M–100M (what you train),
-  and the language model has 1B–10B or more (unfrozen in stage 2).
-  <strong>Usually less than 1% of the total parameters are trainable in stage 1</strong>.
-  That's why small teams can do this. One forward pass and a very small backward pass are enough.
-</p>
 
-<h4>9.2 Contrastive learning loss: 12 lines of code and one detail you need to know</h4>
-<p>We worked out InfoNCE by hand in 6.2. Here's a minimal implementation. It takes only ten lines and lets you check that you really understand the formula:</p>
-<p>\[ \mathcal{L}_{\text{InfoNCE}} = -\frac{1}{2N}\sum_{i=1}^N \left( \log \frac{e^{\langle u_i, v_i \rangle / \tau}}{\sum_j e^{\langle u_i, v_j \rangle / \tau}} + \log \frac{e^{\langle v_i, u_i \rangle / \tau}}{\sum_j e^{\langle v_i, u_j \rangle / \tau}} \right) \]</p>
+<h4>11.2 Contrastive learning loss: 10 lines of code and one sanity check</h4>
+<p>We worked out symmetric InfoNCE by hand in Section 8.2 (writing \(s_{ij} = u_i \cdot v_j\) for normalized image embedding \(u_i\) and text embedding \(v_j\)). Here is a minimal 10-line PyTorch implementation:</p>
+<pre><code>import torch, torch.nn.functional as F
+
+def clip_infonce(img_emb, txt_emb, tau=1.0):
+    u = F.normalize(img_emb, dim=-1)      # (N, d) unit image vectors
+    v = F.normalize(txt_emb, dim=-1)      # (N, d) unit text vectors
+    logits = (u @ v.T) / tau              # (N, N) similarity matrix S / tau
+    labels = torch.arange(len(u), device=u.device)
+    loss_i2t = F.cross_entropy(logits, labels)
+    loss_t2i = F.cross_entropy(logits.T, labels)
+    return 0.5 * (loss_i2t + loss_t2i)</code></pre>
 <p>
-  <strong>A fact you can check right away</strong>: Set \(\tau\) to 1 and run it with random vectors.
-  The loss should be around \(\ln 8 \approx 2.079\) (about 2.08 in practice).
-  The reasoning is simple. Random vectors have almost zero similarity, so every logit is close to 0 and the distribution is almost uniform.
-  Each term is then \(-\log(1/N)\), with an average of \(\ln N\).
-  <em>This one check catches three common implementation errors: forgetting to normalize, transposing the wrong way, and dividing by temperature in the wrong place.</em>
+  <strong>A sanity check you can run right away</strong>: pass a batch of \(N = 8\) random unit vectors with \(\tau = 1\).
+  The loss should be right around \(\ln 8 \approx 2.079\) (~2.08).
+  Why? Random high-dimensional vectors have near-zero cosine similarity, so every logit is near 0 and softmax assigns uniform probability \(1/N\), giving \(-\ln(1/N) = \ln N\).
+  <em>This one check catches three common bugs: forgetting to normalize, transposing the wrong way, and dividing by temperature in the wrong place.</em>
 </p>
 <p>
-  <strong>This gives two engineering takeaways.</strong> ① <strong>Comparing loss across batch sizes is meaningless</strong>.
-  Each batch starts at \(\ln N\). A higher \(N\) starts higher, but the model can learn better representations.
-  ② \(\tau\) is a real hyperparameter. It determines how much of the gradient the hard negatives get.
-  Changing \(\tau\) from 0.07 to 0.5 shrinks all similarity gaps by a factor of 7, flattening the distribution and softening the gradients.
-  These methods often use 0.01–0.07.
+  <strong>Two engineering takeaways:</strong> ① <strong>Comparing InfoNCE loss across different batch sizes is meaningless</strong> because random baseline loss starts at \(\ln N\) (a larger \(N\) starts higher yet gives more hard negatives per step).
+  ② \(\tau\) is a sensitive hyperparameter: changing \(\tau\) from 0.07 to 0.5 shrinks all similarity gaps by a factor of 7, flattening gradients; CLIP-style training typically uses \(\tau \in [0.01, 0.07]\).
 </p>
 
 
@@ -1061,9 +1105,9 @@ COURSE.registerEn({
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>Common mistakes</h4>
   <p>
-    <strong>① Assuming linear attention beats soft attention across the board.</strong>
+    <strong>① Assuming linear attention beats softmax attention across the board.</strong>
     Linear attention trades precise content-based retrieval for a fixed-capacity state.
-    When you need word-for-word copying (long-document Q&A, code completion, retrieval augmentation), it usually trails soft attention at the same scale.
+    When you need word-for-word copying (long-document Q&A, code completion, retrieval augmentation), pure linear models usually trail softmax attention at the same scale.
     That's why people use <em>hybrid</em> designs in practice and rarely use <em>pure linear attention</em>.
     If a pure linear architecture claims to win across the board, first look for what kind of global channel it kept.
   </p>
@@ -1071,15 +1115,13 @@ COURSE.registerEn({
     <strong>② Assuming a multimodal model really "sees."</strong>
     In the three-part architecture, the language model gets vectors from the encoder and projection layer. It never receives the pixels directly.
     It has no way to take another look. When the task needs a closer view, an exact count of tiny objects, or the fine print in a table,
-    the model is more likely to give a fluent but wrong answer. That's object hallucination
-    (<a href="https://arxiv.org/abs/2305.10355" target="_blank" rel="noopener">arXiv:2305.10355</a>).
+    the model is more likely to give a fluent but wrong answer. That's object hallucination (Li et al., <em>arXiv:2305.10355</em>, 2023).
   </p>
   <p>
     <strong>③ Treating benchmark scores as general ability.</strong>
-    The 56% / 59% on MMMU are accuracy scores on controlled multiple-choice questions across disciplines.
-    Replacing an expert is a different test. With four options you can guess (a 25% floor),
-    and the mix of question difficulties changes across versions. Be extra careful comparing scores between papers
-    (<a href="https://arxiv.org/abs/2311.16502" target="_blank" rel="noopener">arXiv:2311.16502</a>).
+    The 56% / 59% on MMMU are accuracy scores on controlled benchmarks (~94% multiple-choice, ~6% open-ended) across disciplines.
+    Replacing an expert is a different test. Random guessing still gives a ~24% floor across the mix,
+    and the mix of question difficulties changes across versions. Be extra careful comparing scores between papers (Yue et al., <em>arXiv:2311.16502</em>, 2023).
   </p>
   <p>
     <strong>④ Assuming "no KV cache = less VRAM."</strong>
@@ -1090,8 +1132,8 @@ COURSE.registerEn({
   </p>
   <p>
     <strong>⑤ Looking at the architecture and overlooking kernel maturity.</strong>
-    An architecture that's \(O(T)\) on paper may be slower than soft attention on a real GPU
-    if its scan or convolution kernel hasn't had as much engineering work as FlashAttention. To see whether you can use a new architecture,
+    An architecture that's \(O(T)\) on paper may be slower than softmax attention on a real GPU
+    if its scan or chunkwise kernel hasn't had as much engineering work as FlashAttention. To see whether you can use a new architecture,
     start by measuring tokens/s for its kernel at your shape and batch size. The complexity class alone won't tell you.
   </p>
 </section>
@@ -1106,10 +1148,10 @@ COURSE.registerEn({
     or the KV cache is running out of VRAM.
   </p>
   <p>
-    <strong>How to control long-context costs in order of bang for your buck</strong>:
-    Sliding windows / local attention → KV cache quantization → MLA / low-rank compression → change architectures.
-    The first three require no retraining. The fourth usually means pretraining from scratch.
-    Start with the first three. You'll often find you can skip the fourth entirely.
+    <strong>How to control long-context costs in order of engineering effort</strong>:
+    KV cache quantization → sliding windows / local attention → MLA / low-rank KV compression → hybrid or linear/SSM backbones.
+    Only the first two avoid full retraining (and sliding windows work best when trained in); MLA and new sequence architectures require an architecture change and retraining or conversion.
+    Start with KV quantization and prefix caching before rewriting the backbone.
   </p>
   <p>
     <strong>Do a capability check before using a multimodal model</strong>:
@@ -1119,216 +1161,155 @@ COURSE.registerEn({
     This 150-question check is more reliable than any leaderboard because it tests <em>your</em> data distribution.
   </p>
   <p>
-    <strong>Spell out three things when reporting</strong>: context length, KV bytes per token,
+    <strong>Spell out three things when reporting</strong>: context length, KV bytes per token (summed across all layers),
     and whether you used prefix caching. Those determine whether long context gives you a real capability or just a bill.
   </p>
 </section>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>Use crossfade to decide when to switch architectures and when to use multimodality in future projects</h4>
+  <h4><span class="ic">◈</span>Worked decision: short-context ticket triage (1.5K tokens) vs. long-context codebase assistant (128K tokens)</h4>
   <p>
-    <strong>Measure sequence length first. It's the only input to this decision, and after this example you'll know how to choose.</strong> Say you sample audio at 22.05 kHz
-    and use a short-time Fourier transform with a 1024-point window and a 256-point hop. You get about \(22050/256 \approx 86\) frames per second.
-    At 100 BPM, 16 beats take \(16 \times 0.6 = 9.6\) seconds, or around 830 frames.
-    Leave 2.5 seconds of context on each side and you'll have about 1260 frames in all.
-    <em>Even halving the hop and doubling the beats gives just two or three thousand frames, two orders of magnitude away from the attention bottlenecks at 32K and 128K.</em>
+    <strong>Measure sequence length first — it is the main input to any architecture switch.</strong>
+    Suppose your team ships an internal pull-request and support-ticket classifier where each input averages \(T = 1{,}500\) tokens (a diff, an issue description, and a few policy rules).
   </p>
   <p>
-    Plug 1260 into both bills from section 1. Materializing the attention score matrix once (\(h=32\), fp16) takes
-    \(32 \times 1260^{2} \times 2 \approx 1.0\times10^{8}\) B, or around 100 MB.
-    KV takes \(1260 \times 128\ \text{KiB} \approx 157\) MiB per sequence,
-    or only about 5 GiB even with a batch size of 32.
-    <strong>Neither becomes a bottleneck.</strong> So tools for long sequences, such as SSMs, linear attention, sliding windows, and MLA,
-    <em>aren't worth bringing in for this main task</em>. You wouldn't use the savings, but you'd still pay for immature kernels and weaker exact recall.
+    Plug \(T = 1{,}500\) into both bills from Section 2 (using the 32-layer Llama-3-8B GQA reference at 128 KiB/token):
+    one layer's attention score matrix (\(h = 32\), fp16) takes \(32 \times 1500^{2} \times 2 = 1.44 \times 10^{8}\) B (~137 MiB / 144 MB),
+    and KV cache takes \(1500 \times 128\ \text{KiB} = 187.5\) MiB per sequence — just <strong>5.86 GiB even at batch size 32</strong>.
+    <strong>Neither Bill A nor Bill B is a bottleneck.</strong>
+    Switching to an SSM, linear attention, or custom MLA backbone here gives zero practical relief while surrendering FlashAttention maturity and exact token lookup.
+    Keep standard GQA + global attention, ship fast, and spend your effort on data quality and evaluation (Module 09).
   </p>
   <p>
-    <strong>Default choice</strong>: Use global attention with GQA, pad and mask within a batch, and get it working before optimizing.
-    <strong>The only sign that might make it worth reconsidering</strong> is a change in the task: streaming, continuous inference for a whole live set
-    (hundreds of thousands of frames), or serving many long sequences at once.
-    Then follow the order in section 8: KV quantization → sliding windows → hybrid → switch architectures. The first three don't need retraining, and the fourth usually does.
+    Now flip the workload: your team expands the product into a <strong>128K-token whole-repository assistant</strong> serving 4 concurrent sessions on one 24 GB GPU.
+    Suddenly Bill B explodes to 64 GiB in fp16 KV (Section 10), and KV traffic swamps weight reads by 18×.
+    <em>Now</em> the architecture ladder earns its keep: start with int8/int4 KV quantization and prefix caching; if concurrency or quality still hits the wall, move to a hybrid linear/SSM + periodic global attention stack (like Jamba, Nemotron-H, or Qwen3-Next) or an MLA-backed model (like DeepSeek-V3) that slashes KV per token without sacrificing exact identifier lookup.
   </p>
   <p>
-    <strong>Is multimodality worth it for a task like crossfade? Yes, if you use it for more than asking a VLM to look at images.</strong>
-    The most cost-effective way is to treat the spectrogram as an image and use a pretrained vision encoder (or audio encoder) as a feature extractor.
-    Add a small projection layer and regression head to output continuous values such as \(T^*\) and LUFS.
-    This is the three-part design from section 9 with a regression head in place of the language model.
-    That cuts the cost from tens of GB to a few MB and skips the language model serving stack.
-    If you later want an LLM to generate listening reports or labels, that's when you need a true three-part VLM.
-    Encode the spectrogram as visual tokens and feed them to a local 4-bit quantized assistant (see module 23 for the VRAM costs).
-  </p>
-  <p>
-    <strong>What to avoid</strong>: Pretraining an SSM for a regression task with 1260 frames,
-    or training a large multimodal model end to end just to make it "understand audio."
-    The first uses a long-sequence tool on a short sequence. The second spends tens of GB of VRAM on something a three-layer CNN can solve.
-    Start with the model ladder in module 09 and find the cheapest baseline.
-  </p>
-  <p>
-    <strong>In one sentence</strong>: For crossfade-style tasks, <em>keep the architecture</em> (sequences are only one or two thousand frames)
-    and <em>do use multimodality</em> with an encoder, projection layer, and small regression head in place of a full VLM.
-    The selection tables in sections 7 and 8 really come into play once the task expands to streaming or inference across a whole set.
+    <strong>Bottom line</strong>: on short 1K–8K sequences, mature dense GQA Transformers win on simplicity, kernels, and exact recall. Save SSMs, hybrids, and MLA for the regime where KV capacity or quadratic prefill actually breaks your hardware budget.
   </p>
 </section>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Which of the following is true about state space models?</p>
+  <p class="q">How do S4, Mamba-1, and Mamba-2 (SSD) progressively evolve state space models for language modeling?</p>
   <ul class="opts">
-    <li>The state size grows linearly with context</li>
-    <li data-ok>The state size is fixed, which hurts exact long-range recall. Mamba makes parameters depend on the input to recover content-dependent reasoning, at the cost of losing direct use of FFT convolution.</li>
-    <li>They don't need any training</li>
-    <li>They don't need positional encoding and can therefore extrapolate without limit</li>
+    <li>S4 stores an exact KV cache, Mamba-1 drops the cache for FFTs, and Mamba-2 replaces recurrence with full softmax</li>
+    <li>S4 uses quadratic attention, Mamba-1 adds sliding windows, and Mamba-2 compresses KV heads via low-rank projection</li>
+    <li data-ok>S4 uses fixed-kernel FFTs, Mamba-1 adds input-selective scans, and Mamba-2 unifies SSMs with Tensor-Core linear attention</li>
+    <li>S4 trains only on audio, Mamba-1 adds text tokenizers, and Mamba-2 removes hidden state decay so exact recall is lossless</li>
   </ul>
   <p class="why">
-    \(h_t \in \mathbb{R}^{N}\) is independent of sequence length. That's where both \(O(T)\) and the lossy compression come from.
-    The original S4's time-invariant parameters let you write the SSM as a convolution and parallelize it with an FFT.
-    For selectivity, Mamba makes \(B\), \(C\), and \(\Delta\) depend on the input. That makes the convolution kernel vary,
-    so it uses a hardware-aware parallel scan kernel.
+    S4's time-invariant parameters allow parallel FFT convolution during training, but cannot selectively filter inputs.
+    Mamba-1 makes \(B, C, \Delta\) input-dependent using a hardware-aware parallel scan in SRAM.
+    Mamba-2 restricts \(A_t = a_t I\) per head to prove State Space Duality (SSD) with masked linear attention, enabling fast chunkwise Tensor-Core matrix multiplications.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">What does MLA compress beyond what GQA compresses?</p>
+  <p class="q">In Mamba's selective ZOH update \(h_t = \exp(\Delta_t A) h_{t-1} + \bar{B}_t x_t\) (with diagonal \(A_{ii} \lt 0\)), what happens when the model pushes the step size \(\Delta_t\) close to \(0\) versus making \(\Delta_t\) very large?</p>
   <ul class="opts">
-    <li>It reduces the number of attention heads</li>
-    <li data-ok>It keeps the head count, projects each layer's K/V into a low-dimensional latent vector, and caches that vector plus a decoupled RoPE key</li>
-    <li>It replaces softmax with a kernel function</li>
-    <li>It puts the KV cache in CPU memory</li>
+    <li data-ok>Small \(\Delta_t\) preserves old state while blocking the new token; large \(\Delta_t\) erases old state and writes the new token</li>
+    <li>Small \(\Delta_t\) erases old state and writes the new token; large \(\Delta_t\) freezes old state and blocks the new token</li>
+    <li>Small \(\Delta_t\) doubles the state dimension \(N\); large \(\Delta_t\) shrinks \(N\) back to 1 to save inference SRAM</li>
+    <li>Both small and large \(\Delta_t\) leave \(\bar{A}_t = I\) unchanged, affecting only the output projection matrix \(C_t\)</li>
   </ul>
   <p class="why">
-    MQA/GQA save space by having several Q heads share KV heads. Their compression ratio tops out at \(h\).
-    MLA works on a different dimension with a low-rank projection.
-    Work it out by hand from DeepSeek-V2's public config. Cached elements per token drop from 40960 in the MHA baseline
-    to 576, and the paper reports a 93.3% KV cache reduction compared with DeepSeek 67B.
+    As \(\Delta_t \to 0\), \(\bar{A}_t = \exp(\Delta_t A) \to I\) and \(\bar{B}_t \approx \Delta_t B_t \to 0\), so \(h_t \approx h_{t-1}\) (ignoring noise/padding and keeping past memory).
+    As \(\Delta_t \to +\infty\) with \(A_{ii} \lt 0\), \(\bar{A}_t \to 0\) and \(\bar{B}_t \to -A^{-1}B_t\), clearing old memory so the state loads the new key token.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">What's the most likely issue with a model whose high scores come only from four-option multimodal benchmarks?</p>
+  <p class="q">A 32-layer model uses MLA with latent rank \(d_c = 256\) and decoupled RoPE dimension \(d_{\text{rope}} = 64\), stored in fp16 (2 bytes per element). How much KV cache does it use per token across all 32 layers?</p>
   <ul class="opts">
-    <li>It must have overfit the training set</li>
-    <li data-ok>You can guess on four-option questions (a 25% floor). High scores might come from language priors and answer distributions without showing that the model can reason. Test object presence and hallucination separately and run an open-ended evaluation.</li>
-    <li>Its encoder must be too small</li>
-    <li>It must be unable to process images</li>
+    <li>0.625 KiB/token</li>
+    <li>10 KiB/token</li>
+    <li>40 KiB/token</li>
+    <li data-ok>20 KiB/token</li>
   </ul>
   <p class="why">
-    Guessing on multiple-choice questions gives a 25% floor, and VLMs have strong language priors.
-    POPE found that objects mentioned often in instructions are the easiest to hallucinate.
-    So evaluate perception (presence, counting, OCR), multi-step reasoning, and open-ended generation separately.
-    One score can't capture all three.
+    Each layer caches \(d_c + d_{\text{rope}} = 256 + 64 = 320\) elements \(\times 2\text{ B} = 640\text{ B} = 0.625\text{ KiB/token/layer}\).
+    Multiplying across all \(L = 32\) layers gives \(32 \times 640\text{ B} = 20{,}480\text{ B} = 20\text{ KiB/token}\).
+    (0.625 KiB forgets to multiply by 32 layers; 10 KiB forgets the 2 bytes per fp16 element; 40 KiB double-counts K and V, which MLA stores inside one shared latent vector.)
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">One 24 GB card has to serve 4 concurrent sequences with 128K context. KV is fp16 at 128 KiB per token in the reference setup. Why is "GQA + fp16 KV" out right away?</p>
+  <p class="q">Why did frontier labs between 2024 and 2026 converge on hybrid stacks (and delta-rule updates like DeltaNet) instead of pure un-gated linear attention?</p>
   <ul class="opts">
-    <li>Because the weights don't fit</li>
-    <li data-ok>KV for the 4 sequences alone takes about 64 GiB, more than the entire card. Start by quantizing KV or limiting the window. Further weight optimization won't fix it.</li>
-    <li>Because there isn't enough compute for attention</li>
-    <li>Because fp16 KV isn't precise enough</li>
+    <li>Pure linear attention still scales as \(O(T^2)\) during decode and requires more VRAM than standard MHA</li>
+    <li data-ok>Additive states suffer key collisions and weak recall; delta-rule overwrites and periodic global layers restore lookup</li>
+    <li>Pure linear attention cannot run causally during autoregressive generation, forcing models to decode whole blocks at once</li>
+    <li>Pure linear attention requires a separate CLIP projection encoder before it can process standard BPE text tokens</li>
   </ul>
   <p class="why">
-    \(16\ \text{GiB} \times 4 = 64\) GiB, before you even count weights and activations.
-    In section 8, we first calculated the KV budget (36 KiB/token here) and then tested candidates against it.
-    In long contexts, KV traffic is more than ten times weight traffic, so quantizing just the weights won't solve it.
+    Un-gated additive state \(S_t = S_{t-1} + \phi(k_t)v_t^{\top}\) never erases old entries, so distinct keys collide inside the fixed-size matrix and exact long-range lookup degrades (the associative recall gap).
+    DeltaNet overwrites stale key-value bindings via error correction, and hybrid architectures (Jamba, Nemotron-H, MiniMax-01, Qwen3-Next) add periodic global softmax attention layers to recover verbatim recall cheaply.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">An MoE has 46.7B total parameters and activates 12.9B per token. Which statement is correct?</p>
+  <p class="q">How do Multi-Token Prediction (MTP) and Masked Diffusion Language Models (such as LLaDA and Mercury) each break past standard one-token-at-a-time autoregression?</p>
   <ul class="opts">
-    <li>Compute and VRAM both scale with 46.7B</li>
-    <li data-ok>Compute scales with 12.9B and VRAM with 46.7B. It won't fit on one 24 GB card. MoE uses VRAM to buy capacity.</li>
-    <li>Compute and VRAM both scale with 12.9B, so the added capacity is free</li>
-    <li>Activating more parameters reduces VRAM usage</li>
+    <li data-ok>MTP stays left-to-right with parallel speculative draft heads; masked diffusion unmasks blocks in any order</li>
+    <li>MTP unmasks whole blocks in reverse order; masked diffusion stays strictly left-to-right using a growing KV cache</li>
+    <li>Both MTP and masked diffusion drop all self-attention layers in favor of fixed-size state space recurrences</li>
+    <li>Both MTP and masked diffusion guarantee zero extra prefill compute regardless of block size or denoising step count</li>
   </ul>
   <p class="why">
-    All experts have to stay in VRAM, but each token only goes through the few experts it's routed to.
-    That's the trade-off that separates capacity from compute. You buy capacity with VRAM.
-    On a single card, use fewer, smaller experts (see 8.2). Raising the expansion factor pushes in the wrong direction.
+    MTP keeps autoregressive left-to-right generation while attaching \(n\) prediction heads to the shared backbone — improving planning during training and serving as zero-extra-model speculative drafts at inference (as in DeepSeek-V3).
+    Masked diffusion starts from masked tokens and iteratively unmasks multiple positions in parallel over a fixed number of denoising steps, sidestepping the reversal curse and unlocking very high block-decoding throughput.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 6</div>
-  <p class="q">When training a three-part multimodal model, you swap the input image for an all-zero image and validation loss barely moves. What's the most likely reason?</p>
+  <p class="q">A dense 10B backbone has \(N_{\text{attn+emb}} = 2.0\text{B}\) and \(N_{ffn} = 8.0\text{B}\). You convert it into an MoE with \(E = 6\) experts of half FFN size (\(4.0\text{B}\) each) and activate \(k = 2\) experts per token. What are \(N_{\text{total}}\) and \(N_{\text{active}}\)?</p>
   <ul class="opts">
-    <li>The learning rate is too low and you need to raise it</li>
-    <li data-ok>The language model isn't actually using the visual input. The projection layer hasn't aligned with it, and visual tokens barely affect predictions. Align with contrastive loss before instruction tuning.</li>
-    <li>The encoder has too many parameters</li>
-    <li>You need to turn off the KV cache</li>
+    <li>50.0B total / 18.0B active</li>
+    <li>24.0B total / 8.0B active</li>
+    <li>26.0B total / 26.0B active</li>
+    <li data-ok>26.0B total / 10.0B active</li>
   </ul>
   <p class="why">
-    An all-zero image is a cheap causal probe. If removing the visual input has no effect on the result, the model is using text priors alone.
-    This is about the order of sections 9.1 and 9.2. Align the projection layer with InfoNCE first, then do end-to-end instruction fine-tuning.
-    That's much more stable than trying to train all three parts at once from the start.
+    Plug into Section 10.2's equations: \(N_{\text{total}} = 2.0 + 6 \times 4.0 = 26.0\text{B}\) (determines VRAM footprint),
+    and \(N_{\text{active}} = 2.0 + 2 \times 4.0 = 10.0\text{B}\) (determines FLOPs per token, matching the original 10B dense model while adding 2.6× total capacity).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 7</div>
-  <p class="q">Take a task like crossfade. The model gets a spectrogram sequence of about 1260 frames (one transition with a little context) and predicts one continuous scalar. What's the default architecture choice?</p>
+  <p class="q">While debugging a three-part VLM, you replace every input image with an all-zero image and validation loss barely changes. What does that probe tell you, and which loss trains Stage 1 projection alignment?</p>
   <ul class="opts">
-    <li>Switch to an SSM or linear attention because linear complexity is cheaper</li>
-    <li data-ok>Keep global attention with GQA and get it working first. At 1260 frames, you're nowhere near the attention bottleneck. Switching only adds immature kernels and weaker exact recall.</li>
-    <li>Switch to a diffusion language model because it can generate in parallel</li>
-    <li>Use MLA or it won't fit</li>
+    <li>The vision encoder is too small; unfreeze it and train all three components jointly with InfoNCE contrastive loss</li>
+    <li>The KV cache is overflowing; enable sliding-window attention so visual tokens stop crowding out text tokens</li>
+    <li data-ok>The LLM is ignoring unaligned visual tokens; freeze encoder and LLM and train the projector with caption cross-entropy first</li>
+    <li>The model has reached optimal visual perception; zero-image invariance proves it will not hallucinate objects on POPE</li>
   </ul>
   <p class="why">
-    Long-sequence architectures solve problems at hundreds of thousands of tokens. At 1260 frames, KV is only on the order of a hundred MiB.
-    Data quality and the evaluation protocol are the bottlenecks here. Attention complexity comes much later.
-    The tables in sections 7 and 8 really come into play once the task grows to streaming and continuous inference across a whole set.
+    Replacing an image with zeros is a fast causal probe: if loss barely shifts, the language model is relying purely on text priors and ignoring the visual stream.
+    In LLaVA-style three-part VLMs, CLIP pretrains the vision encoder with InfoNCE beforehand, whereas Stage 1 freezes both encoder and LLM and trains the projection layer with autoregressive next-token cross-entropy on image-caption pairs before Stage 2 instruction tuning.
   </p>
 </div>
 
-<div class="acc" data-t="Deep dive: Why did hybrid architectures win? Exact retrieval and high-throughput paths" data-badge="Optional">
-  <div class="acc-body">
-    <p>Split sequence modeling needs into two types and a lot of the confusion goes away:</p>
-    <p>
-      <strong>(a) Accumulation</strong>: Topics, trends, counts, and what a piece of code does as a whole.
-      A fixed-capacity state can approximate this information. After reading a thousand tokens,
-      remembering what the passage is about is enough. You can forget the individual words.
-    </p>
-    <p>
-      <strong>(b) Lookup</strong>: Did an identifier appear 40K tokens ago, and what was its value?
-      This needs content-based lookup, which is what attention does.
-      A fixed-capacity state is at an unavoidable disadvantage because you need to keep an exact piece of the original text, beyond what a summary can provide.
-    </p>
-    <p>
-      Pure SSMs are good at (a) and weak at (b).
-      Pure attention is strongest at (b), but every layer pays \(O(T^2)\) in time and \(O(T)\) in cache.
-      A hybrid uses cheap operators to accumulate information in most layers
-      and adds a global attention layer every few layers for lookup.
-      Information can flow between layers, so several nearby cheap layers can use the result of one global lookup.
-      Jamba's interleaved Transformer and Mamba layers, with MoE in some of them, are a full example.
-      The paper reports strong results even at 256K context
-      (<a href="https://arxiv.org/abs/2403.19887" target="_blank" rel="noopener">arXiv:2403.19887</a>).
-    </p>
-    <p><strong>Two takeaways you can use:</strong></p>
-    <p>
-      <strong>① When you see a new architecture, ask whether it's for (a) or (b).</strong>
-      If anything claims to beat attention across tasks like exact long-document Q&A, code completion, and retrieval augmentation,
-      check whether it kept some kind of global path.
-      If there's no global path at all, the loss on (b) is still there. The benchmarks just haven't picked it up yet.
-    </p>
-    <p>
-      <strong>② The mix of layers is a real engineering hyperparameter.</strong>
-      Too few global layers and lookup suffers. Too many and the cost comes back.
-      Sweep the ratio on your own data distribution before settling on it. A value from a paper may fit a different task,
-      because the balance of (a) and (b) varies a lot:
-      long-document summarization leans toward (a), while codebase Q&A leans toward (b).
-    </p>
-    <p>
-      Here's another rule of thumb: <strong>Shrinking the KV cache while keeping attention itself is the lowest-risk path.</strong>
-      GQA, MLA, and KV quantization touch storage without changing what the model can express,
-      which makes them the easiest to add to existing serving stacks. That's why almost all open-source models since 2024
-      use GQA or MLA and keep attention in place.
-      <em>In engineering, the smallest change is often the easiest one to make work.</em>
-    </p>
-  </div>
+<div class="quiz">
+  <div class="qlabel">Self-test · 8</div>
+  <p class="q">A team builds a customer-ticket classifier with average input length \(T = 1{,}500\) tokens on a single 24 GB GPU. What is the strongest engineering default?</p>
+  <ul class="opts">
+    <li>Pretrain a pure SSM from scratch so inference throughput hits 5× even on 1,500-token sequences</li>
+    <li data-ok>Keep a mature dense GQA Transformer, because at 1.5K tokens neither prefill nor KV cache is a bottleneck</li>
+    <li>Convert the model to MLA as a zero-retraining inference toggle to save VRAM before measuring baseline latency</li>
+    <li>Switch to a masked diffusion LM immediately so the entire 1,500-token prompt is decoded in a single step</li>
+  </ul>
+  <p class="why">
+    At \(T = 1{,}500\), fp16 KV cache for a 32-layer GQA-8 model is only ~187.5 MiB per sequence (~5.9 GiB at batch 32), nowhere near the 128K bottleneck.
+    MLA is not a zero-retraining toggle, and switching to a custom SSM or diffusion stack at 1.5K tokens trades away FlashAttention kernel maturity and exact recall for savings you do not need.
+  </p>
 </div>
 `
 

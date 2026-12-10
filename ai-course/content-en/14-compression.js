@@ -10,16 +10,16 @@ COURSE.registerEn({
 
   body: String.raw`
 <p class="lead">
-  An 8B model takes 16 GB of fp16 weights; switch to 4-bit and on paper it takes just 4 GB (real storage formats never quite hit that number — see Section 7.1). Where did those middle 12 GB go?
-  Throwing half the weights away (pruning), writing each number in fewer bits (quantization), factoring a fat matrix into two skinny ones (low-rank),
-  or blending multiple fine-tuned checkpoints into one (merging) — these four routes <strong>are not compressing the same thing at all</strong>.
-  This module cleanly separates four ledgers — the parameter ledger, VRAM ledger, compute ledger, and latency ledger — and works each one out in full.
+  A 7.2B model takes <strong>14.5 GB</strong> in fp16; quantize its weights to 4-bit and it shrinks to <strong>3.85 GB</strong> — freeing over 10 GB of VRAM and speeding up single-user decode by roughly 3×.
+  Now try zeroing out 90% of its FFN weights with unstructured pruning on a standard GPU: on paper 90% of the parameters are gone, yet VRAM stays at 14.5 GB and generation speed barely moves.
+  That contrast is the whole point of this chapter: <strong>pruning, quantization, low-rank factorization, and model merging do not compress the same thing</strong>.
+  We separate four ledgers — parameters, VRAM, compute, and wall-clock latency — and work out each one by hand.
 </p>
 
 <h3>1. First, pin down which problem compression is solving</h3>
 <p>
-  Compression is not meant to make a model "look smarter" — it is meant to cut <strong>VRAM, latency, bandwidth, or serving cost</strong> while keeping quality acceptable.
-  If your model already fits in memory and runs fast enough, quantization and pruning only widen your debugging surface; measure your baseline first, then pick a tool.
+  Compression is not meant to make a model smarter — it is meant to cut <strong>VRAM, latency, bandwidth, or serving cost</strong> while keeping quality acceptable.
+  Before touching any tool, record your baseline and identify which bottleneck actually hurts:
 </p>
 <table class="tbl small">
   <thead><tr><th>Your bottleneck</th><th>Reach for first</th><th>Baseline to record first</th></tr></thead>
@@ -58,9 +58,7 @@ COURSE.registerEn({
 
 <h3>2. The big picture: Whether each of the six routes compresses VRAM, compute, or latency</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: earlier modules focused on scaling models up and training them faster.
-  <strong>What this section adds</strong>: going the opposite way — shrinking models down, starting by distinguishing VRAM vs. compute vs. latency.
-  <strong>How to read it</strong>: learn what each of the six routes actually compresses first; every later section unpacks one route in detail.
+  Six techniques get grouped under "compression," yet each shrinks a different resource and demands a different training budget. Putting them side by side makes the trade-offs immediately clear.
 </p>
 <p>
   Start by pulling the word "compression" apart. The six routes below get lumped together constantly, yet what they act on,
@@ -126,11 +124,19 @@ COURSE.registerEn({
 
 <h3>3. Pruning: Structured vs. unstructured, and why "sparse" so rarely means "faster"</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: you saw where pruning sits among the six compression routes — it cuts matrix density.
-  <strong>What this section adds</strong>: splitting pruning into unstructured vs. structured — two camps with totally different engineering fates.
-  <strong>How to read it</strong>: focus on why deleting weights doesn't automatically speed anything up; this is the single easiest trap in the chapter.
+  Pruning is where paper numbers and wall-clock speed collide head-on.
+  You can delete half of a network's individual weights using <span class="t" data-tterm="magnitude pruning" data-d="Sorting weights by absolute value |w| and zeroing out the smallest fraction; looks only at weights, ignoring input activations.">magnitude pruning</span> — creating <span class="t" data-tterm="unstructured vs. structured sparsity" data-d="Unstructured sparsity zeros arbitrary individual weights (invisible to standard GPU kernels), while structured sparsity removes regular blocks or 2:4 patterns that hardware can skip.">unstructured sparsity</span> — and watch GPU latency refuse to budge by even 1%.
 </p>
-<p>Pruning splits first by "what gets deleted," and the two resulting camps face completely different fates on real hardware.</p>
+
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Magnitude pruning</strong> sorts weights by absolute value \(|w|\) and zeros the smallest fraction without consulting input activations.</p>
+  <p><strong>Structured vs. unstructured sparsity</strong> contrasts hardware-skippable regular patterns (whole channels or 2:4 blocks) against scattered individual zeros that dense GPU kernels still read and multiply.</p>
+</section>
+
+<p>
+  Put simply, "what gets deleted" splits pruning into two camps with completely different fates on real silicon: deleting scattered weights makes a smaller count on paper, while deleting structured blocks actually shrinks the work your GPU executes.
+</p>
 <table class="tbl small">
   <thead><tr><th>Dimension</th><th>Unstructured pruning</th><th>Structured pruning</th></tr></thead>
   <tbody>
@@ -139,11 +145,11 @@ COURSE.registerEn({
     <tr><td>Storage</td><td><strong>Needs indices</strong> (CSR / bitmaps); can end up larger</td><td>Shrinks tensor dimensions directly, no index overhead</td></tr>
     <tr><td>Standard GPU speedup</td><td>Virtually none</td><td>Yes (Sparse Tensor Cores from NVIDIA Ampere onward, or smaller dense shapes)</td></tr>
     <tr><td>Accuracy at equal sparsity</td><td>Higher</td><td>Lower</td></tr>
-    <tr><td>Representative methods</td><td><span class="t" data-tterm="Magnitude pruning" data-d="Magnitude pruning: sort weights by absolute value and zero out the smallest fraction; looks only at weights, never at data.">Magnitude pruning</span>, Wanda, SparseGPT</td><td>Channel pruning, head pruning, 2:4 sparsity</td></tr>
+    <tr><td>Representative methods</td><td>Magnitude pruning, Wanda, SparseGPT</td><td>Channel pruning, head pruning, 2:4 sparsity</td></tr>
   </tbody>
 </table>
 
-<h4>2.1 Hardware reality: Why standard GPUs are blind to zeros</h4>
+<h4>3.1 Hardware reality: Why standard GPUs are blind to zeros</h4>
 <p>
   Standard GPU matrix-multiply kernels (like cuBLAS) assume operands are <strong>dense</strong>: they stream fixed-size tiles out of VRAM
   and feed Tensor Cores on a rigid clockwork schedule. Stick a zero inside that matrix and the kernel doesn't read one byte less or skip a single multiply-accumulate.
@@ -152,36 +158,32 @@ COURSE.registerEn({
 <p>
   Starting with the Ampere architecture, NVIDIA added <strong>fine-grained structured sparsity</strong>: on an A100 this takes the form of the
   <strong>2:4 pattern</strong> — out of every 4 contiguous weights, at least 2 must be zero. Sparse Tensor Cores multiply-accumulate only the nonzero entries,
-  doubling the math throughput of that GEMM path while halving the compressed weight footprint
-  (<a href="https://developer.nvidia.com/blog/exploiting-ampere-structured-sparsity-with-cusparselt/" target="_blank" rel="noopener">NVIDIA Technical Blog: Exploiting NVIDIA Ampere Structured Sparsity with cuSPARSELt</a>, 2020).
+  doubling the math throughput of that GEMM path while nearly halving the compressed weight footprint (44% smaller after packing tiny 2-bit index metadata; NVIDIA Technical Blog, 2020).
 </p>
 <p>
-  Read the wording carefully, though: it doubles <strong>that single GEMM path</strong>. That very same NVIDIA post reports measured per-layer speedups on BERT-Large of
+  Read the wording carefully, though: it doubles <strong>that single GEMM path</strong>. That very same NVIDIA report measures per-layer speedups on BERT-Large of
   <strong>1.3×–1.6×</strong>, not 2× — and notes explicitly that larger workloads benefit more.
-  <em>Hold onto that gap: 2× on paper, 1.3–1.6× in real kernels.</em>
+  <em>Hold onto that gap: 2× on paper, 1.3×–1.6× in real kernels.</em>
 </p>
 
-<h4>2.2 From magnitude pruning to Wanda: The scoring function is the whole game</h4>
+<h4>3.2 From magnitude pruning to Wanda: The scoring function is the whole game</h4>
 <p>
-  <span class="t" data-tterm="Magnitude pruning" data-d="Magnitude pruning: sort weights by absolute value and zero out the smallest fraction; looks only at weights, never at data.">Magnitude pruning</span>
-  fits in half a line: sort by \(|w|\) and drop the smallest entries. It looks strictly at weights and ignores activations —
+  Magnitude pruning fits in half a line: sort by \(|w|\) and drop the smallest entries. It looks strictly at weights and ignores activations —
   a surprisingly tough baseline on small vision/NLP models, yet one that degrades sharply on large LLMs.
 </p>
 <p>
-  <strong>Wanda</strong> (Sun, Liu, Bair &amp; Kolter, ICLR 2024) fixes this with one simple change to the score:
+  <span class="t" data-tterm="Wanda" data-d="One-shot LLM pruning method scoring each weight by |W_ij| times the L2 norm of input channel j's calibration activations, ranked per output row without retraining."><strong>Wanda</strong></span> (Sun, Liu, Bair &amp; Kolter, ICLR 2024, arXiv:2306.11695) fixes this with one simple change to the score:
   multiply each weight's magnitude by <em>the L2 norm of its corresponding input channel's activations</em>, and rank candidates <strong>per output row</strong>.
   Why? Because LLMs develop emergent outlier features — a tiny fraction of input channels carry huge activation norms,
   so severing weights attached to those channels hurts far worse than severing ordinary ones.
   Wanda needs zero retraining and zero Hessian inversions, yet cleanly beats magnitude pruning
-  and rivals heavy weight-update methods
-  (<a href="https://arxiv.org/abs/2306.11695" target="_blank" rel="noopener">A Simple and Effective Pruning Approach for Large Language Models</a>, arXiv:2306.11695).
+  and rivals heavy weight-update methods.
 </p>
 <p>
-  <strong>SparseGPT</strong> (Frantar &amp; Alistarh, ICML 2023) takes a complementary route: cast pruning as a <em>layer-wise sparse reconstruction problem</em>
+  <span class="t" data-tterm="SparseGPT" data-d="One-shot second-order pruning method that solves layer-wise sparse reconstruction via approximate inverse-Hessian updates to remaining weights."><strong>SparseGPT</strong></span> (Frantar &amp; Alistarh, ICML 2023, arXiv:2301.00774) takes a complementary route: cast pruning as a <em>layer-wise sparse reconstruction problem</em>
   solved in one shot with approximate second-order (inverse-Hessian) updates to the remaining weights. It showed for the first time that 175B-scale GPT models can be pruned to at least 50% sparsity <strong>without retraining</strong> at minimal accuracy loss —
   finishing OPT-175B or BLOOM-176B in under 4.5 hours, keeping perplexity impact negligible even at 60% unstructured sparsity,
-  generalizing cleanly to 2:4 and 4:8 semi-structured patterns, and stacking with weight quantization
-  (<a href="https://arxiv.org/abs/2301.00774" target="_blank" rel="noopener">SparseGPT: Massive Language Models Can be Accurately Pruned in One-Shot</a>, arXiv:2301.00774).
+  generalizing cleanly to 2:4 and 4:8 semi-structured patterns, and stacking with weight quantization.
 </p>
 
 <section class="blk blk-m">
@@ -215,7 +217,7 @@ COURSE.registerEn({
     <tr><td>50%</td><td>Noticeable drop</td><td>Near-lossless</td><td>SparseGPT reports minimal loss at "at least 50% sparsity"</td></tr>
     <tr><td>60%</td><td>Steep drop</td><td>Negligible perplexity bump</td><td>Practical one-shot frontier on OPT-175B / BLOOM-176B</td></tr>
     <tr><td>70 – 80%</td><td>Usually broken</td><td>Needs iterative updates or retraining</td><td>Quality degradation starts eating up any savings</td></tr>
-    <tr><td>90%+</td><td>Collapses</td><td>Works only on ultra-redundant fine-tuning deltas</td><td>See DARE in 6.3 — acts on task deltas, not base weights</td></tr>
+    <tr><td>90%+</td><td>Collapses</td><td>Works only on ultra-redundant fine-tuning deltas</td><td>See DARE in Section 8.3 — acts on task deltas, not base weights</td></tr>
   </tbody>
 </table>
 <p>
@@ -233,9 +235,7 @@ COURSE.registerEn({
 
 <h3>5. Mathematical core: Hand-calculating the four ledgers of pruning</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: you saw where pruning hits its accuracy knee.
-  <strong>What this section adds</strong>: working out all four pruning ledgers by hand — parameters, VRAM, compute, and real speedup.
-  <strong>How to read it</strong>: pay special attention to why going sparse can actually increase VRAM (sparse indices cost bytes too) — the most counterintuitive result in this module.
+  To see why 50% fewer weights does not mean 50% less VRAM or 2× speed, let's work through all four ledgers — parameters, storage bytes, FLOPs, and real latency — on a concrete 8B-class FFN block.
 </p>
 <p>
   Take a model with \(L = 32\), \(d = 4096\), and \(d_{ff} = 14336\) (Llama-3-8B scale; see Module 04).
@@ -252,7 +252,7 @@ COURSE.registerEn({
 
 <p><strong>Ledger 2: VRAM footprint.</strong> Four storage layouts give wildly different answers:</p>
 <table class="tbl small">
-  <thead><tr><th>Storage format</th><th>Bytes per stored entry</th><th>Footprint of 5.64B FFN weights</th><th>Takeaway</th></tr></thead>
+  <thead><tr><th>Storage format</th><th>Bytes per weight / stored entry</th><th>Footprint of 5.64B FFN weights</th><th>Takeaway</th></tr></thead>
   <tbody>
     <tr><td>Dense fp16</td><td>2</td><td>11.3 GB</td><td>Unpruned baseline</td></tr>
     <tr><td>Zero-masked dense tensor</td><td>2</td><td><strong>11.3 GB</strong></td><td>Most common beginner mistake: saves zero bytes of VRAM</td></tr>
@@ -271,7 +271,7 @@ COURSE.registerEn({
 and everything else (attention projections, etc.) takes the remaining \(1/3\). Ideally, cutting FFN work to \(r = 0.5\) gives:</p>
 \[ S_{\text{ideal}} = \frac{1}{\tfrac{2}{3}\cdot 0.5 + \tfrac{1}{3}} = \frac{1}{0.667} \approx 1.5 \]
 <p>
-  In reality, 2:4 Sparse Tensor Cores speed up those FFN GEMMs by \(k\), where measured \(k \approx 1.4\) (from the 1.3–1.6× range in Section 2.1):
+  In reality, 2:4 Sparse Tensor Cores speed up those FFN GEMMs by \(k\), where measured \(k \approx 1.4\) (from the 1.3×–1.6× range in Section 3.1):
 </p>
 \[ S_{\text{real}} = \frac{1}{\tfrac{2}{3}\cdot\tfrac{1}{1.4} + \tfrac{1}{3}} = \frac{1}{0.810} \approx 1.24 \]
 <p>
@@ -280,7 +280,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   at \(k = 1.4\), ~1.24; and at \(k = 1.6\), \(S_{\text{real}} = 1/(0.4167 + 0.3333) \approx 1.33\).
   So "1.3×–1.6× kernel speedup from 2:4 sparsity" translates end-to-end into roughly <strong>1.2×–1.3×</strong>,
   with the typical \(k \approx 1.3\)–\(1.4\) band landing around <strong>1.2×–1.25×</strong>.
-  Keep that conversion handy: whenever a paper quotes isolated kernel speedups without dividing through Amdahl's denominator, shave ~25–30% off before putting it in your architecture doc.
+  Keep that conversion handy: whenever a paper quotes isolated kernel speedups without dividing through Amdahl's denominator, cut the claimed <em>extra speedup gain</em> \((k - 1)\) by ~40%–45% (e.g., a +40% kernel win becomes ~+24% end-to-end) before putting it in your architecture doc.
 </p>
 <p>
   And if you use 90% <strong>unstructured</strong> sparsity on dense GPU kernels that don't skip zeros? Then
@@ -314,30 +314,27 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 
 <h3>6. QAT vs. PTQ: When you have to "quantize while training"</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: you worked through all four ledgers of pruning.
-  <strong>What this section adds</strong>: the single most important distinction inside quantization — quantizing during training vs. quantizing after training finishes.
-  <strong>How to read it</strong>: anchor on the decision rule (how tight your quality budget is and whether PTQ already holds up), and the two acronyms sort themselves out cleanly.
+  Unlike pruning, quantization shrinks actual stored bytes directly — and its sharpest workflow split comes down to timing.
+  You can snap finished weights onto an integer grid via <span class="t" data-tterm="Post-Training Quantization (PTQ)" data-d="Converting already-trained weights into low-bit integers using a small calibration batch, requiring minutes rather than a training loop.">Post-Training Quantization (PTQ)</span>, or simulate rounding noise during training via <span class="t" data-tterm="Quantization-Aware Training (QAT)" data-d="Inserting fake-quantization rounding during training while keeping floating-point master weights and routing gradients via a straight-through estimator.">Quantization-Aware Training (QAT)</span> using a <span class="t" data-tterm="straight-through estimator (STE)" data-d="Treating non-differentiable rounding/clamping as the identity function during backpropagation so gradients flow straight through.">straight-through estimator (STE)</span>.
 </p>
+
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>PTQ</strong> converts finished weights directly into low-bit integers using a tiny calibration batch, needing no retraining.</p>
+  <p><strong>QAT</strong> simulates rounding during training while keeping float master weights so the optimizer adapts to grid noise.</p>
+  <p><strong>Straight-through estimator (STE)</strong> passes gradients unchanged across non-differentiable rounding steps during QAT backpropagation.</p>
+</section>
+
 <p>
-  This is the sharpest conceptual split in quantization — and the pair of acronyms people mix up most often.
-</p>
-<p>
-  <strong>PTQ (Post-Training Quantization)</strong>: once training is completely done, use a small calibration batch to estimate per-group scales and zero-points,
-  then convert weights straight into low-bit integers. <strong>It immediately casts tensors into low-bit storage dtypes.</strong>
-</p>
-<p>
-  <strong>QAT (Quantization-Aware Training)</strong>: insert "fake quantization" nodes during training or fine-tuning —
-  the forward pass simulates rounding and clamping error, while the underlying master weights <strong>stay in floating point</strong>;
-  the backward pass routes gradients right through rounding via a <span class="t" data-tterm="Straight-through estimator" data-d="Straight-through estimator (STE): treats non-differentiable rounding/clamping as the identity function during backprop so gradients pass straight through.">straight-through estimator</span>.
-  Only after training finishes do weights convert into real low-bit integer ops
-  (<a href="https://docs.pytorch.org/ao/stable/workflows/qat.html" target="_blank" rel="noopener">PyTorch torchao: Quantization-Aware Training (QAT)</a>).
+  In plain words, PTQ is compressing a finished photograph after the shoot, while QAT is adjusting your lighting while watching a compressed preview monitor.
+  Because PTQ immediately casts tensors to low-bit dtypes in minutes, it is always your first move; QAT keeps float weights alive through a full training loop and only converts at the end (PyTorch torchao QAT workflow).
 </p>
 
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>The mathematical difference between real and fake quantization</h4>
   <p><strong>True quantization (used in PTQ &amp; final deployment)</strong> — compute integers and store low-bit dtypes:</p>
-  \[ q = \mathrm{clamp}\!\left(\mathrm{round}\!\left(\frac{x}{s}\right) + z,\ q_{\min},\ q_{\max}\right) \]
-  \[ x_{q} = s\,(q - z), \qquad x_q \ \text{stored as int8/int4} \]
+  \[ q = \mathrm{clamp}\!\left(\mathrm{round}\!\left(\frac{x}{s}\right) + z,\ q_{\min},\ q_{\max}\right), \qquad q \ \text{stored as int8/int4} \]
+  \[ x_{q} = s\,(q - z) \qquad (\text{dequantized float reconstruction}) \]
   <p><strong>Fake quantization (used during QAT training)</strong> — simulate grid error while keeping float tensors:</p>
   \[ \hat{x} = s\!\left(\mathrm{clamp}\!\left(\mathrm{round}\!\left(\frac{x}{s}\right) + z,\ q_{\min},\ q_{\max}\right) - z\right) \]
   <p>
@@ -371,9 +368,8 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   Modest numbers, super consistent lesson: <em>QAT claws back part of PTQ's accuracy drop — it is not magic, and it isn't free.</em>
 </p>
 <p>
-  <strong>A terminology trap you must avoid</strong>: QLoRA is NOT QAT.
-  QLoRA quantizes the base model to 4-bit, <strong>freezes</strong> it solid, and trains small floating-point LoRA adapters alongside it
-  (<a href="https://arxiv.org/abs/2305.14314" target="_blank" rel="noopener">QLoRA: Efficient Finetuning of Quantized LLMs</a>, arXiv:2305.14314).
+  <strong>A terminology trap you must avoid</strong>: <span class="t" data-tterm="QLoRA" data-d="Fine-tuning method that freezes a 4-bit NF4 base model and trains floating-point LoRA adapters alongside it; distinct from QAT because base weights stay frozen.">QLoRA</span> is NOT QAT.
+  QLoRA (Dettmers et al., NeurIPS 2023, arXiv:2305.14314) quantizes the base model to 4-bit, <strong>freezes</strong> it solid, and trains small floating-point LoRA adapters alongside it.
   It optimizes adapter weights rather than adapting base weights to quantization grid noise; at serving time the base stays 4-bit while LoRA weights stay 16-bit (unless merged and re-quantized).
 </p>
 <p>
@@ -382,10 +378,31 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   Following that order saves huge amounts of GPU time.
 </p>
 
-<h3>7. 5 Charles's scratch-paper workbench: From OBS and GPTQ second-order compensation to AWQ activation-aware scaling</h3>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild: the Llama-3 8B 4-bit quantization shock (2024)</h4>
+  <p>
+    For two years, community lore held that 4-bit PTQ was "basically lossless."
+    Then Meta released <strong>Llama-3 8B (2024)</strong> — heavily overtrained on <strong>15 trillion tokens</strong>, far beyond the classic Chinchilla token-to-parameter ratio — and practitioners got an unwelcome shock: naive 4-bit PTQ degraded Llama-3 8B noticeably <em>more</em> than older, less-trained 7B models like Llama-2.
+    Follow-up scaling studies soon pinpointed the mechanism: squeezing 15T tokens of knowledge into just 8B weights strips away parameter redundancy and drives up <strong>token-per-parameter density</strong>, leaving far less slack to absorb rounding noise.
+    The more heavily overtrained a compact model is, the more sensitive it becomes to sloppy quantization — making careful calibration, smaller group sizes, or QAT much more valuable on modern small models.
+    By 2025–2026, long chain-of-thought reasoning models (such as Qwen3 and DeepSeek-R1 distillates) sharpened the same lesson: even when broad WikiText perplexity barely moves, tiny per-step rounding errors shrink top-token logit margins and compound across multi-thousand-token reasoning chains and strict tool-call schemas (see Module 08 Section 6).
+  </p>
+</section>
+
+<h3>7. Worked scratchpad: GPTQ second-order compensation, AWQ channel scaling, and low-rank factorization</h3>
 <p>
-  Math scratchpad: in industrial LLM quantization, naive Round-to-Nearest lets rounding errors pile up across thousands of columns, eroding reasoning fast at low bit-widths.
-  Keeping 4-bit (and lower) models sharp comes down to two clean geometric ideas: <strong>second-order loss curvature compensation</strong> and <strong>outlier activation channel protection</strong>.
+  Naive round-to-nearest lets tiny rounding errors pile up across thousands of columns until 4-bit reasoning falls apart.
+  Two modern PTQ workhorses stop that erosion from opposite angles: <span class="t" data-tterm="GPTQ" data-d="A one-shot PTQ method that uses inverse-Hessian cross-channel correlations so unquantized weights shift to cancel earlier columns' rounding errors.">GPTQ</span> (Frantar et al., ICLR 2023, arXiv:2210.17323) adjusts unquantized neighbor weights using second-order curvature, while <span class="t" data-tterm="AWQ (Activation-aware Weight Quantization)" data-d="A lightweight PTQ method that scales up weights tied to high-magnitude outlier activation channels before rounding, protecting them with zero runtime overhead.">AWQ (Activation-aware Weight Quantization)</span> (Lin et al., MLSys 2024, arXiv:2306.00978) shields the ~1% of outlier activation channels before rounding.
+</p>
+
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>GPTQ</strong> uses layer-wise inverse-Hessian correlations to nudge unquantized weights so they cancel the rounding error of already-quantized columns.</p>
+  <p><strong>AWQ</strong> multiplies weights on high-magnitude outlier input channels by a protective scale before rounding, folding the inverse scale into LayerNorm at zero runtime cost.</p>
+</section>
+
+<p>
+  Put simply, GPTQ fixes rounding errors <em>after</em> they happen by asking neighboring weights to compensate, whereas AWQ prevents the worst errors <em>before</em> they happen by giving loud outlier channels finer resolution. Let us work through both on scratch paper.
 </p>
 
 <section class="blk blk-m">
@@ -397,14 +414,14 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   <ul>
     <li>
       <strong>Symmetric quantization:</strong>
-      Locks the zero-point at \(z = 0\) and clips symmetrically to \(w_{\text{abs}} = \max(|w|)\). Scale and integer quantization follow:
+      Locks the zero-point at \(z = 0\) and clips symmetrically to \(w_{\text{abs}} = \max(|w|)\) (using the centered range \([-(2^{b-1}-1), 2^{b-1}-1]\), which drops two's complement's extra negative code \(-2^{b-1}\) so zero stays exact). Scale and integer quantization follow:
       \[ s = \frac{w_{\text{abs}}}{2^{b-1} - 1}, \qquad q = \mathrm{clip}\!\left(\left\lfloor \frac{w}{s} \right\rceil, -(2^{b-1} - 1), 2^{b-1} - 1\right) \]
       Dequantized reconstruction is simply \(\hat{w} = s \cdot q\). Hardware loves this because skipping nonzero zero-point shifts speeds up inner-loop GEMMs.
     </li>
     <li>
       <strong>Asymmetric quantization:</strong>
-      Adds a zero-point offset \(z \in \mathbb{R}\) (stored as int/float) so the grid spans skewed intervals tightly without wasting codes:
-      \[ s = \frac{w_{\max} - w_{\min}}{2^b - 1}, \qquad z = \left\lfloor -\frac{w_{\min}}{s} \right\rceil \]
+      Adds an unsigned integer zero-point \(z \in \{0, \dots, 2^b - 1\}\) (for \(w_{\min} \le 0 \le w_{\max}\); alternatively, some formats store the float floor \(w_{\min}\) directly as \(\hat{w} = s q + w_{\min}\)) so the grid spans skewed intervals tightly without wasting codes:
+      \[ s = \frac{w_{\max} - w_{\min}}{2^b - 1}, \qquad z = \mathrm{clip}\!\left(\left\lfloor -\frac{w_{\min}}{s} \right\rceil, 0, 2^b - 1\right) \]
       \[ q = \mathrm{clip}\!\left(\left\lfloor \frac{w}{s} \right\rceil + z, 0, 2^b - 1\right), \qquad \hat{w} = s(q - z) \]
     </li>
   </ul>
@@ -418,14 +435,14 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   </p>
   \[ \Delta \mathcal{L} = \mathcal{L}(w^* + \Delta w) - \mathcal{L}(w^*) = g^{\top} \Delta w + \frac{1}{2} \Delta w^{\top} H \Delta w + \mathcal{O}(\|\Delta w\|^3) \approx \frac{1}{2} \Delta w^{\top} H \Delta w \]
   <p>
-    where \(H = \nabla^2 \mathcal{L}(w^*) \in \mathbb{R}^{d \times d}\) is the symmetric positive-semidefinite Hessian.
+    where \(H = \nabla^2 \mathcal{L}(w^*) \in \mathbb{R}^{d \times d}\) is the symmetric <strong>positive-semidefinite</strong> Hessian (meaning \(\Delta w^{\top} H \Delta w \ge 0\) for every shift \(\Delta w\): the loss bowl curves upward or stays flat in every direction).
     In modern layer-wise LLM compression (SparseGPT / GPTQ), the objective is the squared layer-output reconstruction error \(\mathcal{L} = \|X w - X \hat{w}\|_2^2\) over calibration inputs.
-    Expanding that quadratic gives a super clean Hessian:
+    Expanding that quadratic gives a super clean Hessian (with small diagonal dampening \(H \leftarrow H + \lambda_{\text{damp}} I\), typically \(0.01 \cdot \overline{\mathrm{diag}(H)}\), added before Cholesky inversion to keep \(H\) invertible on finite calibration sets):
   </p>
   \[ H = 2 X^{\top} X \]
   <p>
     where \(X \in \mathbb{R}^{m \times d}\) stacks the calibration token activations entering this linear layer.
-    Therefore, inside \(H\), the \(i\)-th diagonal entry \(H_{ii} = 2 \sum_{k=1}^m X_{ki}^2\) is strictly proportional to the L2 energy of input channel \(i\), while off-diagonal covariance \(H_{ij}\) captures linear correlation across input feature channels.
+    Therefore, inside \(H\), diagonal entry \(i\) (\(H_{ii} = 2 \sum_{k=1}^m X_{ki}^2\)) is strictly proportional to the L2 energy of input channel \(i\), while off-diagonal covariance \(H_{ij}\) captures linear correlation across input feature channels.
   </p>
   <p>
     <strong>Prerequisite 3 (Classic Optimal Brain Surgeon, OBS):</strong>
@@ -436,13 +453,13 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 <div class="acc" data-t="Deep dive: GPTQ closed-form second-order compensation (from OBS to column-by-column quantization)" data-badge="Advanced">
   <div class="acc-body">
     <p>
-      <strong>Using a project like crossfade as an example: you don't need to memorize this proof right now, only its practical rule.</strong>
+      <strong>Practical shortcut: you do not need to memorize this proof on a first pass — just remember its core rule.</strong>
       The whole rule fits in one sentence: GPTQ uses cross-channel input correlations (off-diagonal Hessian entries) so remaining unquantized weights absorb error made on already-quantized weights —
       meaning your calibration batch must match real deployment inputs; calibrating a domain-specific model on generic web text is malpractice.
-      Serving angle: 4-bit GPTQ shrinks 7B weights from ~14.5 GB to ~3.85 GB (Section 7's table), fits on a modest single GPU,
-      and boosts or preserves decode tok/s (since decode is bandwidth-bound; see Section 4); the price is a one-time calibration &amp; layer-wise Cholesky/inverse pass (minutes to an hour)
+      Serving angle: 4-bit GPTQ shrinks 7B weights from ~14.5 GB to ~3.85 GB (Section 9.1's table), fits on a modest single GPU,
+      and boosts or preserves decode tok/s (since decode is bandwidth-bound; see Section 5); the price is a one-time calibration &amp; layer-wise Cholesky factorization pass (a fast triangular factorization of \(H^{-1}\) that avoids re-inverting the matrix at every column; minutes to an hour)
       plus a few points of potential tail-distribution drift. Skip it whenever the fp16 model already fits comfortably and meets latency targets.
-      On a first read, feel free to jump straight to the 2×2 worked numbers below or Section C's AWQ example.
+      On a first read, feel free to jump straight to the 2×2 worked numbers below or Workbench C's AWQ example.
     </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Workbench B: Closed-form GPTQ second-order derivation &amp; 2×2 Hessian hand calculation</h4>
@@ -453,10 +470,8 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   </p>
   \[ \Delta w = - \frac{w_q - \mathrm{quant}(w_q)}{[H^{-1}]_{qq}} \cdot [H^{-1}]_{:, q} \]
   <p>
-    <strong>Algebraic proof (Lagrange multiplier derivation on scratch paper):</strong>
-  </p>
-  <p>
-    Write the constrained Lagrangian with scalar multiplier \(\lambda \in \mathbb{R}\):
+    <strong>Algebraic proof (constrained optimization with a Lagrange multiplier):</strong>
+    Geometrically, at the constrained minimum, the objective's gradient must point straight into the constraint wall, so we introduce a scalar multiplier \(\lambda \in \mathbb{R}\) and set the combined gradient to zero:
   </p>
   \[ \mathcal{L}(\Delta w, \lambda) = \frac{1}{2} \Delta w^{\top} H \Delta w + \lambda \left(\mathbf{e}_q^{\top} \Delta w - (\mathrm{quant}(w_q) - w_q)\right) \]
   <p>
@@ -483,9 +498,6 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
     <strong>Tiny 2×2 hand calculation: Watching unquantized weights absorb rounding error</strong>
   </p>
   <p>
-    Let's plug tiny concrete numbers onto scratch paper and watch step by step how an unquantized weight compensates for a quantized neighbor.
-  </p>
-  <p>
     Suppose a layer has two input channels with weight vector \(w = [w_1, w_2]^{\top} = [1.6, 1.0]^{\top}\),
     and calibration activations give Hessian:
   </p>
@@ -495,7 +507,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   </p>
   <p>
     <strong>Step 1: Invert the Hessian \(H^{-1}\).</strong>
-    The determinant is \(\det(H) = 2 \times 2 - 1 \times 1 = 3\), so the 2×2 adjugate inverse gives:
+    The determinant is \(\det(H) = 2 \times 2 - 1 \times 1 = 3\). Using the standard 2×2 inverse rule (swap the diagonal, negate the off-diagonals, divide by the determinant):
   </p>
   \[ H^{-1} = \frac{1}{3} \begin{bmatrix} 2 & -1 \\ -1 & 2 \end{bmatrix} = \begin{bmatrix} 2/3 & -1/3 \\ -1/3 & 2/3 \end{bmatrix} \]
   <p>
@@ -517,8 +529,11 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   \[ w_{\text{new}} = w + \Delta w = \begin{bmatrix} 1.6 \\ 1.0 \end{bmatrix} + \begin{bmatrix} 0.4 \\ -0.2 \end{bmatrix} = \begin{bmatrix} 2.0 \\ 0.8 \end{bmatrix} \]
   <ul>
     <li>On quantized coordinate \(w_1\): \(1.6 + 0.4 = 2.0\), landing squarely on the target integer grid point;</li>
-    <li>On remaining unquantized coordinate \(w_2\): because \([H^{-1}]_{21} = -1/3 < 0\), \(w_2\) automatically shifts down from \(1.0\) to \(0.8\), offsetting the upward rounding overshoot of \(w_1\).</li>
+    <li>On remaining unquantized coordinate \(w_2\): because \([H^{-1}]_{21} = -1/3 \lt 0\), \(w_2\) automatically shifts down from \(1.0\) to \(0.8\), offsetting the upward rounding overshoot of \(w_1\).</li>
   </ul>
+  <p>
+    <strong>Verify the error drop:</strong> rounding \(w_1\) naively (\(\Delta w = [0.4, 0]^{\top}\)) incurs quadratic loss \(\frac{1}{2}(0.4)^2(2) = \mathbf{0.16}\). With OBS/GPTQ compensation (\(\Delta w = [0.4, -0.2]^{\top}\)), the loss drops 25% to \(\frac{1}{2}\frac{(-0.4)^2}{2/3} = \mathbf{0.12}\). (Across thousands of columns, real GPTQ sweeps in fixed column order using the Cholesky factor of \(H^{-1}\), updating only the <em>remaining unquantized</em> columns so already-quantized weights stay locked on the grid.)
+  </p>
   <p>
     <strong>Sanity check: what if \(H\) were purely diagonal (zero cross-channel correlation)?</strong>
     If \(H = \mathrm{diag}(2, 2)\), then \(H^{-1} = \mathrm{diag}(1/2, 1/2)\), so \([H^{-1}]_{:, 1} = [1/2, 0]^{\top}\) and the adjustment to unquantized coordinates is identically 0.
@@ -532,13 +547,13 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   <h4><span class="ic">∑</span>Workbench C: Hand-calculating AWQ activation-aware channel protection</h4>
   <p>
     GPTQ relies on iterative inverse-Hessian updates, which takes substantial compute across billions of parameters and can overfit tiny calibration sets if care isn't taken.
-    AWQ (Activation-aware Weight Quantization, Lin et al., 2023) flips the problem around and lands on a super lightweight insight:
+    AWQ (Activation-aware Weight Quantization; Lin et al., MLSys 2024, arXiv:2306.00978) flips the problem around and lands on a super lightweight insight:
     <strong>a weight's true importance is governed not by its own magnitude, but by the magnitude of the input activation channel it multiplies.</strong>
   </p>
   <p>
     <strong>Core trick (equivalent per-channel rescaling):</strong>
-    Consider a linear layer \(Y = X W\) with \(X \in \mathbb{R}^{B \times d_{\text{in}}}\) and \(W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}\).
-    Insert an invertible positive diagonal scaling matrix \(S = \mathrm{diag}(s_1, s_2, \dots, s_{d_{\text{in}}})\) (where each \(s_i > 0\) is the protective scale factor for its input channel):
+    Consider a linear layer \(Y = X W\) with \(X \in \mathbb{R}^{B \times d_{\text{in}}}\) and \(W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}\) (here \(i\) indexes input channels and \(s_i \gt 0\) is a protective channel scale, distinct from quantization step size \(\Delta_{\text{grid}}\)).
+    Insert an invertible positive diagonal scaling matrix \(S = \mathrm{diag}(s_1, s_2, \dots, s_{d_{\text{in}}})\):
   </p>
   \[ Y = X W = (X S^{-1}) (S W) = \tilde{X} \tilde{W} \]
   <p>
@@ -547,10 +562,15 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   </p>
   \[ \hat{W} = S^{-1} \cdot \mathrm{quant}(S W) \]
   <p>
-    Suppose the quantization grid step is \(\Delta_{\text{grid}}\). Because the weights were scaled up by \(s_i\) before rounding, the discrete rounding error in scaled space is still bounded by \(\frac{1}{2}\Delta_{\text{grid}}\).
-    Dividing back by \(S^{-1}\) shrinks the effective weight truncation error acting on the original input to \(\frac{1}{s_i}\) of its unscaled size:
+    Suppose channel \(i\) sits inside a larger weight group whose quantization step size \(\Delta_{\text{grid}}\) is set by other larger entries in the group. Scaling \(W_{ij}\) up by \(s_i\) before rounding leaves its scaled rounding error bounded by \(\frac{1}{2}\Delta_{\text{grid}}\); multiplying back by \(S^{-1}\) (dividing by \(s_i\)) shrinks its effective truncation error by \(1/s_i\):
   </p>
   \[ |\hat{W}_{ij} - W_{ij}| \le \frac{\Delta_{\text{grid}}}{2 s_i} \]
+  <p>
+    <strong>Why you cannot just set \(s_i = 1{,}000\) (the group-scale tradeoff):</strong>
+    in real fixed-bit group quantization (e.g., 4-bit, group = 128), the group step size is \(\Delta'_{\text{grid}} = \max(|\tilde{W}_{\text{group}}|)/(2^{b-1}-1)\).
+    Once \(s_i\) pushes channel \(i\)'s scaled weights past the group's old maximum, \(\Delta'_{\text{grid}}\) starts growing — which cuts into the gain on channel \(i\) while inflating rounding error by \(\Delta'_{\text{grid}}/\Delta_{\text{grid}}\) on all non-outlier channels in that group.
+    AWQ resolves that balance cleanly by setting \(s_i = (\overline{|X_i|})^{\alpha}\) (mean activation magnitude raised to \(\alpha \in [0, 1]\)) and running a fast 1D grid search over \(\alpha\) to minimize layer output error.
+  </p>
   <p>
     <strong>Worked toy numbers: Why outlier channels are so critical to protect</strong>
   </p>
@@ -558,7 +578,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
     Let's simulate a classic LLM activation profile on scratch paper: one extreme outlier channel next to an ordinary channel.
   </p>
   <p>
-    Take a single 2-channel input vector \(x = [x_1, x_2] = [100.0, 1.0]\) (channel 1 fires at 100, channel 2 at 1),
+    Take a single 2-channel slice inside a larger group whose quantization step is fixed at \(\Delta_{\text{grid}} = 1\) (because other weights in the group already exceed \(5.0\)): input \(x = [x_1, x_2] = [100.0, 1.0]\) (channel 1 fires at 100, channel 2 at 1),
     paired with float weights \(w = [w_1, w_2]^{\top} = [1.24, 1.24]^{\top}\).
     The exact fp16 dot product is:
   </p>
@@ -603,88 +623,123 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   \[ |\hat{y}_{\text{awq}} - y| = |126.0 - 125.24| = 0.76 \]
   <p>
     Error dropped from <strong>24.24 down to 0.76</strong> — a 97% reduction.
-    Best of all, at serving time the inverse scale \(S^{-1}\) folds directly into the preceding LayerNorm / RMSNorm affine weights (weight folding),
+    Best of all, at serving time the inverse scale \(S^{-1}\) folds cleanly into the preceding LayerNorm / RMSNorm or linear layer weights (e.g., <code>up_proj → down_proj</code> or <code>v_proj → o_proj</code>, though not across non-homogeneous activations like SiLU),
     adding <strong>zero extra floating-point runtime overhead</strong>.
   </p>
 </section>
 
-<h3>8. Model merging &amp; MoE upcycling: Treating weights as algebraic objects</h3>
-<p class="bridge">
-  <strong>From the previous section</strong>: every route up to now subtracted things — dropping weights, cutting bits, lowering rank.
-  <strong>What this section adds</strong>: going the other way — adding and averaging multiple models' weight tensors directly.
-  <strong>How to read it</strong>: just picture fine-tuned weights as vectors you can add and subtract; flip back for TIES and DARE specifics whenever you actually run a merge.
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>From W4A16 to W8A8 &amp; W4A4: SmoothQuant and Hadamard rotations</h4>
+  <p>
+    AWQ leaves activations in fp16 (<strong>W4A16</strong>). When you also quantize activations to int8 for faster compute-bound prefill (<strong>W8A8</strong>), <span class="t" data-tterm="SmoothQuant" data-d="W8A8 quantization trick that divides activations and multiplies weights by a per-channel scale s_i, migrating activation outlier spikes onto smoother weights."><strong>SmoothQuant</strong></span> (Xiao et al., ICML 2023, arXiv:2211.10438) uses the exact same \(Y = (X S^{-1})(S W)\) identity to migrate outlier difficulty from activations onto smoother weights:
+  </p>
+  \[ s_i = \frac{\max(|X_{:,i}|)^{\alpha}}{\max(|W_{i,:}|)^{1-\alpha}} \qquad (\text{typically }\alpha = 0.5) \]
+  <p>
+    Plug Workbench C's outlier channel (\(x_1 = 100.0,\; w_1 = 1.24\)) into \(\alpha = 0.5\): \(s_1 = \sqrt{100.0 / 1.24} \approx 8.98\), bringing both operands onto the exact same balanced magnitude \(\sqrt{100.0 \times 1.24} \approx \mathbf{11.14}\) so neither side crushes its 8-bit grid.
+  </p>
+  <p>
+    Pushing further to <strong>W4A4</strong> or 4-bit KV caches breaks pure diagonal scaling because extreme outlier channels still exist. Modern methods — <strong>QuIP#</strong>, <span class="t" data-tterm="QuaRot / SpinQuant" data-d="Rotation-based quantization methods that apply fast orthogonal Hadamard or learned rotations Q so XW = (XQ)(Q^T W), spreading outlier spikes evenly across channels for W4A4."><strong>QuaRot</strong></span> (NeurIPS 2024, arXiv:2404.00456), and <strong>SpinQuant</strong> (ICLR 2025, arXiv:2405.16406) — insert fast orthogonal <strong>Hadamard rotations</strong> \(Q\) (\(Q^{\top} Q = I\), running in \(O(d \log d)\) time) so \(X W = (X Q)(Q^{\top} W)\), smearing giant single-channel spikes evenly across all \(d\) channels before 4-bit rounding (skip rotation overhead whenever W4A16 or FP8 already fits).
+  </p>
+</section>
+
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild: DeepSeek-R1 "1.58-bit" GGUF vs. native ternary BitNet b1.58 (2024–2025)</h4>
+  <p>
+    Not every layer in a giant model tolerates low precision equally — a lesson proven dramatically in early 2025 when engineers tried to fit the 671B-parameter <strong>DeepSeek-R1</strong> onto a single high-RAM workstation.
+    Crushing every weight matrix uniformly down to 2 bits turned the 671B flagship into repetitive mush.
+    <strong>Unsloth's dynamic GGUF quantization ("1.58-bit" average, shrinking its ~720 GB native FP8 checkpoint down to ~131–158 GB)</strong> cracked the problem with selective mixed-precision triage: keeping fragile attention projections, embeddings, MoE router gates, and always-on shared experts at 4–6+ bits while compressing routed MoE FFN matrices to 1.5–2 bits (using <code>llama.cpp</code>'s <strong>GGUF K-quants</strong> — 256-weight super-blocks — guided by an activation-weighted <strong><code>imatrix</code></strong> calibration file).
+  </p>
+  <p>
+    Do not confuse that post-training mixed-bit average with native <span class="t" data-tterm="BitNet b1.58" data-d="Native ternary LLM architecture trained from scratch with weights constrained to {-1, 0, +1} (log2(3) ≈ 1.585 bits/weight), replacing matrix multiplies with additions."><strong>BitNet b1.58</strong></span> (Ma et al., 2024; Microsoft's native <strong>BitNet b1.58 2B4T</strong>, 2025, arXiv:2504.12285), which trains weights <em>from scratch</em> on the ternary set \(\{-1, 0, +1\}\) (\(\log_2 3 \approx 1.585\) bits/weight) so matrix multiplies collapse into additions on custom CPU/NPU kernels.
+  </p>
+</section>
+
+<h4>7.1 Low-rank factorization: Compressing weight rank via truncated SVD</h4>
+<p>
+  Quantization shrinks <em>bits per weight</em>; pruning removes <em>individual weights</em>; <strong>low-rank factorization</strong> shrinks a weight matrix's <em>algebraic rank</em>.
+  Using truncated Singular Value Decomposition (SVD), a dense matrix \(W \in \mathbb{R}^{m \times n}\) is approximated as the product of two skinny matrices:
+</p>
+\[ W \approx U_r \Sigma_r V_r^{\top} = B A, \qquad B \in \mathbb{R}^{m \times r},\; A \in \mathbb{R}^{r \times n} \]
+<p>
+  <strong>Parameter and FLOP break-even:</strong> storing \(B\) and \(A\) takes \(r(m + n)\) numbers instead of \(mn\), so factorization compresses storage and GEMM compute whenever
+  \[ r \lt \frac{mn}{m + n} \]
+  For a square \(4{,}096 \times 4{,}096\) projection, break-even sits at \(r = 2{,}048\); keeping rank \(r = 1{,}024\) cuts both weight bytes and matrix-multiply FLOPs in half on completely standard dense GPU kernels (no special sparse hardware needed).
 </p>
 <p>
-  Sections 1–5 were all about shrinking a single checkpoint. This section flips the script: <strong>packing capabilities from multiple models into a single set of weights at zero extra inference cost</strong>.
-  Everything rests on one bold premise: linear arithmetic in weight space actually preserves function.
-</p>
-<p>
-  For MoE architecture, routing, and expert parallelism themselves, see <a href="#m12-moe">Module 12 (MoE)</a>;
-  here we cover only the weight-space upcycling recipe that turns a dense checkpoint into an MoE, plus how these methods interact with quantization.
+  <strong>Why naive weight SVD still underperforms 4-bit PTQ on LLMs:</strong>
+  plain SVD minimizes \(\|W - BA\|_F\) without looking at input activations, so it often drops small singular directions that get multiplied by giant outlier activation channels.
+  Modern variants like <strong>ASVD</strong> and <strong>SVD-LLM</strong> weight the decomposition by calibration activation norms (the same insight behind Wanda and AWQ) before truncating — and notice how this differs from <strong>LoRA</strong> (Module 07): LoRA keeps the full pretrained matrix \(W\) frozen and factorizes only the tiny fine-tuning <em>update</em> \(\Delta W\), whereas low-rank compression factorizes \(W\) itself.
 </p>
 
-<h4>6.1 Weight averaging and "model soups"</h4>
+<h3>8. Model merging &amp; MoE upcycling: Treating weights as algebraic objects</h3>
+<p class="bridge">
+  Every technique so far removed something — weights, bits, or rank. Model merging flips the script: combining multiple fine-tuned checkpoints from the same base into one set of weights at zero extra inference cost.
+  Three algebraic tools anchor this space: averaging runs into a <span class="t" data-tterm="model soup" data-d="Averaging the weights of multiple fine-tuned runs started from the same pretrained checkpoint to match single-model cost while approaching ensemble quality.">model soup</span>, adding or subtracting a <span class="t" data-tterm="task vector" data-d="Fine-tuned weights minus base pretrained weights (θ_t − θ_pre), pointing in weight space along the direction that improves a specific task.">task vector</span>, and cloning a dense FFN into sparse experts via <span class="t" data-tterm="upcycling" data-d="Initializing a Mixture-of-Experts model by cloning FFN weights from an already-trained dense checkpoint, salvaging sunk pretraining compute.">upcycling</span>.
+</p>
+
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Model soup</strong> averages the weights of multiple fine-tunes from the same base checkpoint, gaining ensemble-like robustness at 1× serving cost.</p>
+  <p><strong>Task vector</strong> is the delta \(\tau_t = \theta_t - \theta_{\text{pre}}\) encoding a task skill as an algebraic direction in weight space.</p>
+  <p><strong>Upcycling</strong> clones a pretrained dense FFN into \(E\) MoE experts and continues training to expand capacity cheaply.</p>
+</section>
+
+<p>
+  In plain words, if two fine-tunes start from the exact same base checkpoint, they usually stay in the same smooth valley of the loss landscape — so you can literally add, subtract, and average their weights like vectors.
+  For MoE architecture, routing, and expert parallelism themselves, see Module 12 (MoE); here we focus on weight-space merging and upcycling.
+</p>
+
+<h4>8.1 Weight averaging, "model soups," and SLERP</h4>
 \[ \theta_{\text{soup}} = \frac{1}{K}\sum_{k=1}^{K}\theta_k \]
 <p>
   One strict prerequisite: every \(\theta_k\) must start from the <strong>exact same pretrained checkpoint</strong>,
   fine-tuned with varying hyperparameters (learning rate, data shuffle, augmentations).
-  Wortsman et al. (ICML 2022) showed that averaging those checkpoints routinely beats the single best run from your hyperparameter sweep
-  while costing only one model at inference time — hence calling it a
-  <span class="t" data-tterm="Model soup" data-d="Model soup: averaging the weights of multiple fine-tuned runs started from the same pretrained checkpoint; matches single-model inference cost while approaching ensemble quality.">model soup</span>
-  rather than an ensemble
-  (<a href="https://arxiv.org/abs/2203.05482" target="_blank" rel="noopener">Model soups: averaging weights of multiple fine-tuned models improves accuracy without increasing inference time</a>, arXiv:2203.05482).
+  Wortsman et al. (ICML 2022, arXiv:2203.05482) showed that averaging those checkpoints routinely beats the single best run from your hyperparameter sweep
+  while costing only one model at inference time — hence calling it a model soup rather than an ensemble.
 </p>
 <p>
   Why doesn't averaging scramble the network? Because fine-tuned runs from a shared base tend to stay inside the same <strong>low-loss basin</strong>,
-  where straight-line interpolations remain low-loss. The paper derives clean analytical bounds linking weight averaging vs. logit ensembling
-  to loss flatness and prediction confidence.
+  where straight-line interpolations remain low-loss. When merging exactly two checkpoints whose weight vectors point at an angle to each other, plain linear averaging slightly shrinks vector magnitude; <span class="t" data-tterm="SLERP (Spherical Linear Interpolation)" data-d="Two-checkpoint model merging along the constant-norm great-circle arc between weight vectors rather than a straight chord, preserving layer norms."><strong>SLERP (Spherical Linear Interpolation)</strong></span> walks along the great-circle arc between them instead, preserving parameter norms cleanly layer by layer.
 </p>
 
-<h4>6.2 Task vectors and task arithmetic</h4>
+<h4>8.2 Task vectors and task arithmetic</h4>
 \[ \tau_t = \theta_t - \theta_{\text{pre}}, \qquad \theta_{\text{multi}} = \theta_{\text{pre}} + \lambda \sum_t \tau_t \]
 <p>
-  Ilharco et al. (ICLR 2023) formalized the
-  <span class="t" data-tterm="Task vector" data-d="Task vector: fine-tuned weights minus base pretrained weights, pointing in weight space along the direction that improves a specific task.">task vector</span>:
+  Ilharco et al. (ICLR 2023, arXiv:2212.04089) formalized the task vector:
   a <em>direction</em> in weight space along which moving boosts performance on the corresponding task.
   Negate a task vector to unlearn an unwanted behavior (e.g., toxicity), add several together to build a multi-task model,
-  or solve analogy equations ("A is to B as C is to D") directly via vector addition and subtraction
-  (<a href="https://arxiv.org/abs/2212.04089" target="_blank" rel="noopener">Editing Models with Task Arithmetic</a>, arXiv:2212.04089).
+  or solve analogy equations ("A is to B as C is to D") directly via vector addition and subtraction.
 </p>
 <p>
   The scalar \(\lambda\) typically sits around 0.3–1.0. Push it too high and you overshoot right out of the low-loss basin —
   outputs turn incoherent rather than resembling any source model. In practice, \(\lambda\) is often <strong>the primary hyperparameter you sweep</strong> during model merging.
 </p>
 
-<h4>6.3 TIES and DARE: Clean up interference first, then merge</h4>
+<h4>8.3 TIES and DARE: Clean up interference first, then merge</h4>
 <p>
-  <strong>TIES-Merging</strong> (Yadav et al., NeurIPS 2023) pinpoints two sources of destructive interference when adding task vectors naively:
+  <span class="t" data-tterm="TIES-Merging" data-d="Three-step model merging (Trim small deltas, Elect dominant sign per weight, Disjoint Merge agreeing models) that removes interference when combining task vectors."><strong>TIES-Merging</strong></span> (Yadav et al., NeurIPS 2023, arXiv:2306.01708) pinpoints two sources of destructive interference when adding task vectors naively:
   (a) <em>redundant tiny parameter drift</em> — millions of near-zero noise updates diluting real changes during averaging; and
   (b) <em>sign conflicts</em> — one model pushing a weight positive while another pulls that exact weight negative.
   TIES resolves this in three steps: Trim (zero out small-magnitude delta entries), Elect Sign (pick the dominant sign per parameter),
-  and Disjoint Merge (average only the models agreeing with the winning sign)
-  (<a href="https://arxiv.org/abs/2306.01708" target="_blank" rel="noopener">TIES-Merging: Resolving Interference When Merging Models</a>, arXiv:2306.01708).
+  and Disjoint Merge (average only the models agreeing with the winning sign).
 </p>
 <p>
-  <strong>DARE</strong> (Yu et al., ICML 2024) takes an even bolder swing: randomly drop fraction \(p\) of delta parameters to zero,
-  and rescale the survivors by \(1/(1-p)\) just like inverted dropout:
+  <span class="t" data-tterm="DARE" data-d="Drop And REscale: randomly drops 90%–99% of fine-tuning delta entries and rescales survivors by 1/(1-p) to slash cross-task interference before merging."><strong>DARE</strong></span> (Yu et al., ICML 2024, arXiv:2311.03099) takes an even bolder swing: randomly drop fraction \(p\) of delta parameters to zero,
+  and rescale the survivors by \(1/(1-p)\) just like inverted dropout (where each coin-flip mask \(m_i\) is \(1\) with probability \(1-p\) and \(0\) with probability \(p\)):
 </p>
 \[ \hat{\delta}_i = \frac{m_i}{1-p}\,\delta_i, \qquad m_i \sim \mathrm{Bernoulli}(1-p) \]
 <p>
   That estimator is <strong>unbiased</strong> (\(\mathbb{E}[\hat{\delta}_i] = \delta_i\)) at the cost of higher variance.
   Remarkably, because SFT weight deltas are tiny (usually within ±0.002) and wildly redundant,
   you can randomly drop 90% or even 99% of delta entries without hurting task scores — and plugging DARE sparsification ahead of merging
-  slashes cross-task interference so effectively that merged large models occasionally beat every individual specialist source model
-  (<a href="https://arxiv.org/abs/2311.03099" target="_blank" rel="noopener">Language Models are Super Mario: Absorbing Abilities from Homologous Models as a Free Lunch</a>, arXiv:2311.03099).
+  slashes cross-task interference so effectively that merged large models occasionally beat every individual specialist source model.
 </p>
 
-<h4>6.4 Why merges sometimes shine and sometimes explode on contact</h4>
+<h4>8.4 Why merges sometimes shine and sometimes explode on contact</h4>
 <p><strong>When merging works reliably</strong> — safest when all three hold together:</p>
-<p>
-  <strong>① Homologous lineage.</strong> Exact same base checkpoint, exact same tokenizer, compatible training setup.
-  <strong>② Small, roughly orthogonal deltas.</strong> LoRA adapters and light SFT runs fit right in here;
-  updates point along nearly independent subspaces, stacking cleanly inside one shared weight matrix.
-  <strong>③ Sufficient model scale.</strong> DARE explicitly notes that interference drops sharply as parameter count grows.
-</p>
+<p><strong>① Homologous lineage.</strong> Exact same base checkpoint, exact same tokenizer, compatible training setup.</p>
+<p><strong>② Small, roughly orthogonal deltas.</strong> LoRA adapters and light SFT runs fit right in here; updates point along nearly independent subspaces, stacking cleanly inside one shared weight matrix.</p>
+<p><strong>③ Sufficient model scale.</strong> DARE explicitly notes that interference drops sharply as parameter count grows.</p>
 <p><strong>When merging blows up immediately</strong> — any single item below is fatal on its own:</p>
 <p>
   <strong>① Mismatched base checkpoint or tokenizer.</strong> Every row of the embedding and LM head corresponds to a specific token ID.
@@ -700,7 +755,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 </p>
 <p>
   <strong>④ Wildly mismatched delta norms.</strong> Merging a 200-step light LoRA with a 3-epoch full-parameter SFT checkpoint
-  pairs deltas whose L2 norms differ by 10x–100x; naive addition drowns the gentle model completely.
+  pairs deltas whose L2 norms differ by 10×–100×; naive addition drowns the gentle model completely.
 </p>
 <p>
   <strong>⑤ Contradictory behavioral goals.</strong> Merging a strict safety-aligned model with an uncensored fine-tune
@@ -708,23 +763,78 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 </p>
 <p>
   <strong>Practical checklist</strong>: verify identical tokenizer &amp; config JSONs first, print per-layer delta L2 norms to check scale parity second,
-  and touch \(\lambda\) and \(p\) last. Sweeping merge weights before checking the first two is just hyperparameter-tuning a structural bug.
+  and touch \(\lambda\) and \(p\) last. Sweeping merge weights before checking the first two is just hyperparameter-tuning a structural mismatch.
 </p>
 
-<h4>6.5 MoE upcycling: Upgrading a dense checkpoint into sparse experts</h4>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild: the 2024 Hugging Face Open LLM Leaderboard "Frankenmerge" wave</h4>
+  <p>
+    In early 2024, community builders using <code>mergekit</code> (SLERP, TIES, DARE, and layer-stacking "frankenmerges") flooded the top of the <strong>Hugging Face Open LLM Leaderboard</strong>.
+    Whenever two fine-tunes shared an exact base lineage — such as Mistral-7B or Llama-2 derivatives with identical vocabularies — zero-training weight merges routinely climbed above heavily funded single runs.
+    Just as often, the wave delivered hilarious public cautionary tales: whenever builders accidentally merged checkpoints whose special-token IDs had been reassigned inside padded or reserved vocabulary slots or whose chat templates clashed (for example, ChatML vs. Alpaca/Llama tags), the resulting weights loaded without a single PyTorch error — and then immediately collapsed into endless stop-token loops, garbled Unicode, or split-personality formatting.
+    It was a live, community-wide proof that homologous lineage and tokenizer identity are non-negotiable.
+  </p>
+</section>
+
+<div class="acc" data-t="Deep dive: Why does a merged model sometimes beat every individual source model?" data-badge="Optional">
+  <div class="acc-body">
+    <p>
+      First separate "merging" cleanly from "ensembling." Ensembling keeps all \(K\) checkpoints alive and averages their output logits,
+      multiplying serving cost by \(K\). Merging averages parameters once offline so serving cost stays <strong>unchanged</strong> at 1×.
+      Think of model merging as "stealing ensemble gains via weight-space arithmetic" — the real question is when that heist succeeds.
+    </p>
+    <p>
+      Write each fine-tuned checkpoint as \(\theta_k = \theta_{\text{pre}} + \delta_k\).
+      Whenever each \(\delta_k\) stays small relative to the width of the local low-loss basin, a first-order Taylor expansion around the base model gives:
+    </p>
+    \[ L(\theta_{\text{pre}} + \bar{\delta}) \approx L(\theta_{\text{pre}}) + \nabla L^{\top}\bar{\delta} \]
+    <p>
+      And around each fine-tuned minimum where \(\theta_k\) converged, \(\nabla L(\theta_k) \approx 0\) with locally convex curvature,
+      keeping interpolated loss low across the <strong>convex hull</strong> (any weighted average of the checkpoints whose nonnegative weights sum to 1).
+      <em>That basin geometry is when "weight averaging ≈ logit ensembling" holds</em>,
+      governed jointly by loss-surface flatness and prediction confidence (Wortsman et al., ICML 2022).
+    </p>
+    <p><strong>Where does "beating every single source model" come from?</strong> Three effects stack together:</p>
+    <p>
+      <strong>① Averaging acts as implicit regularization.</strong> Each individual run overfits slightly to <em>its own</em> data shuffle or hyperparameter quirks;
+      averaging cancels out uncorrelated run-specific noise while reinforcing shared task signal.
+    </p>
+    <p>
+      <strong>② TIES / DARE perform implicit feature denoising.</strong>
+      Stripping tiny drift and resolving sign clashes (via trimming, sign election, or random drop-and-rescale)
+      keeps directions agreed upon across runs — treating cross-run consensus as a confidence filter.
+    </p>
+    <p>
+      <strong>③ Task deltas in high dimensions are nearly orthogonal.</strong>
+      Stacking nearly orthogonal subspaces packs distinct skills into one shared matrix with minimal cross-talk —
+      explaining why merging gets noticeably cleaner on <em>larger</em> foundation models where dimensionality is huge.
+    </p>
+    <p>
+      <strong>Conversely, break even one prerequisite</strong> (different base model, mismatched tokenizer,
+      unhandled sign clashes, or 10× mismatched delta norms) and the local basin approximation shatters on the spot,
+      sending loss vertical. <strong>That is why model merging feels binary — either surprisingly great or instant gibberish, with almost no middle ground.</strong>
+    </p>
+    <p>
+      <strong>Engineering rule</strong>: treat every merge as an empirical experiment, never a blind formula.
+      Print per-layer delta norm distributions beforehand, run full multi-task evals afterward,
+      and always benchmark against each unmerged specialist on its home task.
+      If two delta norms differ by an order of magnitude, normalize scales or inspect training steps before touching \(\lambda\).
+    </p>
+  </div>
+</div>
+
+<h4>8.5 MoE upcycling: Upgrading a dense checkpoint into sparse experts</h4>
 <p>
   Our final route flips compression on its head: <em>don't shrink — expand capacity while holding per-token compute roughly flat.</em>
   Suppose you already spent real money pretraining a strong dense checkpoint. Instead of training an MoE from random initialization,
   <strong>clone the dense FFN into \(E\) identical expert copies</strong>, attach a fresh router, and continue pretraining.
-  This recipe is called
-  <span class="t" data-tterm="Upcycling" data-d="Upcycling: initializing a Mixture-of-Experts model by cloning FFN weights from an already-trained dense checkpoint, salvaging sunk pretraining compute.">upcycling</span>.
+  This recipe is called sparse upcycling.
 </p>
 <p>
-  Komatsuzaki et al. (2022) demonstrated on T5 Base/Large/XL and ViT Base/Large that
+  Komatsuzaki et al. (ICLR 2023, arXiv:2212.05055) demonstrated on T5 Base/Large/XL and ViT Base/Large that
   sparse upcycling spends only <strong>~50% additional compute relative to the sunk dense pretraining budget</strong>
   to beat continued dense training on SuperGLUE and ImageNet —
-  and also beats sparse MoEs trained <strong>from scratch</strong> with 100% of the dense pretraining budget
-  (<a href="https://arxiv.org/abs/2212.05055" target="_blank" rel="noopener">Sparse Upcycling: Training Mixture-of-Experts from Dense Checkpoints</a>, arXiv:2212.05055).
+  and also beats sparse MoEs trained <strong>from scratch</strong> with 100% of the dense pretraining budget.
 </p>
 <p>Two engineering details you have to nail:</p>
 <p>
@@ -737,7 +847,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   the router funnels 95% of tokens into two favorite experts while the remaining copies sit frozen and wasted.
 </p>
 <p>
-  Tie this back to Module 04: <strong>upcycling buys parameter capacity and pays for it in VRAM</strong>.
+  Tie this back to Module 04 (and Module 12 for MoE routing): <strong>upcycling buys parameter capacity and pays for it in VRAM</strong>.
   Every expert still has to reside in memory simultaneously, and at batch=1 local serving you stream more expert weights per token than a single dense FFN.
   Treat upcycling as a large-scale training &amp; high-throughput cluster tool, never a single-GPU memory saver.
 </p>
@@ -746,12 +856,10 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 
 <h3>9. Three ledgers: Calculating the exact same 7B model three ways (fp16 / int8 / int4)</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: you saw how weight arithmetic blends multiple checkpoints into one.
-  <strong>What this section adds</strong>: running all three serving ledgers — weights, KV cache, and decode latency — across fp16, int8, and int4 on one concrete 7B architecture.
-  <strong>How to read it</strong>: walk down the three columns with a calculator; this is the master balance sheet tying the whole chapter together.
+  Now let's put the whole chapter on one balance sheet: take a single 7.2B model and compute its exact weight footprint, KV cache size, and decode speed across fp16, int8, and int4.
 </p>
 <p>
-  Section 4 tallied only the FFN block. Now let's take a complete 7B-class Transformer and calculate its <strong>weight ledger, KV ledger, and latency ledger</strong> end to end,
+  Section 5 tallied only the FFN block. Now let's take a complete 7B-class Transformer and calculate its <strong>weight ledger, KV ledger, and latency ledger</strong> end to end,
   showing every intermediate product so you can verify them yourself. Dimensions are rounded cleanly for arithmetic clarity, <em>not copied verbatim from any single vendor release</em>:
 </p>
 <table class="tbl small">
@@ -766,7 +874,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   </tbody>
 </table>
 
-<h4>7.1 Ledger 1: Weight footprint</h4>
+<h4>9.1 Ledger 1: Weight footprint</h4>
 <p>Sum parameters across four blocks (attention projections, SwiGLU FFN, input embeddings, output head):</p>
 \[ N_{\text{attn}} = L\,(d^2 + 2\,d\,h_{kv}d_h + d^2) = 32 \times 41{,}943{,}040 \approx 1.342\times10^{9} \]
 \[ N_{\text{ffn}} = L \cdot 3\,d\,d_{ff} = 32 \times 176{,}160{,}768 \approx 5.637\times10^{9} \]
@@ -779,22 +887,24 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   adding \(4/128 = 0.03125\) bytes per weight.
 </p>
 <table class="tbl small">
-  <thead><tr><th>Format</th><th>Bytes / weight</th><th>Weight size</th><th>vs. fp16</th><th>Notes</th></tr></thead>
+  <thead><tr><th>Format</th><th>B / weight</th><th>Weight size</th><th>Ratio</th><th>Notes</th></tr></thead>
   <tbody>
-    <tr><td>fp16 / bf16</td><td>2</td><td>\(7.24\times2 = 14.5\) GB</td><td>1.00×</td><td>Default training &amp; serving checkpoint size on disk</td></tr>
-    <tr><td>int8 (per-channel scale)</td><td>1</td><td>7.24 GB</td><td>2.00×</td><td>Smallest quality drop; supported out of the box almost everywhere</td></tr>
-    <tr><td>int4 (group=128, fp16 scale + zero)</td><td>\(0.5 + 0.03125 = 0.531\)</td><td>3.85 GB</td><td>3.76×</td><td><strong>Standard production 4-bit</strong>; 6% larger than naive 4.0×</td></tr>
-    <tr><td>int4 (ignoring metadata)</td><td>0.5</td><td>3.62 GB</td><td>4.00×</td><td>Slideware number — no real grouped format hits 0.500 B/w</td></tr>
-    <tr><td>NF4 (group=64, quantile grid + double quant)</td><td>~0.53</td><td>~3.85 GB</td><td>3.76×</td><td>Places levels at normal quantiles to match Gaussian-like weights</td></tr>
+    <tr><td>fp16 / bf16</td><td>2.000</td><td>14.5 GB</td><td>1.00×</td><td>Default training &amp; serving checkpoint size on disk</td></tr>
+    <tr><td>int8 / fp8 (E4M3)</td><td>1.000</td><td>7.24 GB</td><td>2.00×</td><td>E4M3 (max 448) for inference/forward; E5M2 (max 57,344) for gradients</td></tr>
+    <tr><td>int4 (group=128, fp16 s+z)</td><td>0.531</td><td>3.85 GB</td><td>3.76×</td><td><strong>Standard W4A16</strong>; 6.25% larger than naive 3.62 GB figure</td></tr>
+    <tr><td><span class="t" data-tterm="NVFP4 / MXFP4" data-d="Hardware-native 4-bit microscaled floating-point formats: OCP MXFP4 uses 32-element blocks with E8M0 scales; NVIDIA NVFP4 uses 16-element blocks with E4M3 scales on Blackwell.">MXFP4 / NVFP4</span></td><td>0.531 / 0.563</td><td>3.85 / 4.07 GB</td><td>3.76× / 3.56×</td><td>OCP MXFP4 (32-elem, E8M0) vs. Blackwell NVFP4 (16-elem, E4M3 + FP32)</td></tr>
+    <tr><td>NF4 (group=64 + double quant)</td><td>~0.516</td><td>~3.74 GB</td><td>3.88×</td><td>Quantile grid + fp8 1st-level &amp; fp32 2nd-level scales (\(0.5 + \frac{1}{64} + \frac{4}{16{,}384}\))</td></tr>
+    <tr><td>GGUF <code>Q4_K_M</code> (+ <code>imatrix</code>)</td><td>~0.610</td><td>~4.42 GB</td><td>~3.28×</td><td>Mixed 4–6 bit 256-weight super-blocks for local CPU / Metal runs</td></tr>
+    <tr><td>int4 (ignoring metadata)</td><td>0.500</td><td>3.62 GB</td><td>4.00×</td><td>Slideware number — no real grouped format hits 0.500 B/w</td></tr>
   </tbody>
 </table>
 <p>
   <strong>Three takeaways from this table</strong>: ① 2 B → 1 B → ~0.53 B is the whole story — quantization shrinks <em>bit-width per stored weight</em>;
-  ② real 4-bit lands around 3.76× rather than 4.0× because scales and zero-points take space (smaller group sizes add more overhead);
+  ② real 4-bit lands around 3.56×–3.88× rather than 4.0× because block scales take space (and leaving the 0.262B embeddings and LM head in fp16 adds ~0.38 GB, bringing a real 4-bit checkpoint near ~4.23 GB; note also that decimal GB, \(10^9\) B, are ~7.4% larger numerically than binary GiB, \(2^{30}\) B, used in the KV ledger below);
   ③ you pay the weight ledger <strong>exactly once</strong> regardless of context length — in sharp contrast to the KV ledger right below.
 </p>
 
-<h4>7.2 Ledger 2: KV cache</h4>
+<h4>9.2 Ledger 2: KV cache</h4>
 <p>Per-token KV bytes depend strictly on model architecture, independent of how long the sequence already is:</p>
 \[ M_{\text{kv}} = 2 \cdot L \cdot h_{kv} \cdot d_h \cdot b = 2 \times 32 \times 8 \times 128 \times 2 = 131{,}072 \ \text{B} = 128 \ \text{KiB} \]
 <p>
@@ -806,18 +916,18 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   <thead><tr><th>Context / concurrency</th><th>fp16 KV (128 KiB/tok)</th><th>int8 KV (64 KiB/tok)</th><th>Scale comparison</th></tr></thead>
   <tbody>
     <tr><td>8,192 (8K)</td><td>1.0 GiB</td><td>0.5 GiB</td><td>Still small next to fp16 weights (14.5 GB)</td></tr>
-    <tr><td>32,768 (32K)</td><td>4 GiB</td><td>2 GiB</td><td>Already matches int4 weight size</td></tr>
-    <tr><td>131,072 (128K)</td><td>16 GiB</td><td>8 GiB</td><td><strong>One single sequence is 4× larger than int4 weights</strong></td></tr>
-    <tr><td>16 concurrent × 8K</td><td>16 GiB</td><td>8 GiB</td><td>Max batch size is divided out of remaining KV budget, never guessed</td></tr>
+    <tr><td>32,768 (32K)</td><td>4.0 GiB</td><td>2.0 GiB</td><td>Already matches int4 weight size</td></tr>
+    <tr><td>131,072 (128K)</td><td>16.0 GiB</td><td>8.0 GiB</td><td><strong>One single sequence (~17.2 GB) is ~4.5× larger than int4 weights</strong></td></tr>
+    <tr><td>16 concurrent × 8K</td><td>16.0 GiB</td><td>8.0 GiB</td><td>Max batch size is divided out of remaining KV budget, never guessed</td></tr>
   </tbody>
 </table>
 <p>
-  Look at that bottom row: <em>concurrency ceilings are set by KV cache, not weights</em>. Shrinking weights from 14.5 GB to 3.85 GB frees 10.6 GB of VRAM —
-  enough room for ten 8K fp16 sequences; quantizing KV to int8 doubles that concurrency again inside the exact same GPU.
-  That is why long-context serving is first and foremost a memory-capacity game.
+  Look at that bottom row: <em>concurrency ceilings are set by KV cache, not weights</em>. Shrinking weights from 14.5 GB to 3.85 GB frees 10.65 GB (~9.9 GiB) of VRAM —
+  enough room for nearly ten 8K fp16 sequences; quantizing KV to int8/fp8 doubles that concurrency again inside the exact same GPU.
+  Pushing KV further to 2–4 bits requires respecting a sharp Key/Value asymmetry uncovered by <span class="t" data-tterm="KIVI" data-d="Tuning-free 2-bit KV-cache quantization scheme that quantizes Keys per-channel (handling persistent channel outliers) and Values per-token."><strong>KIVI</strong></span> (Liu et al., ICML 2024, arXiv:2402.02750): cached <strong>Keys</strong> carry persistent channel-wise outlier magnitudes and must be quantized <em>per-channel</em>, whereas <strong>Values</strong> lack those fixed spikes and quantize cleanly <em>per-token</em> (systems like <strong>GEAR</strong> layer a sparse outlier buffer plus low-rank residual on top for ultra-low-bit fidelity).
 </p>
 
-<h4>7.3 Ledger 3: Decode latency &amp; throughput</h4>
+<h4>9.3 Ledger 3: Decode latency &amp; throughput</h4>
 <p>
   Each batch=1 decode step streams all weights once (Module 08), so ideal step latency is simply "weight bytes ÷ memory bandwidth."
   Plug in 1.0 TB/s nominal bandwidth (a high-end 24 GB consumer GPU; data-center H100s run 2–3× higher):
@@ -833,7 +943,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 </table>
 <p>Three caveats must accompany this table or you will misread production numbers:</p>
 <p>
-  <strong>① These are roof-line ceilings, not SLA guarantees.</strong> Sustaining 60%–80% of peak memory bandwidth in real kernels is already solid, which is why column five is shown.
+  <strong>① These are roofline ceilings, not SLA guarantees.</strong> Sustaining 60%–80% of peak memory bandwidth in real kernels is already solid, which is why column five is shown.
   The <em>relative scaling</em> holds up reliably (weight quantization speeds up batch=1 decode roughly 2–3.5×), even when raw numbers vary by card.
 </p>
 <p>
@@ -844,21 +954,19 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 </p>
 <p>
   <strong>③ At large batch × long context, KV traffic dwarfs weight traffic.</strong> With batch size \(B\) and context length \(T\),
-  each decode step streams \(B_w + B \cdot T \cdot M_{\text{kv}}\) bytes. Plug in \(B = 4\), \(T = 131072\), and fp16 KV:
+  each decode step streams \(B_w + B \cdot T \cdot M_{\text{kv}}\) bytes. Plug in \(B = 4\), \(T = 131{,}072\), and fp16 KV:
 </p>
-\[ B \cdot T \cdot M_{\text{kv}} = 4 \times 131072 \times 131072 \approx 6.87\times10^{10} \ \text{B} \]
+\[ B \cdot T \cdot M_{\text{kv}} = 4 \times 131{,}072 \times 131{,}072 \approx 6.87\times10^{10} \ \text{B} \]
 <p>
-  That is <strong>~69 GB</strong> of KV reads per step against just 3.85 GB of int4 weights — <em>KV traffic is 18× heavier than the weights</em>.
+  That is <strong>~69 GB (64 GiB)</strong> of KV reads per step (requiring an 80 GB+ server GPU) against just 3.85 GB of int4 weights — <em>KV traffic is 18× heavier than the weights</em>.
   The conclusion writes itself: <strong>in long-context serving, quantizing weights alone barely dents latency; you must compress or sparsify KV too.</strong>
-  Quantizing KV down to int4 (~34 KiB/token including scales) drops KV traffic to ~\(1.8\times10^{10}\) B,
-  cutting step time from ~72 ms down to ~22 ms (~180 aggregate tok/s across the 4 streams).
-  Module 21 Section 7 reuses this exact equation to compare attention architectures.
+  Quantizing KV down to int4 (~34 KiB/token = 32 KiB payload + 2 KiB group scales) drops KV traffic to ~\(1.8\times10^{10}\) B,
+  cutting ideal 1.0 TB/s roofline step time from ~73 ms down to ~22 ms (~180 ideal aggregate tok/s across the 4 streams).
+  Module 21 Section 10 reuses this exact equation to compare attention architectures.
 </p>
 <h3>10. Should you compress at all? Diagnose your bottleneck first, then pick your lever</h3>
 <p class="bridge">
-  <strong>From the previous section</strong>: all three serving ledgers are now on the table.
-  <strong>What this section adds</strong>: answering "should I even compress this?" — diagnose what is stuck first, then match the tool.
-  <strong>How to read it</strong>: use this as the chapter's decision exit ramp; pay equal attention to the second table showing when the right answer is "don't touch compression."
+  With all three serving ledgers worked out, the final step is matching your observed production symptom to the right lever — and recognizing when skipping compression altogether is the smartest move.
 </p>
 <p>
   The real bar for compression is never "can I run this script?" — it is "did compressing fix my actual production bottleneck?"
@@ -872,7 +980,7 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
       <td>4-bit PTQ (GPTQ / AWQ / NF4)</td>
       <td>Weights ÷ 3.8</td>
       <td>Tail capability dips; sensitive to calibration set</td>
-      <td>Run identical eval perplexity before &amp; after (see Section 9)</td>
+      <td>Run identical eval perplexity before &amp; after (see Section 11)</td>
     </tr>
     <tr>
       <td>Weights fit fine, but 4 concurrent long prompts OOM</td>
@@ -923,25 +1031,25 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   <thead><tr><th>Your situation</th><th>Verdict</th><th>Why</th><th>One-line sanity check</th></tr></thead>
   <tbody>
     <tr><td>Model under 1B running alongside your app on modern hardware</td><td>Skip quantization</td><td>Saves under 1 GB while injecting bounded rounding noise</td><td>Compute \(N \times 2\) GB and check its % of free VRAM</td></tr>
-    <tr><td>Goal is higher accuracy while VRAM and latency already pass</td><td>Skip compression</td><td>Compression trades quality for resources — never boosts quality</td><td>Plot your error vs. data-size curve first (Module 09)</td></tr>
+    <tr><td>Goal is higher accuracy while VRAM and latency already pass</td><td>Skip compression</td><td>Compression trades quality for resources — never boosts quality</td><td>Check scaling laws (Module 05 / 11) and error analysis (Module 09) first</td></tr>
     <tr><td>Model predicts fine-grained continuous regression scalars</td><td>Never quantize the regression head</td><td>Downstream tests compare small decimal gaps that grid noise can flip</td><td>Compare metric confidence intervals pre- vs. post-quant</td></tr>
-    <tr><td>Zero retraining budget and no 2:4 sparse hardware</td><td>Skip pruning, sparsity &amp; distillation</td><td>Either needs training compute or gives 1.0× speed on standard kernels</td><td>Check GPU arch &amp; kernel support for 2:4 first (Section 2.1)</td></tr>
+    <tr><td>Zero retraining budget and no 2:4 sparse hardware</td><td>Skip pruning, sparsity &amp; distillation</td><td>Either needs training compute or gives 1.0× speed on standard kernels</td><td>Check GPU arch &amp; kernel support for 2:4 first (Section 3.1)</td></tr>
     <tr><td>Fine-tunes came from different base models</td><td>Nothing valid to merge</td><td>Averaging incompatible coordinate spaces produces pure noise</td><td>Diff tokenizer vocab hashes and config layer shapes</td></tr>
   </tbody>
 </table>
 
-<h4>8.1 Failure-mode playbook: Symptom → Cause → One-line check → Fix</h4>
+<h4>10.1 Failure-mode playbook: Symptom → Cause → One-line check → Fix</h4>
 <table class="tbl small">
   <thead><tr><th>Symptom</th><th>Root cause</th><th>One-line check</th><th>Fix</th></tr></thead>
   <tbody>
     <tr>
       <td>Quantized model loops, repeats phrases, or spits occasional garbled tokens</td>
-      <td>Outlier activation channels blew up group scales, crushing normal weights onto one grid level</td>
+      <td>Outlier activation channels blow up activation scales (W8A8) or amplify weight rounding errors 100× (W4A16)</td>
       <td>Print per-layer max(|X|) / median(|X|) ratios</td>
-      <td>Keep outlier channels in fp16 (LLM.int8) or use activation-aware scaling (AWQ)</td>
+      <td>Use SmoothQuant / LLM.int8 for W8A8, or AWQ protective channel scaling for W4A16</td>
     </tr>
     <tr>
-      <td>Headline benchmark looks fine, yet long context / code / non-English collapses</td>
+      <td>Headline benchmark looks fine, yet long context / math / non-English collapses</td>
       <td>Rounding damage concentrated in rare tokens &amp; sensitive layers missed by broad averages</td>
       <td>Re-run perplexity on a targeted tail-domain slice</td>
       <td>Keep sensitive layers (first/last, attention) at 8-bit, or shrink group size to 64/32</td>
@@ -969,55 +1077,59 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 
 <h3>11. Measuring "how much quality dropped" in twenty minutes</h3>
 <p>
-  Evaluation is the step people cut corners on most: eyeballing five hand-typed prompts, nodding "still coherent," and shipping to prod.
-  The disciplined move is to <strong>lock one held-out domain text file, run perplexity before and after quantization</strong>, and run a second pass on a tail-case slice.
-  A 20-line script catches trends in minutes even on small models, and scaling up to 7B changes just the model ID string.
+  Evaluation is the step teams cut corners on most: eyeballing five hand-typed prompts, nodding "still coherent," and shipping to production.
+  Instead, run a locked three-step audit before and after every compression pass:
 </p>
-
-
+<ol>
+  <li><strong>Log actual serialized bytes and peak VRAM:</strong> record the real checkpoint size on disk and live GPU VRAM under your serving engine (rather than trusting slideware 4.0× claims, since group scales and unquantized embedding/LM-head layers always add overhead).</li>
+  <li><strong>Measure perplexity shift \(\Delta\mathrm{PPL}\) on two slices:</strong> evaluate token-level perplexity,
+    \[ \mathrm{PPL} = \exp\!\left(-\frac{1}{N}\sum_{t=1}^{N} \ln p(x_t \mid x_{\lt t})\right) \]
+    on both a locked general held-out file and a targeted <strong>tail-case slice</strong> (long context, multi-step math, strict JSON formatting, or rare domain terms), recording \(\Delta\mathrm{PPL} = \mathrm{PPL}_{\text{compressed}} - \mathrm{PPL}_{\text{fp16}}\).</li>
+  <li><strong>Check downstream task metrics and real latency:</strong> run your Module 09 task suite alongside live TTFT and decode tok/s — broad perplexity averages often look calm even when structured formatting or long-range reasoning has quietly broken.</li>
+</ol>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>When you tackle a project like crossfade later: Should you compress it? (A reusable template)</h4>
+  <h4><span class="ic">◈</span>Case study: hybrid systems with a small continuous regressor plus a 7B LLM sidecar</h4>
   <p>
-    <strong>Split a project like crossfade cleanly into two separate models first.</strong> Model 1 is the <em>domain audio predictor itself</em>
-    (spectrogram encoder + regression head, 10M–100M parameters, outputting continuous scalars like \(T^*\), LUFS, or spectral flux);
-    Model 2 is your sidecar <em>LLM research assistant</em> (parsing experiment logs, drafting summaries, labeling metadata, running batch critiques).
+    <strong>Real-world ML systems rarely consist of one monolithic model.</strong> Suppose you are running a hybrid production service with two models side by side:
+    Model 1 is a <em>domain tabular/signal predictor</em> (10M–100M parameters, outputting continuous risk scores, calibrated probabilities, or pricing targets);
+    Model 2 is a sidecar <em>7B LLM assistant</em> (explaining predictions, drafting audit summaries, parsing incident logs, and running batch critiques).
     The compression verdict on these two models is <strong>polar opposite</strong> — lump them together and you are guaranteed to make the wrong call.
   </p>
   <p>
-    <strong>On the 10M–100M audio predictor itself: skip compression.</strong> Do the two-second math: 100M parameters in fp16 occupy just
+    <strong>On the 10M–100M continuous regressor itself: skip compression.</strong> Do the two-second math: 100M parameters in fp16 occupy just
     \(100\times10^{6} \times 2\ \text{B} = 0.2\ \text{GB}\), so 4-bit quantization saves ~0.15 GB —
-    complete rounding dust on a 16 GB or 24 GB GPU. Meanwhile, its outputs are continuous physical scalars evaluated under Module 09's tight statistical gates (LUFS tolerances, spectral flux, paired sign tests),
-    where extra quantization noise can easily swamp small real gains or flip A/B verdicts.
+    rounding dust on a 16 GB or 24 GB GPU. Meanwhile, its outputs are continuous physical or financial scalars evaluated under tight calibration tolerances,
+    where extra rounding noise can easily swamp small real gains or flip A/B verdicts.
     <em>Same goes for pruning: without 2:4 sparse kernels tuned for tiny shapes, halving weights neither speeds it up nor saves meaningful memory, while forcing a retrain.</em>
   </p>
   <p>
-    <strong>Adapter merging, by contrast, can genuinely earn its keep here.</strong> If you fine-tuned separate LoRA specialists across listener cohorts, genres, or mastering styles,
-    blending them via TIES or DARE into one unified adapter eliminates adapter-swapping plumbing across ablation runs —
-    provided all adapters share the exact same base encoder and you check delta norm parity first (Section 6.4).
+    <strong>Adapter merging, by contrast, can genuinely earn its keep here.</strong> If you fine-tuned separate LoRA specialists across regions, product tiers, or customer segments,
+    blending them via TIES or DARE into one unified adapter eliminates adapter-swapping plumbing —
+    provided all adapters share the exact same base checkpoint and you verify delta norm parity first (Section 8.4).
   </p>
   <p>
     <strong>On the sidecar 7B LLM assistant: quantize right away — it is often the difference between running locally and not running at all.</strong>
-    Shrinking 7.2B from 14.5 GB (fp16) down to 3.85 GB (4-bit) frees 10.6 GB of VRAM.
-    By Section 7.2's KV ledger, 10.6 GB buys ten concurrent 8K fp16 context windows —
-    turning an either/or squeeze into running your local assistant and 10 parallel long-context log analyses side by side.
-    That win is <strong>capacity-enabling</strong>: single-answer IQ dips a hair while workflow throughput transforms completely.
+    Shrinking 7.2B from 14.5 GB (fp16) down to 3.85 GB (4-bit) frees 10.65 GB (~9.9 GiB) of VRAM.
+    By Section 9.2's KV ledger, that freed memory buys nearly ten concurrent 8K fp16 context windows —
+    turning an either/or squeeze into running your regressor and parallel LLM log analyses side by side.
+    That win is <strong>capacity-enabling</strong>: single-answer quality dips a hair while system throughput transforms completely.
   </p>
   <p>
-    <strong>One-sentence verdict</strong>: on hybrid domain-modelling projects like crossfade,
-    <em>quantize the sidecar LLM, leave the small continuous-output domain model in fp16,
+    <strong>One-sentence verdict</strong>: on any hybrid domain-modeling system,
+    <em>quantize the sidecar LLM, leave the small continuous-output model in fp16/fp32,
     merge homologous LoRAs when convenient, and skip unstructured pruning unless you control both retraining and sparse kernels.</em>
   </p>
   <p>
-    <strong>Copy-paste checklist</strong>: ① log clean baselines first (assistant PPL + domain model CV RMSE);
-    ② apply 4-bit PTQ strictly to the sidecar LLM; ③ run Section 9's 20-line check for <code>delta</code> (broad + tail slice);
+    <strong>Practical checklist</strong>: ① log clean baselines first (assistant PPL + regressor cross-validation RMSE);
+    ② apply 4-bit PTQ strictly to the sidecar LLM; ③ run Section 11's 20-minute \(\Delta\mathrm{PPL}\) audit (broad + tail slice);
     ④ if tail drift crosses your tolerance bar, step back to int8 or mixed precision;
-    ⑤ keep the audio regressor in fp16/fp32 and spend the freed VRAM on batch concurrency and context length.
+    ⑤ keep the continuous regressor in fp16/fp32 and spend the freed VRAM on batch concurrency and context length.
   </p>
 </section>
 
 <section class="blk blk-warn">
-  <h4><span class="ic">!</span>Common pitfalls</h4>
+  <h4><span class="ic">⚠</span>Common pitfalls</h4>
   <p>
     <strong>① Assuming "sparse automatically means fast."</strong> Writing zeros into a dense tensor changes neither byte size nor cuBLAS memory reads —
     standard dense instructions never skip zeros. Either target hardware-supported 2:4 structured sparsity (or whole-channel removal),
@@ -1038,11 +1150,11 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
   <p>
     <strong>④ Estimating sparse VRAM from nonzero parameter count.</strong>
     Fewer nonzeros ≠ smaller footprint. Storing a 50%-sparse fp16 matrix in 32-bit CSR <em>expands</em> memory
-    (11.3 GB → 16.9 GB in Section 4). Always calculate from the <strong>actual storage layout</strong>, never raw sparsity %.
+    (11.3 GB → 16.9 GB in Section 5). Always calculate from the <strong>actual storage layout</strong>, never raw sparsity %.
   </p>
   <p>
     <strong>⑤ Jumping straight to QAT the instant naive PTQ drops a point.</strong>
-    Try calibration-aware PTQ (AWQ / GPTQ / NF4) and smaller group sizes first; even full QAT typically claws back ~34%–45% of the int4 gap (Section 5's torchao benchmarks: 34% on WikiText, 45% on BBH)
+    Try strong PTQ (AWQ / GPTQ / NF4) and smaller group sizes first; even full QAT typically claws back ~34%–45% of the int4 gap (Section 6's torchao benchmarks: 34% on WikiText, 45% on BBH)
     at full fine-tuning cost — valuable when needed, never a free magic wand.
   </p>
 </section>
@@ -1050,202 +1162,166 @@ and everything else (attention projections, etc.) takes the remaining \(1/3\). I
 <section class="blk blk-eco">
   <h4><span class="ic">◆</span>Putting this to work in real projects</h4>
   <p>
-    <strong>ROI-ordered compression ladder</strong>: PTQ quantization → model merging (when sitting on multiple homologous fine-tunes) →
-    distillation (when shipping to tight edge budgets or ultrahigh QPS) → pruning / training-time sparsity (<em>only when you own the training loop and target hardware</em>).
-    That ordering isn't about theoretical elegance — it ranks pure engineering payoff per hour spent.
+    <strong>ROI-ordered compression ladder</strong>: PTQ quantization → model merging (with homologous fine-tunes) → distillation (for tight edge budgets or ultrahigh QPS) → pruning / training-time sparsity (only when you own the training loop and target hardware).
   </p>
   <p>
-    <strong>A battle-tested combo</strong>: download one base checkpoint → train 8 lightweight task LoRAs via QLoRA →
-    merge those adapters with DARE + TIES into <em>one</em> multi-task adapter →
-    serve over a 4-bit quantized base. One base download and cheap adapter runs solve VRAM, multi-tasking, and serving ops in one sweep.
+    <strong>A battle-tested combo</strong>: take one base checkpoint → train lightweight task LoRAs via QLoRA → merge with DARE + TIES into one multi-task adapter → serve over a 4-bit quantized base.
   </p>
   <p>
-    <strong>Three mandatory disclosures whenever reporting compression numbers</strong>: exact sparsity/bit pattern (unstructured vs. 2:4 vs. channel / group size),
-    exact in-memory storage format (zero-masked dense vs. CSR vs. packed int4/2:4 metadata),
-    and whether speedups measure paper FLOPs or real wall-clock latency. Leave any one out and benchmark claims become apples-to-oranges —
-    the root reason half the "Nx sparse speedup" headlines in literature contradict one another.
+    <strong>Three mandatory disclosures when reporting compression numbers</strong>: exact sparsity/bit pattern (unstructured vs. 2:4 vs. group size), exact in-memory format (zero-masked dense vs. CSR vs. packed int4/2:4), and paper FLOPs vs. wall-clock latency.
   </p>
   <p>
-    <strong>Evaluation discipline</strong>: run the <em>exact same</em> Module 09 evaluation harness before and after compression,
-    plus dedicated tail probes (long context, code, low-resource languages, strict formatting). Compression almost always draws blood in the long tail first,
-    long before broad leaderboard averages flinch.
+    <strong>Evaluation discipline</strong>: run the exact same Module 09 harness before and after compression, plus tail probes (long context, math, strict formatting) where damage hits first.
   </p>
 </section>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">You magnitude-prune 90% of a 7B model's FFN weights to zero (leaving tensors in standard dense fp16 format) and run inference via standard cuBLAS on an A100. Roughly what happens to speed?</p>
+  <p class="q">You magnitude-prune 90% of a 7B model's FFN weights to zero (keeping standard dense fp16 tensors) and run inference via standard cuBLAS on an A100. What happens to wall-clock speed?</p>
   <ul class="opts">
-    <li>Speeds up by ~10×</li>
-    <li data-ok>Stays virtually unchanged: standard dense kernels never skip zeros, and tensor byte size didn't shrink</li>
-    <li>Slows down by ~10×</li>
-    <li>Speeds up by ~2×</li>
+    <li>Speeds up roughly 10× because 90% of multiplies become zero</li>
+    <li>Speeds up roughly 2× via automatic Ampere Tensor Core skipping</li>
+    <li>Slows down roughly 10× due to dense floating-point underflow</li>
+    <li data-ok>Stays almost flat because dense kernels never skip zero weights</li>
   </ul>
   <p class="why">
-    Standard dense Tensor Core kernels fetch and multiply fixed dense tiles regardless of whether entries equal 0.0.
-    Skipping zeros on Ampere+ hardware requires 2:4 structured sparsity through Sparse Tensor Cores (cuSPARSELt),
-    which measures ~1.3×–1.6× at the kernel level. Switching to generic CSR at moderate sparsity can even bloat memory and slow reads down.
+    Standard dense Tensor Core kernels fetch and multiply fixed dense tiles regardless of whether entries equal 0.0, and tensor byte size did not shrink.
+    Skipping zeros on Ampere+ hardware requires 2:4 structured sparsity through Sparse Tensor Cores (cuSPARSELt), which measures ~1.3×–1.6× at the kernel level.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">You have two SFT checkpoints and want to merge their skills into one model. Which scenario below is guaranteed to <strong>collapse outright</strong>?</p>
+  <p class="q">You have two SFT checkpoints and want to merge their skills into one model. Which scenario is guaranteed to <strong>fail or collapse outright</strong>?</p>
   <ul class="opts">
-    <li>Both started from the same base checkpoint, trained on different datasets with identical hyperparameters</li>
-    <li data-ok>Both started from the same base family, but one expanded/swapped its tokenizer vocabulary and retrained embeddings</li>
-    <li>Both were trained as rank-16 LoRA adapters off the exact same base</li>
-    <li>Both have small weight-delta L2 norms</li>
+    <li data-ok>Same base family, but one model remapped or expanded its tokenizer vocabulary</li>
+    <li>Same exact base checkpoint, trained on different domain datasets with identical settings</li>
+    <li>Two rank-16 LoRA adapters trained separately off the exact same base checkpoint</li>
+    <li>Two full-parameter fine-tunes from one base whose weight deltas have similar small norms</li>
   </ul>
   <p class="why">
-    Changing the vocabulary scrambles which token ID maps to which row of the embedding and LM head matrices;
-    averaging mismatched row semantics overlays two incompatible coordinate systems into pure noise.
-    Rule #1 of model merging is <strong>homologous lineage</strong>: identical base checkpoint, identical tokenizer, identical architecture config.
+    Expanding vocabulary changes tensor shapes (throwing a shape mismatch error), while remapping token IDs inside padded or reserved slots loads silently and overlays incompatible row semantics into pure noise.
+    Rule #1 of model merging is <strong>homologous lineage</strong>: identical base checkpoint, identical tokenizer, and identical architecture config.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">Which statement about QAT vs. PTQ is accurate?</p>
+  <p class="q">Which statement about Quantization-Aware Training (QAT) vs. Post-Training Quantization (PTQ) is accurate?</p>
   <ul class="opts">
-    <li>QAT requires zero training data</li>
-    <li data-ok>PTQ is usually sufficient for 4-bit weight-only LLM serving; QAT is reserved for ultra-low bit-widths, low-bit activations, or razor-thin accuracy margins</li>
-    <li>QAT is mathematically guaranteed to recover 100% of PTQ's accuracy drop</li>
-    <li>QLoRA is just another name for QAT</li>
+    <li>QAT needs zero training data and finishes on a single GPU in a few minutes</li>
+    <li>QAT is mathematically guaranteed to recover 100% of any PTQ perplexity drop</li>
+    <li data-ok>PTQ covers most 4-bit serving; QAT targets sub-4-bit or tight error caps</li>
+    <li>QLoRA is another name for QAT because both adapt base weights to rounding</li>
   </ul>
   <p class="why">
-    PTQ calibrates scales/zero-points cheaply on a small sample; QAT inserts fake-quant ops forward and STE gradients backward across a full training loop,
-    recovering a meaningful fraction of the drop rather than 100%
-    (e.g., ~34% on WikiText and ~45% on BBH in torchao's gemma3-12b-it benchmarks). QLoRA trains floating-point LoRA adapters atop a <em>frozen</em> 4-bit base,
-    which is distinct from QAT.
+    PTQ calibrates scales cheaply on a small batch; QAT inserts fake-quant ops forward and STE gradients backward across a training loop,
+    recovering a substantial fraction of the drop rather than 100% (e.g., ~34% on WikiText and ~45% on BBH in torchao's gemma3-12b-it benchmarks).
+    QLoRA freezes the 4-bit base and trains floating-point adapters atop it, which is distinct from QAT.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">A 7.2B parameter model stores weights in 4-bit with group size 128, keeping one fp16 scale and one fp16 zero-point per group. Its total weight size is closest to:</p>
+  <p class="q">A 10.0B-parameter model stores weights in 4-bit with group size 64, keeping one fp16 scale (2 B) and one fp16 zero-point (2 B) per group. Its total weight size is closest to:</p>
   <ul class="opts">
-    <li>1.8 GB, since 4-bit is one-quarter of fp16</li>
-    <li data-ok>3.85 GB: each weight costs \(0.5 + 4/128\) bytes — about 6% above the naive 3.62 GB figure</li>
-    <li>7.24 GB, identical to int8</li>
-    <li>14.5 GB, because scales must be stored in fp32</li>
+    <li>5.00 GB</li>
+    <li data-ok>5.63 GB</li>
+    <li>6.25 GB</li>
+    <li>10.0 GB</li>
   </ul>
   <p class="why">
-    4 bits (0.5 B) covers only the quantized integer; adding 2 B fp16 scale + 2 B fp16 zero per 128 weights gives
-    \(7.24\times10^{9} \times (0.5 + 4/128) \approx 3.85\) GB.
-    Real checkpoints often land slightly higher still when embeddings and the output head stay in fp16 —
-    exactly why Section 9 logs actual measured file ratios rather than trusting slideware 4.0× numbers.
+    Each 4-bit weight takes 0.5 B plus \(4/64 = 0.0625\) B of group scale and zero-point metadata, totaling \(0.5625\) B/weight.
+    Multiplying by \(10.0 \times 10^{9}\) gives \(5.625\text{ GB} \approx 5.63\text{ GB}\) — 12.5% above the naive 5.00 GB slideware figure.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">A model has \(L=32\), \(h_{kv}=8\), and \(d_h=128\) with fp16 KV cache. At 128K context (131,072 tokens), roughly how much VRAM does the KV cache take for <strong>a single</strong> sequence?</p>
+  <p class="q">A model has \(L = 40\) layers, \(h_{kv} = 4\) KV heads, and \(d_h = 128\) with fp16 (2 B) KV cache. How much VRAM does a <strong>single</strong> 65,536-token (64K) sequence require?</p>
   <ul class="opts">
-    <li>128 MiB</li>
-    <li>1 GiB</li>
-    <li data-ok>16 GiB: each token takes \(2\times32\times8\times128\times2 = 128\) KiB</li>
-    <li>Constant size regardless of context length</li>
+    <li>1.25 GiB</li>
+    <li>2.5 GiB</li>
+    <li data-ok>5.0 GiB</li>
+    <li>10.0 GiB</li>
   </ul>
   <p class="why">
-    \(128\ \text{KiB} \times 131072 = 16\) GiB — larger than the entire 14.5 GB fp16 model and 4× larger than 3.85 GB int4 weights.
-    In long-context serving, KV cache sets your concurrency ceiling while weights are paid only once — so weight-only quantization never solves long-context OOMs by itself.
+    Per-token KV size is \(2 \times 40 \times 4 \times 128 \times 2 = 81{,}920\text{ B} = 80\text{ KiB/token}\).
+    Across \(65{,}536 = 64 \times 1{,}024\) tokens, that equals \(80 \times 64\text{ MiB} = 5{,}120\text{ MiB} = 5.0\text{ GiB}\).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 6</div>
-  <p class="q">Your batch=1 interactive chat service decodes way too slowly per token and VRAM is nearly full. Following Section 8's symptom table, what is your best first move?</p>
+  <p class="q">Your batch=1 interactive chat service decodes far too slowly per token and VRAM is nearly full. Following Section 10's symptom table, what is the highest-ROI first move?</p>
   <ul class="opts">
-    <li>Unstructured-prune 50% of the FFN weights to trade sparsity for speed</li>
-    <li data-ok>Verify decode is memory-bandwidth-bound (streaming all weights per token), then apply 4-bit weight quantization; unstructured pruning neither shrinks dense bytes nor speeds up standard kernels</li>
-    <li>Halve the learning rate and pretrain again from scratch</li>
-    <li>Offload the KV cache over PCIe into system RAM</li>
+    <li>Unstructured-prune 50% of FFN weights in dense fp16 to cut decode math</li>
+    <li data-ok>Apply 4-bit weight quantization to shrink HBM reads and free VRAM</li>
+    <li>Enable FlashAttention to cut quadratic prefill compute during decoding</li>
+    <li>Offload the KV cache over PCIe into system RAM to free GPU memory</li>
   </ul>
   <p class="why">
-    Batch=1 decode step time is roughly "bytes read ÷ VRAM bandwidth." Zeroing weights inside dense tensors leaves byte traffic untouched,
-    whereas 4-bit weight quantization cuts weight traffic ~3.7× while freeing over 10 GB of VRAM at the same time.
-    Offloading KV over PCIe stalls every single decode step on slow host-bus transfers.
+    Batch=1 decode latency is roughly "weight bytes read ÷ VRAM bandwidth." Zeroing weights inside dense tensors leaves byte traffic untouched,
+    whereas 4-bit weight quantization cuts weight reads ~3.7× while freeing ~73% of weight VRAM (over 10 GB on a 7B model). Offloading KV over PCIe stalls every decode step.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 7</div>
-  <p class="q">Before and after quantizing, you measured perplexity on one small general eval file and saw a modest +0.2 delta. What crucial step is still missing?</p>
+  <p class="q">After quantizing a model, you check perplexity on one small general validation file and see only a +0.2 delta. What crucial step is still missing?</p>
   <ul class="opts">
-    <li>Nothing — +0.2 PPL already proves zero degradation everywhere</li>
-    <li data-ok>Test both a long-tail slice (long context, code, rare terms) and actual downstream task metrics — quantization damage clusters in the tail where broad PPL averages look fine</li>
-    <li>Push straight down to 2-bit until PPL moves more</li>
-    <li>Keep swapping calibration sets until PPL delta hits 0.00</li>
+    <li data-ok>Probe tail slices (long context, math, JSON) and downstream task evals</li>
+    <li>Nothing — a +0.2 general PPL delta confirms low loss across all tasks</li>
+    <li>Push weights straight down to 2-bit until general perplexity visibly jumps</li>
+    <li>Swap calibration corpora repeatedly until validation PPL delta hits 0.00</li>
   </ul>
   <p class="why">
-    Quantization hurts rare features, long-range reasoning, and strict formatting first — blind spots in small general PPL averages.
-    Furthermore, teacher-forced PPL doesn't measure multi-step generation or regression accuracy, so Module 09's task suite is mandatory.
-    Chasing 0.00 delta on one tiny file just overfits calibration choices.
+    Quantization damage clusters in rare features, long-range reasoning, and strict formatting — blind spots in broad general PPL averages.
+    Running Module 09's downstream task suite plus targeted tail probes catches silent regressions before production.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 8</div>
-  <p class="q">You prune a 5.64B-parameter fp16 FFN block to 50% unstructured sparsity and serialize it in standard 32-bit CSR sparse format. What happens to its memory footprint?</p>
+  <p class="q">An 8.0B-parameter fp16 FFN block (16.0 GB dense) is pruned to 50% unstructured sparsity (4.0B nonzeros) and saved in 32-bit CSR format (2 B value + 4 B column index per nonzero). Its approximate footprint is:</p>
   <ul class="opts">
-    <li>Halves from 11.3 GB down to ~5.6 GB alongside the nonzero count</li>
-    <li data-ok>Bloats to ~16.9 GB: every surviving 2-byte fp16 weight now carries a 4-byte column index, so 2.82B × 6 B exceeds the original 11.3 GB dense tensor</li>
-    <li>Stays 11.3 GB because CSR changes compute, not storage</li>
-    <li>Shrinks to ~6.3 GB, matching 2:4 structured sparsity</li>
+    <li>8.0 GB</li>
+    <li>9.0 GB</li>
+    <li>16.0 GB</li>
+    <li data-ok>24.0 GB</li>
   </ul>
   <p class="why">
-    Sparsity ledgers and storage ledgers are distinct: \(2.82\times10^{9}\times(2+4) = 16.9\) GB (plus row pointers), beating dense fp16's 11.3 GB.
-    6.3 GB belongs specifically to hardware-packed 2:4 structured sparsity (1.125 B effective per original weight via tiny 2-bit indices).
-    Pruning never saves memory unless paired with a compact index/structural format.
+    Every surviving 2-byte fp16 weight carries a 4-byte column index, so \(4.0 \times 10^{9} \times 6\text{ B} = 24.0\text{ GB}\) (plus row pointers) — 50% larger than the original 16.0 GB dense tensor.
+    (9.0 GB corresponds to hardware-packed 2:4 structured sparsity at \(1.125\text{ B/orig weight}\).)
   </p>
 </div>
 
-<div class="acc" data-t="Deep dive: Why does a merged model sometimes beat every individual source model?" data-badge="Optional">
-  <div class="acc-body">
-    <p>
-      First separate "merging" cleanly from "ensembling." Ensembling keeps all \(K\) checkpoints alive and averages their output logits,
-      multiplying serving cost by \(K\). Merging averages parameters once offline so serving cost stays <strong>unchanged</strong> at 1×.
-      Think of model merging as "stealing ensemble gains via weight-space arithmetic" — the real question is when that heist succeeds.
-    </p>
-    <p>
-      Write each fine-tuned checkpoint as \(\theta_k = \theta_{\text{pre}} + \delta_k\).
-      Whenever each \(\delta_k\) stays small relative to the width of the local low-loss basin, a first-order Taylor expansion around the base model gives:
-    </p>
-    \[ L(\theta_{\text{pre}} + \bar{\delta}) \approx L(\theta_{\text{pre}}) + \nabla L^{\top}\bar{\delta} \]
-    <p>
-      And around each fine-tuned minimum where \(\theta_k\) converged, \(\nabla L(\theta_k) \approx 0\) with locally convex curvature,
-      keeping interpolated loss low across the convex hull.
-      <em>That basin geometry is when "weight averaging ≈ logit ensembling" holds</em>,
-      governed jointly by loss-surface flatness and prediction confidence — analyzed and verified empirically by Wortsman et al.
-    </p>
-    <p><strong>Where does "beating every single source model" come from?</strong> Three effects stack together:</p>
-    <p>
-      <strong>① Averaging acts as implicit regularization.</strong> Each individual run overfits slightly to <em>its own</em> data shuffle or hyperparameter quirks;
-      averaging cancels out uncorrelated run-specific noise while reinforcing shared task signal.
-    </p>
-    <p>
-      <strong>② TIES / DARE perform implicit feature denoising.</strong>
-      Stripping tiny drift and resolving sign clashes (via trimming, sign election, or random drop-and-rescale)
-      keeps directions agreed upon across runs — treating cross-run consensus as a confidence filter.
-    </p>
-    <p>
-      <strong>③ Task deltas in high dimensions are nearly orthogonal.</strong>
-      Stacking nearly orthogonal subspaces packs distinct skills into one shared matrix with minimal cross-talk —
-      explaining why merging gets noticeably cleaner on <em>larger</em> foundation models where dimensionality is huge.
-    </p>
-    <p>
-      <strong>Conversely, break even one prerequisite</strong> (different base model, mismatched tokenizer,
-      unhandled sign clashes, or 10× mismatched delta norms) and the local basin approximation shatters on the spot,
-      sending loss vertical. <strong>That is why model merging feels binary — either surprisingly great or instant gibberish, with almost no middle ground.</strong>
-    </p>
-    <p>
-      <strong>Engineering rule</strong>: treat every merge as an empirical experiment, never a blind formula.
-      Print per-layer delta norm distributions beforehand, run full multi-task evals afterward,
-      and always benchmark against each unmerged specialist on its home task.
-      If two delta norms differ by an order of magnitude, normalize scales or inspect training steps before touching \(\lambda\).
-    </p>
-  </div>
+<div class="quiz">
+  <div class="qlabel">Self-test · 9</div>
+  <p class="q">Why does SmoothQuant (W8A8) divide activations by per-channel scales \(s_i\) while multiplying weights by \(s_i\) before quantizing both to 8-bit?</p>
+  <ul class="opts">
+    <li>It forces all weight matrices into 2:4 sparse blocks for Sparse Tensor Cores</li>
+    <li>It zeros out small fine-tuning deltas so multiple LoRA adapters merge cleanly</li>
+    <li data-ok>It migrates outlier difficulty from activations onto smoother weights for W8A8</li>
+    <li>It replaces uniform integer grids with 1.58-bit ternary values during pretraining</li>
+  </ul>
+  <p class="why">
+    Using the exact identity \(X W = (X S^{-1})(S W)\) with \(s_i = \max(|X_{:,i}|)^{\alpha} / \max(|W_{i,:}|)^{1-\alpha}\), SmoothQuant shrinks extreme activation outlier channels while mildly scaling the corresponding weight rows so both operands fit cleanly onto 8-bit integer grids.
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">Self-test · 10</div>
+  <p class="q">Why does KIVI quantize cached Keys per-channel while quantizing cached Values per-token in 2–4 bit KV-cache compression?</p>
+  <ul class="opts">
+    <li>Keys stay constant across layers, whereas Values change on every attention head</li>
+    <li data-ok>Keys carry persistent channel outliers, while Values quantize cleanly per token</li>
+    <li>Keys pass through softmax directly, whereas Values remain strictly in FP32 RAM</li>
+    <li>Keys are quantized before RoPE rotation, whereas Values are pruned with Wanda</li>
+  </ul>
+  <p class="why">
+    Cached Keys exhibit persistent outlier magnitudes along fixed feature channels across tokens, so per-channel quantization prevents one spike from blowing up every channel's scale; Values lack that fixed channel-spike pattern and quantize accurately per token.
+  </p>
 </div>
 `
 

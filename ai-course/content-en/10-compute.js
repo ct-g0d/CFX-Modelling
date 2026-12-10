@@ -1,4 +1,4 @@
-/* content-en/10-compute.js — Module 10: Your compute and toolchain */
+/* content-en/10-compute.js — Module 10: Compute Scaling */
 
 COURSE.registerEn({
 
@@ -9,585 +9,303 @@ COURSE.registerEn({
   tags: ["Industrial clusters", "Roofline", "6N FLOPs", "MFU"],
 
   body: String.raw`
-
 <p class="lead">
-  How much compute does training a large model actually burn? It is not a number you guess — three things pin it down: memory bandwidth (the memory wall), floating-point operation count (FLOPs), and cluster utilization (MFU).
-  This chapter settles the account: first use the Roofline model and arithmetic intensity to decide whether an operator is bandwidth-bound or compute-bound, then use matrix calculus to rigorously derive the classic Transformer's 6N FLOPs/token, and finally hand-compute MFU with real numbers from an 8×A100 / H100 training cluster.
+  A single NVIDIA H100 GPU can execute nearly \(10^{15}\) half-precision operations every second—yet pretraining a 70B language model on 15 trillion tokens requires \(6 \times 70\times 10^{9} \times 15\times 10^{12} = 6.3\times 10^{24}\) floating-point operations (FLOPs).
+  On one GPU running flat out at 100% peak speed, that job would take roughly <strong>200 years</strong>; spread across 4,096 H100s at 40% utilization, it finishes in about <strong>45 days</strong> (or ~23 days on 8,192 GPUs).
+  Three numbers govern every training and inference budget you will ever encounter: <strong>arithmetic intensity</strong> (where the Roofline model separates memory-bound from compute-bound work), the <strong>\(6N\) rule</strong> (derived from forward and backward matrix multiplications), and <strong>Model FLOPs Utilization (MFU)</strong> (the fraction of rated peak speed a cluster actually turns into useful model math).
 </p>
 
 <h3>1. The industrial compute ladder and cluster scale</h3>
 <table class="tbl">
-  <thead><tr><th>Model scale</th><th>Typical training corpus (tokens)</th><th>Theoretical pretraining compute (6ND FLOPs)</th><th>Typical cluster hardware</th><th>Physical training duration</th></tr></thead>
+  <thead><tr><th>Model scale</th><th>Training corpus (tokens)</th><th>Compute (\(6ND\) FLOPs)</th><th>Typical cluster hardware</th><th>Active training duration (@ ~40% MFU)</th></tr></thead>
   <tbody>
-    <tr><td><strong>7B (e.g. LLaMA-2/3-8B)</strong></td><td>2.0 – 15.0 trillion (T)</td><td>\(8.4 \times 10^{22} \sim 6.3 \times 10^{23}\)</td><td>1,024 – 2,048 H100 SXM5</td><td>about 14 – 30 days</td></tr>
-    <tr><td><strong>70B (e.g. LLaMA-3-70B)</strong></td><td>15.0 trillion (T)</td><td>\(6.3 \times 10^{24}\) FLOPs</td><td>4,096 – 8,192 H100 SXM5</td><td>about 25 – 45 days</td></tr>
-    <tr><td><strong>405B (e.g. LLaMA-3-405B)</strong></td><td>15.6 trillion (T)</td><td>\(3.8 \times 10^{25}\) FLOPs</td><td>16,384 H100 SXM5 (RoCEv2 / IB interconnect)</td><td>about 54 days (cluster MFU ≈ 38%–41%)</td></tr>
+    <tr><td><strong>Llama 3 8B</strong></td><td>15.0 trillion (T)</td><td>\(7.2 \times 10^{23}\) FLOPs</td><td>1,024–2,048 H100 SXM5</td><td>about 10–21 days</td></tr>
+    <tr><td><strong>Llama 3 70B</strong></td><td>15.0 trillion (T)</td><td>\(6.3 \times 10^{24}\) FLOPs</td><td>4,096–8,192 H100 SXM5</td><td>about 23–45 days</td></tr>
+    <tr><td><strong>Llama 3 405B</strong></td><td>15.6 trillion (T)</td><td>\(3.8 \times 10^{25}\) FLOPs</td><td>16,384 H100 SXM5 (RoCEv2 / InfiniBand)</td><td>about 66–71 days active (38%–41% MFU; ~78 days wall-clock incl. restarts)</td></tr>
   </tbody>
 </table>
 <p>
-  <strong>Get a feel for the scale first</strong>: why is a frontier model never run on one card? Take one H100 SXM5 — its half-precision Tensor Core peak is already close to \(10^{15}\) floating-point operations per second, yet training a 70B model would still take <strong>200 years of nonstop compute on a single card</strong>. So real engineering has three jobs: spread the cluster out for parallelism, wire up the network between cards, and push memory bottlenecks down with operator optimization.
+  <strong>Feel the scale before touching a formula:</strong> a modern GPU is astonishingly fast, yet frontier pretraining remains a multi-month industrial expedition.
+  (Sparse Mixture-of-Experts models replace \(6ND\) with \(6 N_{\text{active}} D\)—for example, DeepSeek-V3's 671B-total / 37B-active model trained on 14.8T tokens burned \(3.3 \times 10^{24}\) FLOPs and finished pretraining in 2.664M H800 GPU-hours, or ~54 days on 2,048 GPUs in FP8.)
+  That chasm defines LLM systems engineering: split the job across thousands of GPUs, link them over high-speed fabrics like InfiniBand or RoCEv2 (RDMA over Converged Ethernet), and stop the memory bus from starving the math cores.
 </p>
 
-<h3>2. Hardware limits and the Roofline model: arithmetic intensity and the memory bottleneck</h3>
+<h3>2. Hardware limits and the Roofline model: arithmetic intensity and the memory wall</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you have seen the scale table for real clusters and know roughly what order of magnitude a model's compute is.
-  <strong>What this section adds:</strong> draw a ceiling for the hardware — which hits its limit first, compute or bandwidth.
-  <strong>How to read it:</strong> just grab the one quantity "arithmetic intensity" (how many computations per byte moved) and you can derive the conclusions on both sides of the knee yourself.
+  A GPU is like a world-class chef trapped behind a narrow pantry door: its Tensor Cores multiply numbers at blistering speed (\(P_{\text{peak}}\)), while its <span class="t" data-tterm="High Bandwidth Memory (HBM)" data-d="Stacked on-package GPU memory supplying multi-TB/s bandwidth to feed Tensor Cores.">High Bandwidth Memory (HBM)</span> hauls weights across a much tighter pipe (\(B_{\text{mem}}\)).
+</p>
+
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong><span class="t" data-tterm="Arithmetic intensity" data-d="Ratio of total floating-point operations executed to bytes transferred between HBM and compute cores, measured in FLOP/Byte.">Arithmetic intensity</span> (\(I\))</strong> is the ratio of total floating-point operations executed to total bytes moved between HBM and compute cores, measured in FLOP/Byte: \(I = \text{FLOPs} / M\).</p>
+  <p><strong><span class="t" data-tterm="Roofline model" data-d="Performance bound showing attainable compute is capped by the minimum of peak compute and memory bandwidth times arithmetic intensity.">Roofline model</span></strong> states that attainable speed cannot exceed the smaller of peak compute (\(P_{\text{peak}}\)) and bandwidth-capped throughput (\(I \cdot B_{\text{mem}}\)); the crossover \(I^* = P_{\text{peak}} / B_{\text{mem}}\) is the hardware's <strong><span class="t" data-tterm="Ridge point" data-d="Critical arithmetic intensity I* = P_peak / B_mem where a workload transitions from memory-bound to compute-bound.">ridge point</span></strong> (knee).</p>
+</section>
+
+<p>
+  In plain terms, arithmetic intensity asks: <em>for every byte hauled out of HBM, how much math do you squeeze out of it before discarding it?</em>
+  Load 33.55 MB of weights just to multiply a single token, and your Tensor Cores spend 99% of their time idle waiting on memory. Share those exact same 33.55 MB across 4,096 tokens in a batch, and the pantry stops being the bottleneck—your cores run flat out.
 </p>
 
 <section class="blk blk-m">
-
-  <h4><span class="ic">∑</span>Setup and notation</h4>
-
+  <h4><span class="ic">∑</span>Core notation and Roofline equations</h4>
   <ul>
-
-    <li><strong>Floating-point operations (FLOPs)</strong>: how many floating-point operations one computation performs in total — just a count, with no unit. The lowercase <code>s</code> at the end is plural (operations), distinguishing it from the rate unit <code>FLOPS</code> (FLOP/s, floating-point operations per second).</li>
-
-    <li><strong>Multiply-accumulate (MACs)</strong>: what hardware actually executes is \( a \leftarrow a + (b \times c) \) — one multiply plus one add — so theory and hardware benchmarks uniformly agree:
-
-      \[ 1 \text{ MAC} = 2 \text{ FLOPs} \]
-
+    <li><strong>FLOPs vs. FLOP/s (FLOPS):</strong> lowercase <code>s</code> in <code>FLOPs</code> means plural operations (a count); <code>FLOP/s</code> or <code>TFLOP/s</code> is a rate (operations per second).</li>
+    <li><strong>MACs and dense <span class="t" data-tterm="GEMM" data-d="General Matrix Multiply: the core dense matrix-multiplication kernel powering Transformer linear projections and Tensor Cores.">GEMM</span>:</strong> hardware executes fused multiply-accumulates \(a \leftarrow a + b \times c\) (\(1\text{ MAC} = 2\text{ FLOPs}\)). Multiplying \(A \in \mathbb{R}^{m\times k}\) by \(B \in \mathbb{R}^{k\times n}\) produces \(m\cdot n\) dot products of \(k\) MACs each (starting from \(0\), hence \(2k\) FLOPs rather than \(2k - 1\)):
+      \[ \mathrm{FLOPs}_{\text{GEMM}} = 2\, m\, n\, k \]
     </li>
-
-    <li><strong>General matrix multiplication complexity theorem</strong>: let \( A \in \mathbb{R}^{m \times k} \) multiply \( B \in \mathbb{R}^{k \times n} \), giving \( C = AB \in \mathbb{R}^{m \times n} \). The output has \( m \times n \) elements, each a \( k \)-dimensional dot product (\( k \) multiplies plus \( k \) adds, i.e. \( k \) MACs). So dense GEMM's exact floating-point count is:
-
-      \[ \text{FLOPs}_{\text{GEMM}} = 2 \cdot m \cdot n \cdot k \]
-
+    <li><strong>Roofline ceiling and ridge point:</strong> with memory traffic \(M\) (bytes), peak compute \(P_{\text{peak}}\) (FLOP/s), and memory bandwidth \(B_{\text{mem}}\) (bytes/s):
+      \[ I = \frac{\text{Total FLOPs}}{M}, \qquad P_{\text{attainable}} = \min\!\big(P_{\text{peak}},\; I \cdot B_{\text{mem}}\big), \qquad I^* = \frac{P_{\text{peak}}}{B_{\text{mem}}} \]
+      When \(I \lt I^*\) the kernel is <strong>memory-bound</strong>; only for \(I \ge I^*\) does it enter the <strong>compute-bound</strong> ceiling.
     </li>
-
-    <li><strong>Memory traffic (\( M \)) and arithmetic intensity (\( I \))</strong>:
-
-      arithmetic intensity is total operations divided by the number of bytes moved between the compute cores and HBM/DRAM:
-
-      \[ I = \frac{\text{Total FLOPs}}{M} \quad (\text{FLOP/Byte}) \]
-
-    </li>
-
-    <li><strong>Roofline model</strong>:
-
-      how fast one card can actually run is capped by two ceilings: the chip's theoretical peak \( P_{\text{peak}} \) (in \( \text{FLOP/s} \)) and memory bandwidth \( B_{\text{mem}} \) (in \( \text{Byte/s} \)). The smaller of the two is attainable performance \( P_{\text{attainable}} \):
-
-      \[ P_{\text{attainable}} = \min(P_{\text{peak}}, \; I \cdot B_{\text{mem}}) \]
-
-      The intersection of the two ceilings is the turning-point intensity:
-
-      \[ I^* = \frac{P_{\text{peak}}}{B_{\text{mem}}} \]
-
-      \( I < I^* \) means the algorithm sits in the <strong>memory-bound region</strong> — bandwidth decides the speed. Only \( I \ge I^* \) enters the <strong>compute-bound region</strong>, where you can approach the hardware's compute ceiling.
-
-    </li>
-
   </ul>
-
 </section>
-
-
+<p>
+  Beyond increasing batch size, <span class="t" data-tterm="Kernel fusion" data-d="Combining consecutive GPU operations into one kernel so intermediate tensors stay in fast on-chip SRAM instead of round-tripping through HBM."><strong>kernel fusion</strong></span>—via FlashAttention, custom Triton kernels, or <code>torch.compile</code>—keeps intermediate tensors inside fast on-chip SRAM instead of writing and re-reading them from HBM. Slashing memory traffic \(M\) raises arithmetic intensity \(I\) directly without changing total FLOPs.
+</p>
 
 <section class="blk blk-tip">
-
   <h4><span class="ic">✓</span>Small-number scratchpad (Scratchpad 1)</h4>
-
-  <p>On scratch paper, invent an easy card: peak compute \( P_{\text{peak}} = 100 \text{ TFLOPS} = 10^{14} \text{ FLOP/s} \), memory bandwidth \( B_{\text{mem}} = 1000 \text{ GB/s} = 10^{12} \text{ Byte/s} \).</p>
-
-  <p>Its turning-point arithmetic intensity is:</p>
-
-  \[ I^* = \frac{10^{14} \text{ FLOP/s}}{10^{12} \text{ Byte/s}} = 100 \text{ FLOP/Byte} \]
-
-  <p>Now compare two real scenarios:</p>
-
+  <p>Invent a clean toy GPU: \(P_{\text{peak}} = 100\text{ TFLOP/s} = 10^{14}\text{ FLOP/s}\), \(B_{\text{mem}} = 1{,}000\text{ GB/s} = 10^{12}\text{ B/s}\). Its ridge point is \(I^* = 10^{14} / 10^{12} = \mathbf{100\text{ FLOP/Byte}}\).</p>
   <ol>
-
-    <li><strong>Scenario A: single-token autoregressive decoding of a large model (batch size = 1)</strong><br />
-
-      Read one layer's weight matrix \( W \in \mathbb{R}^{4096 \times 4096} \) (stored in FP16, 2 bytes per parameter, so weight size \( 4096^2 \times 2 = 33,554,432 \text{ Bytes} \approx 33.55 \text{ MB} \)), and multiply it by the current single-token activation row vector \( x \in \mathbb{R}^{1 \times 4096} \).<br />
-
-      - Operations: \( 2 \cdot 1 \cdot 4096 \cdot 4096 = 2 \times 4096^2 \approx 3.355 \times 10^7 \text{ FLOPs} \).<br />
-
-      - Memory traffic: the entire weight \( W \) must be read from HBM into cache, \( M \approx 3.355 \times 10^7 \text{ Bytes} \).<br />
-
-      - Arithmetic intensity:
-
-      \[ I_A = \frac{2 \times 4096^2 \text{ FLOPs}}{2 \times 4096^2 \text{ Bytes}} = 1 \text{ FLOP/Byte} \]
-
-      - Attainable performance:
-
-      \[ P_{\text{attainable}} = \min(10^{14}, \; 1 \times 10^{12}) = 10^{12} \text{ FLOP/s} = 1 \text{ TFLOPS} \]
-
-      <strong>Conclusion</strong>: hardware utilization is only \( \frac{1 \text{ TFLOPS}}{100 \text{ TFLOPS}} = 1\% \); the compute cores spend 99% of their time waiting for HBM to deliver parameters. That is the mathematical reason single-stream autoregressive inference is slow.
-
+    <li><strong>Scenario A — Single-token decode (\(B = 1\)):</strong> multiply \(x \in \mathbb{R}^{1\times 4096}\) by FP16 weight \(W \in \mathbb{R}^{4096\times 4096}\) (\(33.55\text{ MB}\)).
+      Operations \(= 2 \times 4096^2 \approx 3.355\times 10^7\text{ FLOPs}\); traffic \(M \approx 2 \times 4096^2\text{ bytes}\) (neglecting the tiny 16.4 KB input/output vectors).
+      \[ I_A \approx \frac{2\times 4096^2}{2\times 4096^2} \approx \mathbf{1\text{ FLOP/Byte}} \implies P_{\text{attainable}} = \min(10^{14},\; 1\times 10^{12}) = \mathbf{1\text{ TFLOP/s}} \]
+      Hardware utilization is just <strong>1%</strong>—99% of the time, Tensor Cores sit waiting for HBM.
     </li>
-
-    <li><strong>Scenario B: large-batch dense GEMM during pretraining (input has 4096 tokens)</strong><br />
-
-      Let the input matrix be \( X \in \mathbb{R}^{4096 \times 4096} \), again multiplied by weight \( W \in \mathbb{R}^{4096 \times 4096} \).<br />
-
-      - Operations: \( 2 \cdot 4096 \cdot 4096 \cdot 4096 = 2 \times 4096^3 \approx 1.374 \times 10^{11} \text{ FLOPs} \).<br />
-
-      - Memory traffic: read \( X \), read \( W \), write result \( Y \), total data \( 3 \times 4096^2 \times 2 \text{ Bytes} \approx 1.007 \times 10^8 \text{ Bytes} \).<br />
-
-      - Arithmetic intensity:
-
-      \[ I_B = \frac{2 \times 4096^3}{6 \times 4096^2} = \frac{4096}{3} \approx 1365.3 \text{ FLOP/Byte} \]
-
-      - Attainable performance: since \( 1365.3 \text{ FLOP/Byte} \gg I^* = 100 \text{ FLOP/Byte} \), we are well past the knee in the compute-bound region, so \( P_{\text{attainable}} = 100 \text{ TFLOPS} \).<br />
-
-      <strong>The key difference</strong>: the same weight is shared by 4096 tokens, so one HBM read is amortized across the whole batch and utilization climbs from 1% all the way to the theoretical peak.
-
+    <li><strong>Scenario B — Large-batch prefill / training (4,096 tokens):</strong> multiply \(X \in \mathbb{R}^{4096\times 4096}\) by \(W \in \mathbb{R}^{4096\times 4096}\).
+      Operations \(= 2\times 4096^3 \approx 1.374\times 10^{11}\text{ FLOPs}\); traffic (read \(X\), read \(W\), write \(Y\)) \(= 3 \times 4096^2 \times 2 = 6\times 4096^2\text{ bytes}\).
+      \[ I_B = \frac{2\times 4096^3}{6\times 4096^2} = \frac{4096}{3} \approx \mathbf{1{,}365.3\text{ FLOP/Byte}} \gg I^* = 100 \implies P_{\text{attainable}} = \mathbf{100\text{ TFLOP/s}} \]
+      Sharing one HBM weight load across 4,096 tokens pushes utilization from 1% straight to the compute ceiling (for any \(d \times d\) BF16 layer, exact intensity is \(I(B) = B / (1 + 2B/d)\), which bends below \(B\) once \(B\) approaches \(d\)).
     </li>
-
   </ol>
-
 </section>
+
+<h4>Real-world accelerator Roofline reference (dense BF16 / FP16)</h4>
+<table class="tbl small">
+  <thead><tr><th>Accelerator</th><th>Dense BF16 peak (\(P_{\text{peak}}\))</th><th>HBM capacity &amp; bandwidth (\(B_{\text{mem}}\))</th><th>Ridge point \(I^* = P_{\text{peak}}/B_{\text{mem}}\)</th></tr></thead>
+  <tbody>
+    <tr><td><strong>NVIDIA A100 SXM4</strong></td><td>312 TFLOP/s</td><td>80 GB HBM2e · 2,039 GB/s</td><td><strong>153 FLOP/Byte</strong></td></tr>
+    <tr><td><strong>NVIDIA H100 SXM5</strong></td><td>989 TFLOP/s (1,979 FP8)</td><td>80 GB HBM3 · 3,350 GB/s</td><td><strong>295 FLOP/Byte</strong></td></tr>
+    <tr><td><strong>NVIDIA H200 SXM</strong></td><td>989 TFLOP/s (1,979 FP8)</td><td>141 GB HBM3e · 4,800 GB/s</td><td><strong>206 FLOP/Byte</strong></td></tr>
+    <tr><td><strong>NVIDIA B200 SXM</strong></td><td>2,250 TFLOP/s (4,500 FP8 · 9,000 FP4)</td><td>180 GB HBM3e (192 GB GB200) · 8,000 GB/s</td><td><strong>281 FLOP/Byte</strong></td></tr>
+    <tr><td><strong>AMD Instinct MI355X</strong></td><td>2,516 TFLOP/s (5,033 FP8 · 10,066 FP4)</td><td>288 GB HBM3e · 8,000 GB/s</td><td><strong>315 FLOP/Byte</strong></td></tr>
+    <tr><td><strong>Google TPU v7 (Ironwood)</strong></td><td>2,307 TFLOP/s (4,614 FP8)</td><td>192 GB HBM3e · 7,380 GB/s</td><td><strong>313 FLOP/Byte</strong></td></tr>
+  </tbody>
+</table>
+<p>
+  Notice the historic trend: compute grew faster than HBM bandwidth from A100 to H100, pushing the BF16 ridge point from \(153\) up to \(295\text{ FLOP/Byte}\)—forcing inference servers to batch far more tokens just to saturate newer chips (and explaining why H200's wider 4.8 TB/s HBM3e pipe was such a big win for decode). Across NVIDIA, AMD, and Google's 2025–2026 flagships, dense BF16 ridge points converged around <strong>280–315 FLOP/Byte</strong>—with Blackwell Ultra B300 expanding HBM3e to 288 GB (13,500 TFLOP/s FP4) and early-ramp HBM4 platforms such as Vera Rubin pushing bandwidth further. Dropping weight precision from BF16 to FP8 (or FP8 to FP4) halves bytes per weight and doubles dense peak compute, doubling memory-bound decode throughput while leaving the token-batch ridge \(B^*\) roughly unchanged.
+</p>
 
 <div class="viz" data-viz="roofline"></div>
 
-<h3>3. The classic 6N derivation: rigorous proof from one Transformer layer to 6N FLOPs/token for the whole network</h3>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild: trading Tensor Cores for bandwidth on export-capped H800s (DeepSeek-V3, Dec 2024)</h4>
+  <p>
+    The Roofline model dictated how <strong>DeepSeek-V3 (Dec 2024)</strong> was written at the assembly level.
+    Export-controlled <strong>NVIDIA H800</strong> GPUs cut <strong>intra-node NVLink</strong> bandwidth roughly in half compared to H100s (400 GB/s vs. 900 GB/s bidirectional), creating a severe bottleneck whenever MoE tokens had to forward between cross-node InfiniBand links and intra-node NVLink.
+    DeepSeek bypassed high-level CUDA wrappers, dropped into NVIDIA's low-level <strong>PTX assembly</strong>, and dedicated <strong>20 of each GPU's 132 Streaming Multiprocessors (SMs)</strong> to cross-node InfiniBand and intra-node NVLink communication, compression, and routing.
+    Sacrificing ~15% of raw compute cores kept the remaining 112 SMs compute-bound through near-complete inter-GPU All-to-All overlap—beating naive setups where all 132 SMs stalled waiting on the network.
+  </p>
+</section>
+
+<h3>3. The \(6N\) derivation: from one Transformer layer to \(6ND\) FLOPs</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know the bottleneck can be compute or bandwidth.
-  <strong>What this section adds:</strong> rigorously prove the statement "each token needs 6N floating-point operations."
-  <strong>How to read it:</strong> this is one of the formulas in the course most worth deriving by hand. First look at the itemized table (projections 6d², output 2d², MLP 16d²), then follow the derivation.
+  Every scaling-law paper quotes the same rule: training an \(N\)-parameter Transformer on \(D\) tokens burns \(6ND\) FLOPs. It falls directly out of counting dense GEMMs (\(2mnk\)) across one forward pass (1 GEMM per linear layer) and one backward pass (2 GEMMs per linear layer)—rising to \(8N\) under full activation checkpointing.
 </p>
 
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>The \(6N\) rule</strong> counts \(2N\) FLOPs/token forward plus \(4N\) FLOPs/token backward for dense linear layers.</p>
+  <p><strong><span class="t" data-tterm="Activation checkpointing" data-d="Discarding intermediate forward activations to save VRAM and recomputing them during backward, trading ~33% extra compute for much lower memory.">Activation checkpointing</span></strong> discards intermediate forward activations to save VRAM and recomputes them during backward, raising total training compute to \(2N + 2N + 4N = 8N\) FLOPs/token.</p>
+</section>
+
 <section class="blk blk-m">
-
-  <h4><span class="ic">∑</span>Setup and standard one-layer Transformer block structure</h4>
-
-  <p>
-
-    Let a standard Transformer block have hidden dimension \( d \), attention head count \( h \), per-head dimension \( d_k = d/h \), and MLP intermediate feed-forward dimension expanded to \( d_{\text{ff}} = 4d \).
-
-    Below, all computation is attributed to <strong>one token</strong> (input is a row vector \( x \in \mathbb{R}^{1 \times d} \)):
-
-  </p>
-
+  <h4><span class="ic">∑</span>Forward pass: \(2N\) FLOPs per token on a standard block</h4>
+  <p>For a classic Transformer block with hidden width \(d\), \(h\) attention heads of width \(d_k = d/h\), and MLP expansion \(d_{\text{ff}} = 4d\), attribute forward GEMMs to one token row vector \(x \in \mathbb{R}^{1\times d}\):</p>
   <table class="tbl small">
-
-    <thead><tr><th>Submodule</th><th>Operation and matrix dimensions</th><th>Parameter count</th><th>Forward GEMM FLOPs per token</th></tr></thead>
-
+    <thead><tr><th>Submodule</th><th>Weight matrices</th><th>Parameters</th><th>Forward GEMM FLOPs / token</th></tr></thead>
     <tbody>
-
-      <tr><td>MHA attention</td><td>\( Q, K, V \) three linear projections: \( W_Q, W_K, W_V \in \mathbb{R}^{d \times d} \)</td><td>\( 3d^2 \)</td><td>\( 3 \times (2 \cdot 1 \cdot d \cdot d) = 6d^2 \) FLOPs</td></tr>
-
-      <tr><td>MHA attention</td><td>Attention output linear projection: \( W_O \in \mathbb{R}^{d \times d} \)</td><td>\( d^2 \)</td><td>\( 2 \cdot 1 \cdot d \cdot d = 2d^2 \) FLOPs</td></tr>
-
-      <tr><td>MLP feed-forward</td><td>Layer 1 up-projection: \( W_1 \in \mathbb{R}^{d \times 4d} \)</td><td>\( 4d^2 \)</td><td>\( 2 \cdot 1 \cdot d \cdot 4d = 8d^2 \) FLOPs</td></tr>
-
-      <tr><td>MLP feed-forward</td><td>Layer 2 down-projection: \( W_2 \in \mathbb{R}^{4d \times d} \)</td><td>\( 4d^2 \)</td><td>\( 2 \cdot 1 \cdot 4d \cdot d = 8d^2 \) FLOPs</td></tr>
-
-      <tr><td><strong>One-layer total</strong></td><td><strong>Sum of all dense weight matrix multiplies</strong></td><td><strong>\( N_{\text{layer}} = 12d^2 \)</strong></td><td><strong>\( \text{FLOPs}_{\text{fwd}} = 24d^2 = 2 N_{\text{layer}} \)</strong></td></tr>
-
+      <tr><td>Attention projections</td><td>\(W_Q, W_K, W_V \in \mathbb{R}^{d\times d}\)</td><td>\(3d^2\)</td><td>\(3 \times 2d^2 = 6d^2\)</td></tr>
+      <tr><td>Attention output</td><td>\(W_O \in \mathbb{R}^{d\times d}\)</td><td>\(d^2\)</td><td>\(2d^2\)</td></tr>
+      <tr><td>MLP up &amp; down</td><td>\(W_1 \in \mathbb{R}^{d\times 4d},\; W_2 \in \mathbb{R}^{4d\times d}\)</td><td>\(8d^2\)</td><td>\(8d^2 + 8d^2 = 16d^2\)</td></tr>
+      <tr><td><strong>One-layer total</strong></td><td><strong>All dense linear layers</strong></td><td><strong>\(N_{\text{layer}} = 12d^2\)</strong></td><td><strong>\(24d^2 = 2 N_{\text{layer}}\)</strong></td></tr>
     </tbody>
-
   </table>
-
 </section>
-
-
 
 <section class="blk blk-tip">
-
-  <h4><span class="ic">✓</span>Small-number scratchpad (Scratchpad 2: set \( d=2 \))</h4>
-
-  <p>Plug the tiniest numbers into scratch paper to verify the algebraic identity: take hidden dimension \( d = 2 \), MLP expansion \( d_{\text{ff}} = 4 \times 2 = 8 \). Input single-token vector \( x \in \mathbb{R}^{1 \times 2} \).</p>
-
-  <ol>
-
-    <li>One-layer parameter count: \( N_{\text{layer}} = 12 \cdot 2^2 = 48 \) parameters.</li>
-
-    <li>Forward multiplication item by item:
-
-      <br />- 3 projections \( x W_Q, x W_K, x W_V \): each is \( (1 \times 2) \times (2 \times 2) \), so \( 2 \cdot 1 \cdot 2 \cdot 2 = 8 \text{ FLOPs} \), and 3 of them total \( 24 \text{ FLOPs} \).
-
-      <br />- Output projection \( \text{context} \times W_O \): \( (1 \times 2) \times (2 \times 2) \), so \( 8 \text{ FLOPs} \). The attention part totals \( 32 \text{ FLOPs} \).
-
-      <br />- MLP up-projection \( x W_1 \): \( (1 \times 2) \times (2 \times 8) \), so \( 2 \cdot 1 \cdot 2 \cdot 8 = 32 \text{ FLOPs} \).
-
-      <br />- MLP down-projection \( h W_2 \): \( (1 \times 8) \times (8 \times 2) \), so \( 2 \cdot 1 \cdot 8 \cdot 2 = 32 \text{ FLOPs} \). The MLP part totals \( 64 \text{ FLOPs} \).
-
-    </li>
-
-    <li>Total forward FLOPs: \( \text{FLOPs}_{\text{fwd}} = 32 + 64 = 96 \text{ FLOPs} \).</li>
-
-    <li>Check the ratio:
-
-      \[ \frac{\text{FLOPs}_{\text{fwd}}}{N_{\text{layer}}} = \frac{96}{48} = 2 \]
-
-      <strong>Verified</strong>: the forward pass consumes exactly \( 2N \) FLOPs per token.
-
-    </li>
-
-  </ol>
-
+  <h4><span class="ic">✓</span>Tiny-number check (Scratchpad 2: \(d = 2,\; d_{\text{ff}} = 8\))</h4>
+  <p>Here \(N_{\text{layer}} = 12 \times 2^2 = 48\) parameters. Counting each forward multiply for \(x \in \mathbb{R}^{1\times 2}\): \(W_Q, W_K, W_V\) take \(3 \times (2\cdot 1\cdot 2\cdot 2) = 24\) FLOPs; \(W_O\) takes \(8\) FLOPs; \(x W_1\) takes \(2\cdot 1\cdot 2\cdot 8 = 32\) FLOPs; and \(u W_2\) (where \(u \in \mathbb{R}^{1\times 8}\) is the MLP hidden vector) takes \(2\cdot 1\cdot 8\cdot 2 = 32\) FLOPs. Total \(= 24 + 8 + 32 + 32 = 96 = \mathbf{2 \times 48}\) FLOPs.</p>
 </section>
-
-
 
 <section class="blk blk-tip">
-
-  <h4><span class="ic">✓</span>Warm up with a scalar first: why backward is exactly twice forward</h4>
-
-  <p>Forget matrices and look at \(y = x\,w\). Forward does one multiply; backward receives the upstream gradient \(g\) and must compute two things: \(\partial\mathcal{L}/\partial x = g\,w\) and \(\partial\mathcal{L}/\partial w = x\,g\) — two multiplies.</p>
-
-  <p>One versus two — that is the whole intuition behind 2N versus 4N. The matrix version just swaps each scalar multiply for a GEMM (\(GW^T\) propagates the gradient, \(X^TG\) computes the weight gradient). LLM payoff: the 6 in the 6N theorem is \(6 = 2 + 4\), and the MFU ledger multiplies throughput by exactly that 6.</p>
-
+  <h4><span class="ic">✓</span>Scalar warmup: why backward is twice forward</h4>
+  <p>Drop matrices and look at \(y = x\,w\). Forward runs <strong>1 multiply</strong>. Backward receives upstream gradient \(g = \partial\mathcal{L}/\partial y\) and must compute <strong>2 multiplies</strong>: \(\partial\mathcal{L}/\partial x = g\,w\) (to pass backward) and \(\partial\mathcal{L}/\partial w = x\,g\) (to update \(w\)). One vs. two is the entire reason \(6 = 2 + 4\).</p>
 </section>
-
-
 
 <section class="blk blk-m">
-
-  <h4><span class="ic">∑</span>Why backpropagation is strictly \( 4N \) FLOPs — a rigorous matrix-calculus proof</h4>
-
-  <p>Many people intuitively assume backward should be symmetric with forward, hence 2N. Let us derive it with the standard multivariate chain rule:</p>
-
-  <p>Consider the forward computation of a generic fully connected layer:</p>
-
-  \[ Y = X W \]
-
-  <p>where input activation matrix \( X \in \mathbb{R}^{B \times d_{\text{in}}} \), parameter weight \( W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}} \), output feature \( Y \in \mathbb{R}^{B \times d_{\text{out}}} \). The layer has \( N_{\text{param}} = d_{\text{in}} d_{\text{out}} \) parameters.</p>
-
-  <p><strong>Forward compute</strong>: one matrix multiply, consuming \( 2 \cdot B \cdot d_{\text{in}} \cdot d_{\text{out}} = 2 B N_{\text{param}} \) FLOPs.</p>
-
-  <p>During backpropagation, with scalar loss \( \mathcal{L} \), the backward pass receives the upstream gradient tensor from the layer above:</p>
-
-  \[ G = \frac{\partial \mathcal{L}}{\partial Y} \in \mathbb{R}^{B \times d_{\text{out}}} \]
-
-  <p>To keep propagating gradients to earlier layers and simultaneously compute the weight update, the computation graph must perform <strong>two independent matrix multiplications</strong>:</p>
-
+  <h4><span class="ic">∑</span>Element-by-element proof that backward costs \(4N\) FLOPs</h4>
+  <p>For any linear layer \(Y = X W\) with \(X \in \mathbb{R}^{B\times d_{\text{in}}}\), \(W \in \mathbb{R}^{d_{\text{in}}\times d_{\text{out}}}\) (\(N_{\text{param}} = d_{\text{in}} d_{\text{out}}\)), and upstream gradient \(G = \partial\mathcal{L}/\partial Y \in \mathbb{R}^{B\times d_{\text{out}}}\), each entry is \(Y_{ik} = \sum_j X_{ij} W_{jk}\). Applying the ordinary chain rule component by component:</p>
   <ol>
-
-    <li><strong>Step 1: gradient with respect to input activations (to propagate further back)</strong><br />
-
-      Matrix differential gives:
-
-      \[ \frac{\partial \mathcal{L}}{\partial X} = G W^T \]
-
-      Dimension check: \( (B \times d_{\text{out}}) \times (d_{\text{out}} \times d_{\text{in}}) \rightarrow (B \times d_{\text{in}}) \).<br />
-
-      FLOPs:
-
-      \[ \text{FLOPs}_{\text{grad\_input}} = 2 \cdot B \cdot d_{\text{out}} \cdot d_{\text{in}} = 2 B N_{\text{param}} \]
-
+    <li><strong>Input gradient (propagated to earlier layers):</strong>
+      \[ \frac{\partial \mathcal{L}}{\partial X_{ij}} = \sum_{k} \frac{\partial \mathcal{L}}{\partial Y_{ik}}\frac{\partial Y_{ik}}{\partial X_{ij}} = \sum_{k} G_{ik} W_{jk} = (G W^\top)_{ij} \quad\Longrightarrow\quad \mathrm{FLOPs} = 2 B d_{\text{out}} d_{\text{in}} = 2 B N_{\text{param}} \]
     </li>
-
-    <li><strong>Step 2: gradient with respect to the weight matrix (for the optimizer to update weights)</strong><br />
-
-      Similarly from matrix differential:
-
-      \[ \frac{\partial \mathcal{L}}{\partial W} = X^T G \]
-
-      Dimension check: \( (d_{\text{in}} \times B) \times (B \times d_{\text{out}}) \rightarrow (d_{\text{in}} \times d_{\text{out}}) \).<br />
-
-      FLOPs:
-
-      \[ \text{FLOPs}_{\text{grad\_weight}} = 2 \cdot d_{\text{in}} \cdot B \cdot d_{\text{out}} = 2 B N_{\text{param}} \]
-
+    <li><strong>Weight gradient (used by the optimizer):</strong>
+      \[ \frac{\partial \mathcal{L}}{\partial W_{jk}} = \sum_{i} \frac{\partial \mathcal{L}}{\partial Y_{ik}}\frac{\partial Y_{ik}}{\partial W_{jk}} = \sum_{i} X_{ij} G_{ik} = (X^\top G)_{jk} \quad\Longrightarrow\quad \mathrm{FLOPs} = 2 d_{\text{in}} B d_{\text{out}} = 2 B N_{\text{param}} \]
     </li>
-
   </ol>
-
-  <p><strong>Backward total</strong>:</p>
-
-  \[ \text{FLOPs}_{\text{bwd}} = \text{FLOPs}_{\text{grad\_input}} + \text{FLOPs}_{\text{grad\_weight}} = 2 B N_{\text{param}} + 2 B N_{\text{param}} = 4 B N_{\text{param}} \]
-
-  <p>For a single token (\( B=1 \)), backward compute is <strong>exactly \( 4N \) FLOPs</strong>.</p>
-
-  <p><strong>Total training compute per token (forward + backward)</strong>:</p>
-
-  \[ \text{FLOPs}_{\text{train}} = \text{FLOPs}_{\text{fwd}} + \text{FLOPs}_{\text{bwd}} = 2N + 4N = 6N \quad (\text{FLOPs/token}) \]
-
-  <p>So a Transformer with \( N \) parameters trained on \( D \) tokens consumes total floating-point operations:</p>
-
-  \[ \text{Total FLOPs} = 6 \cdot N \cdot D \]
-
-  <p class="small">
-
-    Note: (1) turning on activation recomputation (activation checkpointing / gradient checkpointing) trades VRAM for compute: the forward pass must be rerun during backward, so total compute becomes \( 2N + 2N + 4N = 8N \) FLOPs/token.<br />
-
-    (2) Attention's \( Q K^T \) and \( A V \) depend on sequence length \( T \) and layer count \( L \), costing \( 4LTd \) per token amortized. When hidden dimension \( d \gg T \), this is usually under 5%–8% of total network compute, and Kaplan / Chinchilla scaling-law derivations treat it as a secondary term, leaving the rigorous \( 6N \) as the dominant one.<br />
-
-    (3) Long-context warning: the 5%–8% in (2) only holds when \( T \ll d \). In general compare at the scale of \(\max(T,\,d)\) — when \( T \) catches up to or exceeds \( d \) (say \( T = 131072 \), \( d = 4096 \) for a 128k context), the attention term is no longer secondary and must be accounted for exactly; you cannot just apply \( 6N \).
-
-  </p>
-
+  <p>Summing forward (\(2 B N_{\text{param}}\)) and both backward GEMMs (\(4 B N_{\text{param}}\)) across all \(L\) layers gives \(6N\) FLOPs per token—or \(\mathbf{6ND}\) across \(D\) tokens. The same \(6N\) rule holds identically for GQA and three-matrix SwiGLU dense layers (for any \(d_{\text{ff}}\), since elementwise gating is \(O(d_{\text{ff}})\)), and becomes \(6 N_{\text{active}} D\) for sparse MoE. (Input embedding lookup \(W_E\) costs 0 FLOPs, while the output head \(W_{\text{out}}\) adds \(6 N_{\text{head}}\), which Chinchilla includes and Kaplan excludes.)</p>
 </section>
 
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>Long-context attention caveat: when \(6N\) is no longer enough</h4>
+  <p>
+    Parameter-free attention dot products (\(Q K^\top\) and \(A V\), where \(A = \operatorname{softmax}(QK^\top/\sqrt{d_k})\)) across \(h\) heads of width \(d_k = d/h\) add \(4 L T d\) FLOPs/token in the <em>forward</em> pass (\(2 L T d\) causal)—and roughly \(3\times\) that, or <strong>\(12 L T d\) full (\(6 L T d\) causal)</strong>, across forward + backward training. Dividing by linear-layer compute \(6N = 72 L d^2\) gives \(\frac{T}{6d}\) full (\(\frac{T}{12d}\) causal): ~4.2% causal (~8.3% full) at \(T = d/2\) (e.g., \(T = 2048, d = 4096\)), but exceeding 130%–265% causal at 64K–128K contexts.
+  </p>
+</section>
 
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild: Silent Data Corruption (SDC) across \(10^{25}\)-FLOP runs (Meta &amp; Google, 2024–2025)</h4>
+  <p>
+    At \(10^{25}\) FLOPs across tens of thousands of chips, hardware stops failing cleanly. Crashing GPUs are easy to spot; far nastier is <strong>Silent Data Corruption (SDC)</strong>, where a degraded chip keeps running with zero errors while quietly flipping bits inside matrix multiplies. One silently lying GPU out of 16,000 can poison shared gradients and trigger sudden loss spikes days into a run. In 2024–2025, Meta and Google both used background diagnostic sweeps and deterministic checksums to quarantine sick chips before they ruined weeks of compute.
+  </p>
+</section>
 
-<h3>4. MFU in practice: hand-computing utilization for 8×A100 training a 7B model</h3>
+<h3>4. MFU in practice: auditing an 8×A100 training run</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you now know where 6N comes from.
-  <strong>What this section adds:</strong> match the paper formula against real throughput and compute MFU.
-  <strong>How to read it:</strong> just follow the one division for 8×A100 (24,000 tok/s × 6N ÷ peak compute); remember the takeaway: 40% is already good.
+  Datasheets advertise glossy peak TFLOP/s, yet a cluster stalling on data loading or All-Reduce barriers (where GPUs synchronize and average gradients) burns megawatts without moving the loss curve.
 </p>
 
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definitions</h4>
+  <p><strong><span class="t" data-tterm="Model FLOPs Utilization (MFU)" data-d="Ratio of observed useful model compute (6N per token) to cluster theoretical dense peak at the training precision, excluding activation-checkpointing recomputation.">Model FLOPs Utilization (MFU)</span></strong> is the ratio of observed useful model compute (\(\text{tokens/s} \times 6N\)) to the cluster's theoretical dense peak FLOP/s at the training precision (BF16 peak for BF16 runs, FP8 peak for FP8 runs—never sparse peaks), excluding activation-checkpointing recomputation.</p>
+  <p><strong><span class="t" data-tterm="Hardware FLOPs Utilization (HFU)" data-d="Ratio of all executed hardware FLOPs—including activation-checkpointing recomputation (8N per token)—to theoretical dense peak.">Hardware FLOPs Utilization (HFU)</span></strong> counts all executed FLOPs including recomputation (\(8N\) under full checkpointing, so \(\text{HFU} \approx \frac{4}{3}\text{MFU}\)).</p>
+</section>
+
 <section class="blk blk-m">
-
-  <h4><span class="ic">∑</span>Setup and formula</h4>
-
-  <p>Model FLOPs Utilization (MFU) is the model's effective compute rate divided by the hardware's theoretical dense peak:</p>
-
-  \[ \text{MFU} = \frac{\text{Effective FLOP/s}}{\text{Total Hardware Peak FLOPS}} = \frac{\text{Throughput (tokens/s)} \times 6N}{\sum_{i=1}^M P_{\text{peak}}^{(i)}} \]
-
-  <p>where \( N \) is parameter count, \( \text{Throughput} \) is the cluster's measured end-to-end throughput (tokens/s), and the denominator sums the theoretical half-precision dense peak of every accelerator.</p>
-
+  <h4><span class="ic">∑</span>MFU formula across \(K\) accelerators</h4>
+  \[ \mathrm{MFU} = \frac{\text{Effective FLOP/s}}{P_{\text{total}}} = \frac{\text{Throughput (tokens/s)} \times 6N}{\sum_{i=1}^{K} P_{\text{peak}}^{(i)}} \]
+  <p>where \(K\) is the number of accelerators, \(P_{\text{peak}}^{(i)}\) is each chip's dense peak at the training precision, and \(N\) denotes active parameters \(N_{\text{active}}\) for sparse MoE models.</p>
 </section>
 
-
-
 <section class="blk blk-tip">
-
-  <h4><span class="ic">✓</span>8×A100 training a 7B: step by step</h4>
-
-  <p>First write the production cluster's specs on scratch paper:</p>
-
+  <h4><span class="ic">✓</span>Worked example: 8×A100 training a 7B model</h4>
   <ol>
-
-    <li><strong>Hardware</strong>: one node with 8 NVIDIA A100-SXM4-80GB.<br />
-
-      One A100's BF16/FP16 Tensor Core dense (non-sparse) peak is \( 312 \text{ TFLOPS} = 3.12 \times 10^{14} \text{ FLOP/s} \).<br />
-
-      Total theoretical peak of the 8-card node:
-
-      \[ P_{\text{total}} = 8 \times (312 \times 10^{12} \text{ FLOP/s}) = 2.496 \times 10^{15} \text{ FLOP/s} = 2496 \text{ TFLOPS} \]
-
+    <li><strong>Cluster peak:</strong> 8 NVIDIA A100 SXM4 GPUs, each rated at \(312\text{ TFLOP/s}\) dense BF16: \(P_{\text{total}} = 8 \times 312 = \mathbf{2{,}496\text{ TFLOP/s}}\).</li>
+    <li><strong>Measured throughput:</strong> dense \(N = 7\times 10^9\) model running at \(24{,}000\text{ tokens/s}\) (\(3{,}000\text{ tokens/s}\) per GPU).</li>
+    <li><strong>Effective compute &amp; MFU:</strong>
+      \[ \text{Effective FLOP/s} = 24{,}000 \times 6 \times (7\times 10^9) = \mathbf{1{,}008\text{ TFLOP/s}} \implies \mathrm{MFU} = \frac{1{,}008}{2{,}496} \approx \mathbf{40.38\%} \]
     </li>
-
-    <li><strong>Model and measured throughput</strong>:<br />
-
-      Training a 7B dense model, \( N = 7 \times 10^9 \).<br />
-
-      Measured stable end-to-end training throughput is \( \text{Throughput} = 24,000 \text{ tokens/s} \) (about 3,000 tokens/s per card).
-
-    </li>
-
-    <li><strong>Step 1: compute effective FLOP/s of the cluster</strong><br />
-
-      From the 6N theorem:
-
-      \[ \text{Effective FLOP/s} = 24,000 \text{ tokens/s} \times (6 \times 7 \times 10^9 \text{ FLOP/token}) \]
-
-      \[ = 24,000 \times 4.2 \times 10^{10} = 1.008 \times 10^{15} \text{ FLOP/s} = 1008 \text{ TFLOPS} \]
-
-    </li>
-
-    <li><strong>Step 2: compute MFU</strong><br />
-
-      \[ \text{MFU} = \frac{1.008 \times 10^{15} \text{ FLOP/s}}{2.496 \times 10^{15} \text{ FLOP/s}} = \frac{1008}{2496} \approx 0.403846 \implies 40.38\% \]
-
-    </li>
-
   </ol>
-
-  <p><strong>What counts as good</strong>:</p>
-
-  <table class="tbl small">
-
-    <thead><tr><th>MFU level</th><th>Typical range</th><th>Engineering diagnosis</th></tr></thead>
-
-    <tbody>
-
-      <tr><td>Low</td><td>\( < 30\% \)</td><td>Memory bottleneck unresolved (e.g. no FlashAttention), batch too small to fill GEMM, or stuck on data loading and communication</td></tr>
-
-      <tr><td>Healthy</td><td>\( 35\% \sim 48\% \)</td><td>Common range for well-tuned Megatron-LM, DeepSpeed, or JAX; compute and communication overlap nicely</td></tr>
-
-      <tr><td>Ceiling</td><td>\( > 50\% \)</td><td>Fully async pipelines hide communication completely, deep kernel fusion; beyond this you are squeezing microarchitectural details</td></tr>
-
-    </tbody>
-
-  </table>
-
 </section>
-
-
-
-<section class="blk blk-tip">
-
-  <h4><span class="ic">✓</span>Back to your own project: how to transfer this later</h4>
-
-  <p>
-
-    Tasks like Checkpoint 5/6 need "pairwise song adaptation" and "statistics of pairing failure modes" — essentially <strong>feature engineering plus statistics</strong>,
-
-    which does not eat compute; experiments like Checkpoint 7 run fine on CPU (250 samples, 4 features).
-
-    <em>In other words: for projects like crossfade, the bottleneck is usually not compute, but model design, evaluation protocol, and organizing listening tests.</em>
-
-    Saving compute for data labeling and more rounds of listening tests is a better deal than training one more big model.
-
-  </p>
-
-</section>
-
-
-
-<div class="quiz">
-
-  <div class="qlabel">Self-test · 1</div>
-
-  <p class="q">On the scratchpad card (peak 100 TFLOPS, bandwidth 1000 GB/s), what are the arithmetic intensity and bottleneck type for a single token multiplying a \(4096 \times 4096\) FP16 weight matrix?</p>
-
-  <ul class="opts">
-
-    <li>About 1365 FLOP/Byte, in the compute-bound region</li>
-
-    <li data-ok>About 1 FLOP/Byte, far below the knee \(I^* = 100 \text{ FLOP/Byte}\), in the memory-bound region</li>
-
-    <li>Exactly 100 FLOP/Byte, right at the knee</li>
-
-    <li>About 0.5 FLOP/Byte, meaning insufficient VRAM capacity</li>
-
-  </ul>
-
-  <p class="why">
-
-    A single token does \(2 \times 4096^2\) FLOPs but must pull the entire \(4096^2 \times 2\)-byte weight from HBM, so the ratio is exactly 1 FLOP/Byte.
-
-    The knee is \(I^* = 10^{14} / 10^{12} = 100 \text{ FLOP/Byte}\); 1 is far below 100, so the compute cores can only reach 1 TFLOPS — 1% utilization.
-
-  </p>
-
-</div>
-
-
-
-<div class="quiz">
-
-  <div class="qlabel">Self-test · 2</div>
-
-  <p class="q">With the same \(4096 \times 4096\) weight layer, why does attainable performance jump from 1 TFLOPS back to 100 TFLOPS when the input changes from 1 token to 4096 tokens?</p>
-
-  <ul class="opts">
-
-    <li>Because the weight shrinks, reducing memory traffic</li>
-
-    <li data-ok>Because the weight is read once and reused by 4096 tokens, traffic is about \(3 \times 4096^2 \times 2\) bytes, arithmetic intensity rises to about 1365.3 FLOP/Byte, crossing the knee into the compute-bound region</li>
-
-    <li>Because the GPU automatically boosts core clock speed</li>
-
-    <li>Because Softmax FLOPs dominate</li>
-
-  </ul>
-
-  <p class="why">
-
-    In the memory-bound region what matters is not how fast you compute but how much you move. This scenario's arithmetic intensity is \(I_B = \frac{2 \times 4096^3}{6 \times 4096^2} = \frac{4096}{3} \approx 1365.3 \text{ FLOP/Byte}\), far above \(I^* = 100\), so \(P_{\text{attainable}}\) is set by the 100 TFLOPS compute peak rather than memory bandwidth.
-
-  </p>
-
-</div>
-
-
-
-<div class="quiz">
-
-  <div class="qlabel">Self-test · 3</div>
-
-  <p class="q">After enabling activation checkpointing, how many floating-point operations does each training token actually execute?</p>
-
-  <ul class="opts">
-
-    <li>Still \(6N\); checkpointing only saves VRAM and adds no compute</li>
-
-    <li data-ok>\(8N\): forward \(2N\), backward \(4N\), plus a recomputed forward \(2N\), for \(2N + 2N + 4N = 8N\)</li>
-
-    <li>\(4N\), because the forward part is negligible</li>
-
-    <li>\(12N\), because checkpointing computes backward twice</li>
-
-  </ul>
-
-  <p class="why">
-
-    Recomputation trades compute for VRAM: during backward every layer must rerun its forward once, so actual compute per token rises from \(6N\) to \(8N\). The price is extra compute time for the same batch of tokens.
-
-  </p>
-
-</div>
-
-
-
-<div class="quiz">
-
-  <div class="qlabel">Self-test · 4</div>
-
-  <p class="q">When deriving Transformer training compute, why is backpropagation's FLOP count twice the forward pass's (forward 2N, backward 4N, total 6N)?</p>
-
-  <ul class="opts">
-
-    <li>Because backpropagation must compute Softmax twice</li>
-
-    <li>Because backpropagation typically uses twice the floating-point precision of forward</li>
-
-    <li data-ok>By the matrix-calculus chain rule, each linear layer needs only one matrix multiply in forward \( Y = X W \), but in backward must compute two independent matrix multiplies: the activation gradient \( \frac{\partial \mathcal{L}}{\partial X} = G W^T \) and the weight gradient \( \frac{\partial \mathcal{L}}{\partial W} = X^T G \)</li>
-
-    <li>Because the Adam optimizer keeps momentum and variance copies</li>
-
-  </ul>
-
-  <p class="why">
-
-    Forward computes \( Y = X W \) in one GEMM (\( 2 B N \) FLOPs). In backward you must both propagate gradients to earlier layers (compute \( G W^T \) for the activation gradient, \( 2 B N \) FLOPs) and compute the current layer's weight gradient for the optimizer (compute \( X^T G \), \( 2 B N \) FLOPs). The two GEMMs sum to exactly \( 4 B N \), strictly twice the forward.
-
-  </p>
-
-</div>
-
-
-
-<div class="quiz">
-
-  <div class="qlabel">Self-test · 5</div>
-
-  <p class="q">A training cluster has 8 GPUs peaking at 312 TFLOPS and trains a 7B-parameter model. If measured throughput is 24,000 tokens/s, what is its MFU approximately, and what does that say?</p>
-
-  <ul class="opts">
-
-    <li>About 18.5%, indicating severe data-loading or network-communication blockage</li>
-
-    <li data-ok>About 40.4%, in the efficient, healthy range for distributed large-model training (mainstream Megatron-LM tuned level)</li>
-
-    <li>About 78.2%, near supercomputer utilization limits</li>
-
-    <li>About 95.0%, meaning all memory and communication overhead has been eliminated</li>
-
-  </ul>
-
-  <p class="why">
-
-    Effective compute rate is \( 24,000 \times 6 \times (7 \times 10^9) = 1.008 \times 10^{15} \text{ FLOP/s} = 1008 \text{ TFLOPS} \); total hardware peak is \( 8 \times 312 = 2496 \text{ TFLOPS} \); so \( \text{MFU} = \frac{1008}{2496} \approx 40.38\% \). In large-model training engineering, 35%–48% MFU is the standard healthy level showing good overlap of compute and communication.
-
-  </p>
-
-</div>
-
-
-
-<div class="acc" data-t="Deep dive: keep your compute ledger as a reproducible table" data-badge="Engineering">
-
-  <div class="acc-body">
-
-    <p>Record these three lines for every training run (swap in your own card model and count):</p>
-
-<table class="tbl">
-  <thead>
-    <tr><th>Item</th><th>How to get it</th><th>What it tells you</th></tr>
-  </thead>
+<table class="tbl small">
+  <thead><tr><th>Band</th><th>Range</th><th>Engineering diagnosis</th></tr></thead>
   <tbody>
-    <tr><td><code>P_peak</code>: theoretical compute peak</td><td>Check model specs (e.g. A100 BF16 dense peak 312 TFLOPS), then multiply by card count</td><td>The MFU denominator — this run's compute ceiling</td></tr>
-    <tr><td><code>B_mem</code>: memory bandwidth</td><td>Check model specs, convert to GB/s</td><td>Compute the knee \( I^* = P_{\text{peak}} / B_{\text{mem}} \) to see whether an operator is bandwidth- or compute-bound</td></tr>
-    <tr><td><code>Throughput</code>: measured throughput</td><td>tokens/s from the training log</td><td>Multiply by \( 6N \) for effective compute, then divide by \( P_{\text{peak}} \) for MFU</td></tr>
+    <tr><td>Low</td><td>\(\lt 30\%\)</td><td>Unresolved memory bottleneck (e.g., missing FlashAttention), tiny micro-batch, or data/network stalls</td></tr>
+    <tr><td>Healthy</td><td>\(30\%\text{–}50\%\) (typical \(35\%\text{–}48\%\))</td><td>Well-tuned Megatron-LM, FSDP, or JAX run with good compute–communication overlap</td></tr>
+    <tr><td>Ceiling</td><td>\(\gt 50\%\)</td><td>Deep kernel fusion and async overlap (above 60%, verify \(N_{\text{active}}\), GPU count, and precision match first)</td></tr>
   </tbody>
 </table>
 
-    <p>Judgement criterion: <strong>hand these three lines to a stranger — can they reproduce the same MFU number?</strong>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild: megawatt power swings and thermal stragglers in 100k-GPU clusters (2024–2025)</h4>
+  <p>
+    Why do datasheets promise ~1,000 TFLOP/s while frontier clusters settle near <strong>38%–45% MFU</strong>?
+    Beyond memory and network overhead, 100,000-GPU clusters hit raw physics. In synchronous training, tens of thousands of GPUs hit an All-Reduce barrier in lockstep, swinging data-center halls by <strong>tens of megawatts in milliseconds</strong> and requiring grid-level power conditioning. Meanwhile, cooling hot spots throttle a few GPUs; because synchronous steps wait for the slowest chip, a handful of stragglers drag down fleet-wide MFU.
+  </p>
+</section>
 
-    If the answer is yes, you have actually explained how much compute that training run cost.</p>
+<section class="blk blk-tip">
+  <h4><span class="ic">✓</span>When you do not need a GPU cluster</h4>
+  <p>
+    Knowing how to budget \(10^{25}\)-FLOP runs also teaches you when <em>not</em> to reach for a cluster. Classic tabular pipelines finish in seconds on a laptop CPU, and RAG or single-GPU QLoRA adaptation solves most domain tasks at a tiny fraction of pretraining cost. <em>Compute is only the bottleneck once your data, labels, and evaluation protocol are rock-solid.</em>
+  </p>
+</section>
 
+<div class="acc" data-t="Keep a 3-line reproducible compute ledger" data-badge="Engineering">
+  <div class="acc-body">
+    <p>Record these three numbers for every training run:</p>
+    <table class="tbl small">
+      <thead><tr><th>Item</th><th>How to obtain it</th><th>What it pins down</th></tr></thead>
+      <tbody>
+        <tr><td>\(P_{\text{total}}\) (cluster peak)</td><td>Dense peak at training precision (e.g., 312 TFLOP/s BF16 on A100) \(\times K\) GPUs</td><td>The exact MFU denominator</td></tr>
+        <tr><td>\(B_{\text{mem}}\) (HBM bandwidth)</td><td>Per-GPU spec in TB/s (\(1\text{ TB/s} = 1{,}000\text{ GB/s}\))</td><td>Ridge point \(I^* = P_{\text{peak}}\text{ (TFLOP/s)} / B_{\text{mem}}\text{ (TB/s)}\)</td></tr>
+        <tr><td>Throughput &amp; \(N_{\text{active}}\)</td><td>End-to-end cluster <code>tokens/s</code> and active parameters</td><td>\(\text{Throughput} \times 6 N_{\text{active}} / P_{\text{total}} = \text{MFU}\)</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Judgment test:</strong> hand those three lines to a stranger—if they can reproduce your exact MFU on a calculator, your compute report is rigorous.</p>
   </div>
-
 </div>
 
+<div class="quiz">
+  <div class="qlabel">Self-test · 1</div>
+  <p class="q">On an NVIDIA H200 SXM (\(P_{\text{peak}} = 989\text{ TFLOP/s}\), \(B_{\text{mem}} = 4{,}800\text{ GB/s}\)), single-token BF16 decode (\(B = 1\)) through a \(4096\times 4096\) layer has arithmetic intensity \(I \approx 1\text{ FLOP/Byte}\). Its attainable compute speed is closest to:</p>
+  <ul class="opts">
+    <li>2.06 TFLOP/s (~0.21% utilization)</li>
+    <li data-ok>4.80 TFLOP/s (~0.49% utilization)</li>
+    <li>206 TFLOP/s (~20.8% utilization)</li>
+    <li>495 TFLOP/s (~50.0% utilization)</li>
+  </ul>
+  <p class="why">
+    H200's ridge point is \(I^* = 989 / 4.80 \approx 206\text{ FLOP/Byte}\). At \(I \approx 1 \ll 206\) (neglecting tiny input/output vectors), the kernel is deeply memory-bound: \(P_{\text{attainable}} = I \cdot B_{\text{mem}} \approx 1 \times 4.80\text{ TB/s} = \mathbf{4.80\text{ TFLOP/s}}\), or just \(4.80/989 \approx 0.49\%\) of peak compute.
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">Self-test · 2</div>
+  <p class="q">On an accelerator rated at \(P_{\text{peak}} = 600\text{ TFLOP/s}\) dense BF16 and \(B_{\text{mem}} = 2{,}400\text{ GB/s}\), roughly how many tokens \(B\) must share one BF16 weight load (\(I \approx B\text{ FLOP/Byte}\)) to reach its compute-bound ridge point \(I^*\)?</p>
+  <ul class="opts">
+    <li>125 tokens</li>
+    <li>200 tokens</li>
+    <li data-ok>250 tokens</li>
+    <li>600 tokens</li>
+  </ul>
+  <p class="why">
+    The ridge point is \(I^* = P_{\text{peak}} / B_{\text{mem}} = (600\times 10^{12}) / (2.4\times 10^{12}) = \mathbf{250\text{ FLOP/Byte}}\). Since a BF16 weight read amortized over \(B\) tokens yields \(I \approx B\text{ FLOP/Byte}\), roughly 250 tokens must share each weight load to saturate dense Tensor Cores. (Dropping to FP8 halves weight bytes and doubles peak compute, keeping the token-batch ridge near 250 while doubling decode speed.)
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">Self-test · 3</div>
+  <p class="q">After enabling full activation checkpointing (recomputing every layer's forward pass during backward), how many FLOPs does each training token execute?</p>
+  <ul class="opts">
+    <li>\(2N\) FLOPs/token</li>
+    <li>\(4N\) FLOPs/token</li>
+    <li>\(6N\) FLOPs/token</li>
+    <li data-ok>\(8N\) FLOPs/token</li>
+  </ul>
+  <p class="why">
+    Standard training executes \(2N\) forward \(+\; 4N\) backward \(= 6N\) FLOPs/token. Full activation checkpointing reruns the forward pass (\(2N\)) during backpropagation to reconstruct discarded activations, bringing executed compute to \(2N + 2N + 4N = \mathbf{8N}\) FLOPs/token (so \(\text{HFU} = \frac{4}{3}\text{MFU}\), while MFU still counts only the \(6N\) useful model math).
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">Self-test · 4</div>
+  <p class="q">Why does backpropagation require \(4N\) FLOPs per token while the forward pass requires only \(2N\) FLOPs per token?</p>
+  <ul class="opts">
+    <li data-ok>Each linear layer runs two backward GEMMs: one for input gradients and one for weights</li>
+    <li>Backpropagation evaluates every Softmax and RMSNorm layer twice across every block</li>
+    <li>Backpropagation promotes every linear matrix multiply from BF16 into full FP32 math</li>
+    <li>AdamW first- and second-moment updates execute two extra matrix multiplies per token</li>
+  </ul>
+  <p class="why">
+    Forward \(Y = XW\) takes one GEMM (\(2BN\) FLOPs). Backward requires two equal-sized GEMMs per linear layer—\(GW^\top\) to propagate input gradients earlier and \(X^\top G\) to compute weight gradients—summing to \(4BN\) FLOPs.
+  </p>
+</div>
+
+<div class="quiz">
+  <div class="qlabel">Self-test · 5</div>
+  <p class="q">A 16-GPU H100 cluster (\(989\text{ TFLOP/s}\) dense BF16 peak each) trains a dense \(13\text{B}\)-parameter model at \(90{,}000\text{ tokens/s}\). What is the cluster's MFU?</p>
+  <ul class="opts">
+    <li>22.2%</li>
+    <li data-ok>44.4%</li>
+    <li>59.2%</li>
+    <li>88.7%</li>
+  </ul>
+  <p class="why">
+    Effective model compute is \(90{,}000 \times 6 \times (13\times 10^9) = 7.02\times 10^{15}\text{ FLOP/s} = 7{,}020\text{ TFLOP/s}\). Total cluster peak is \(16 \times 989 = 15{,}824\text{ TFLOP/s}\). Therefore \(\mathrm{MFU} = 7{,}020 / 15{,}824 \approx \mathbf{44.4\%}\)—right in the healthy 35%–48% sweet spot (59.2% is the \(8N\) HFU trap if activation checkpointing is mistakenly counted in MFU).
+  </p>
+</div>
 `
 
 });

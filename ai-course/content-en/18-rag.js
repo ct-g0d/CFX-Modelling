@@ -10,65 +10,59 @@ COURSE.registerEn({
 
   body: String.raw`
 <p class="lead">
-  If a fact only became known today, training it "into the weights" is the slowest, most expensive, least traceable approach.
-  Retrieval augmentation (RAG) moves that work from <strong>training time</strong> to <strong>inference time</strong>:
-  knowledge lives in an index, answers are assembled in the prompt. This module covers the full seven-step pipeline, two metric sets that must be measured separately,
-  and why RAG remains irreplaceable in the era of long context.
+  Suppose a customer asks, <em>"What is the refund window for annual Enterprise plans updated this morning?"</em>
+  Training that new policy into a model's weights is slow, expensive, and leaves no source link.
+  <strong>Retrieval-Augmented Generation (RAG)</strong> moves the work from <strong>training time</strong> to <strong>inference time</strong>:
+  your documents live in a searchable index, the system pulls the matching paragraphs when a question arrives, and the model writes a cited answer from those paragraphs alone.
+  This chapter walks through the eight-step RAG pipeline, the two metric sets you must measure separately, and why retrieval still matters even with huge context windows.
 </p>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Beginner entry point</h4>
+  <h4><span class="ic">✓</span>How RAG works in one picture</h4>
   <p>
-    <strong>Core trade-off</strong>: <strong>parametric</strong> fine-tuning stores knowledge inside the model's weights (expensive to update, prone to hallucination, no source citations), whereas <strong>Retrieval-Augmented Generation (RAG)</strong> keeps knowledge in an external searchable database (a <strong>non-parametric</strong> index) and injects relevant passages into the prompt at inference time for cheap updates and verifiable citations.<br />
-    <strong>Decoupled evaluation</strong>: RAG quality depends on two <em>orthogonal</em> stages — retrieval (Recall@k / MRR) and generation (faithfulness / groundedness). Measuring them separately prevents misdiagnosing retrieval failures as generation failures.<br />
-    <strong>What you can answer afterwards</strong>: how big should chunks be? Why is BM25 still around?
-    When "retrieval metrics look great but answers are bad," what do you check first? How to estimate per-question token cost?
+    <strong>Step by step</strong>: instead of baking facts into model weights (<em>parametric memory</em>), RAG splits your documents into chunks, indexes them externally (<em>non-parametric memory</em>), pulls the top matching passages for each query, and pastes them into the prompt so the model answers with citations.<br />
+    <strong>Why you measure two stages separately</strong>: RAG breaks in two independent ways — the retriever misses the right paragraph (measured by Recall@k and Mean Reciprocal Rank, or MRR), or the model ignores or twists the paragraph sitting right in front of it (measured by faithfulness). Splitting those metrics stops you from blaming the model for a retrieval failure.<br />
+    <strong>What you will be able to decide</strong>: how to choose chunk size, why classic keyword search (BM25) still earns its keep beside vector search, what to inspect when retrieval looks spotless yet answers are wrong, and how to calculate per-query token cost by hand.
   </p>
 </section>
 
 <section class="blk blk-q">
   <h4><span class="ic">◆</span>The problem</h4>
   <p>
-    You have 200 product documents (~1 million tokens), need an assistant to answer customer questions, and answers must cite sources.
-    Someone suggests "fine-tune a model on the docs," someone says "contexts are 128k now, just stuff it all in,"
-    and someone else wants a vector database right away. The three plans differ in cost by over 100× —
-    before choosing, answer one question: <em>do you want "the model to learn how to answer," or "the model to have the right material when it answers"?</em>
+    Imagine you have 200 product documents (~1 million tokens), you need an assistant to answer customer questions, and every answer must cite its exact source.
+    One teammate says "fine-tune a model on the docs," another says "context windows are 1M+ now, just stuff it all in,"
+    and a third starts spinning up a managed vector database. Those three plans differ in cost by more than 100×.
+    Before writing a line of code, answer one sharper question: <em>do you want the model to learn a new way of answering, or simply to have the right page open on its desk when it answers?</em>
   </p>
 </section>
 
 <h3>1. Classify first: missing knowledge or missing behavior</h3>
 <p>
-  This is the same criterion as the first table in <a href="#m7">Module 07</a>, just expanded into engineering detail:
-  <strong>fill knowledge gaps with retrieval first; fill behavior gaps (format, tone, following complex instructions) with fine-tuning.</strong>
-  The test is simple: swap in a newer document — does your system immediately benefit? If yes, it is a knowledge problem.
+  Start with the same rule of thumb from Module 07, now sharpened into an engineering decision:
+  <strong>fix knowledge gaps with retrieval; fix behavior gaps (format, tone, rigid workflows) with fine-tuning.</strong>
+  The litmus test takes two seconds: swap in a newer document — does your system immediately improve? If yes, you have a knowledge problem, not a training problem.
 </p>
 <table class="tbl small">
   <thead><tr><th>Dimension</th><th>Retrieval (RAG)</th><th>Fine-tuning (SFT / LoRA)</th></tr></thead>
   <tbody>
-    <tr><td>Knowledge update</td><td>Rebuild index, minutes</td><td>Retrain, hours to days; and prone to forgetting old knowledge</td></tr>
-    <tr><td>Traceability</td><td>Can naturally give chunk and source</td><td>Cannot say "where did this sentence come from"</td></tr>
-    <tr><td>One-time cost</td><td>Embedding + index, usually cents to a few dollars</td><td>GPU hours + data construction, an order of magnitude higher</td></tr>
-    <tr><td>Per-call cost</td><td>Retrieval nearly free, but prompt grows (input tokens ↑)</td><td>Prompt unchanged, weights change (no extra tokens)</td></tr>
-    <tr><td>Latency</td><td>Retrieval + rerank + longer prefill</td><td>Same as baseline</td></tr>
-    <tr><td>Good at</td><td>Facts, clauses, identifiers, time-sensitive content</td><td>Output format, domain language style, fixed workflows</td></tr>
-    <tr><td>Weak at</td><td>Questions needing global reasoning across many paragraphs</td><td>Remembering fast-changing facts; "remembering" ≠ "using well"</td></tr>
+    <tr><td>Knowledge update</td><td>Rebuild index in minutes</td><td>Retrain for hours to days, risking catastrophic forgetting of older facts</td></tr>
+    <tr><td>Traceability</td><td>Points straight to the exact chunk and source</td><td>Cannot tell you which training document a sentence came from</td></tr>
+    <tr><td>One-time cost</td><td>Embedding + index, usually cents to a few dollars</td><td>GPU hours + dataset curation, an order of magnitude higher</td></tr>
+    <tr><td>Per-call cost</td><td>Retrieval is nearly free, but the prompt grows (more input tokens)</td><td>Prompt stays short; weights carry the change (no extra tokens)</td></tr>
+    <tr><td>Latency</td><td>Retrieval + reranking + longer prefill</td><td>Same as baseline</td></tr>
+    <tr><td>Good at</td><td>Facts, contract clauses, IDs, time-sensitive policies</td><td>Output format, domain style, repeatable workflows</td></tr>
+    <tr><td>Weak at</td><td>Global reasoning stitched across dozens of passages</td><td>Tracking fast-changing facts — memorizing a fact is not the same as citing it accurately</td></tr>
   </tbody>
 </table>
 <p>
-  In practice both are often used together: <strong>RAG supplies facts, a light LoRA fixes the domain's output format</strong>.
-  The paradigm comes from <a href="https://arxiv.org/abs/2005.11401" target="_blank" rel="noopener">Lewis et al. (2020)</a>:
-  combine "parametric memory" (a seq2seq model) with "non-parametric memory" (a dense vector index of Wikipedia),
-  achieving best results at the time on three open-domain QA tasks, with more specific, diverse, factual generations.
-  Note the cost structures differ: RAG puts cost on <em>every request</em> (more input tokens),
-  fine-tuning puts cost on <em>one-time training</em>. At high request volume this difference scales to entirely different orders of magnitude
-  (see Appendix F on scaling laws and training scale).
+  In production, teams often pair both: <strong>RAG supplies the live facts while a lightweight LoRA (Low-Rank Adaptation) locks in the domain's output format</strong>.
+  This split traces back to Lewis et al. (NeurIPS 2020, arXiv:2005.11401), who combined a model's internal "parametric memory" (its weights) with external "non-parametric memory" (a dense vector index of Wikipedia) to set new highs across three open-domain QA benchmarks with more specific, verifiable answers.
+  Notice how the two cost curves diverge: RAG charges you on <em>every request</em> (extra input tokens), whereas fine-tuning charges you <em>once up front</em>. At high query volume, that difference separates a lean system from a runaway bill.
 </p>
 
-<h3>2. The full pipeline: seven links to debug separately</h3>
+<h3>2. The full pipeline: eight links to debug separately</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> the last section helped you decide whether this need calls for RAG.
-  <strong>What this section adds:</strong> what the seven links are and why they must be debugged separately.
-  <strong>How to read it:</strong> first memorize the seven names — this diagram is the chapter's map; every later section returns to one or two of them.
+  Once you know your problem is missing knowledge, the next step is tracing how a question travels from raw documents to a cited answer across eight distinct stages.
 </p>
 <div class="flow">
   <div class="nd hi">Chunking</div>
@@ -89,12 +83,23 @@ COURSE.registerEn({
   <div class="nd">Log</div>
 </div>
 <p>
-  A counterintuitive but critical lesson: <strong>most "RAG does not work" problems come from steps 1 and 7, not the vector model</strong>.
-  Chunking sets the retrieval ceiling (chopped-up chunks can never be retrieved whole), and logging determines whether you can locate problems at all.
+  Here is the surprise that catches almost every first-time builder: <strong>most "RAG doesn't work" bugs come from stages 1 and 8, not the embedding model</strong>.
+  How you slice documents sets an unforgiving ceiling on what can ever be retrieved, and your logs decide whether you are debugging with evidence or guessing in the dark.
 </p>
 
-<h4>2.1 Chunking: chunk size is a trade of precision for cost</h4>
-<p>Three mainstream methods, ordered by implementation cost:</p>
+<h4>2.1 Chunking: trading precision against context</h4>
+<p>
+  Before a retriever can search a 50-page manual, you have to slice that manual into bite-sized pieces that fit inside a prompt — a step called
+  <span class="t" data-tterm="chunking" data-d="The process of cutting long documents into retrievable small chunks; chunk size and overlap directly set the retrieval ceiling.">chunking</span>.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>Chunking</strong> is the process of splitting long documents into smaller, self-contained passages for indexing; chunk size and overlap set the upper bound on retrieval precision and answer completeness.</p>
+</section>
+<p>
+  Put simply, chunking decides what the retriever is allowed to see as a single unit. Cut too fine and a sentence loses its subject; cut too coarse and one hit drags in three unrelated paragraphs.
+  Three mainstream strategies trade implementation effort for cleanliness:
+</p>
 <ul>
   <li>
     <strong>Fixed length + overlap</strong>: cut by token count, with 10%–20% overlap between neighbors.
@@ -113,9 +118,17 @@ COURSE.registerEn({
   </li>
 </ul>
 <p>
-  <strong>Small chunks retrieve more precisely, large chunks answer more completely</strong> — the core tension. A common compromise: "retrieve small, feed large":
+  <strong>Small chunks retrieve more precisely, large chunks answer more completely</strong> — the core tension. A common compromise: "retrieve small, feed large" (parent-child retrieval):
   index with small chunks, then hand the model the parent chunk (or several merged neighbors).
 </p>
+<section class="blk blk-eco">
+  <h4><span class="ic">◈</span>In the wild · Orphaned chunks and Anthropic's Contextual Retrieval (Sept 2024)</h4>
+  <p>
+    In late 2024, Anthropic documented a chunking failure that silently plagues production RAG systems: naive fixed-size splitting strips headings and entity names away from numbers, leaving orphaned chunks such as <em>"The company's revenue grew by 3% over the previous quarter."</em>
+    Neither dense embeddings nor BM25 can tell which company or which quarter that snippet describes, so the right passage never surfaces.
+    By prepending a brief 50–100 token document-context header to every chunk before embedding and BM25 indexing (a technique called <strong>Contextual Retrieval</strong>) — amortizing the one-time LLM header generation down to pennies per million tokens by prompt-caching each parent document — Anthropic cut retrieval failure rates by <strong>49%</strong> with hybrid search alone and by <strong>67%</strong> when combined with reranking.
+  </p>
+</section>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Chunk count, vector volume, and cost</h4>
   <p>Given corpus tokens \(N_{\text{tok}}\), chunk length \(L_{\text{chunk}}\), and overlap \(L_{\text{overlap}}\), chunk count is approximately</p>
@@ -130,24 +143,37 @@ COURSE.registerEn({
   </p>
 </section>
 
-<h4>2.2 Embedding: it is just a similarity function</h4>
+<h4>2.2 Embedding: turning meaning into geometry</h4>
 <p>
-  A bi-encoder encodes query and document separately into vectors, reducing retrieval to one nearest-neighbor search:
+  How do you search a million paragraphs by <em>meaning</em> rather than exact keywords without running a huge language model over every page at query time?
+  You use a <span class="t" data-tterm="bi-encoder" data-d="A two-tower model encoding query and document into separate vectors; index can be prebuilt, fast retrieval, but cannot inspect fine interactions.">bi-encoder</span>, which maps the query and each document independently into dense vectors so retrieval collapses to a single cosine-similarity search:
 </p>
 \[ \mathrm{sim}(q,d) = \frac{\langle E(q), E(d)\rangle}{\|E(q)\|\,\|E(d)\|} \]
 <p>
-  That brings two properties you must accept: <strong>(1) query and document never see each other</strong>,
-  so it captures "semantic similarity" but not "detail matching";
-  <strong>(2) vectors are compressed, lossy representations</strong>, so low-frequency exact strings like identifiers, error codes, and names easily get lost.
+  Here \(\langle E(q), E(d)\rangle\) is the ordinary dot product and \(\|E(q)\|\, \|E(d)\|\) is the product of vector lengths — so \(\mathrm{sim}(q,d)\) is literally \(\cos\theta\), the cosine of the angle between the query and document vectors.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>Bi-encoder</strong> is a two-tower embedding model that encodes queries and documents into separate vectors, enabling fast prebuilt nearest-neighbor search at the cost of missing fine token-level interactions.</p>
+</section>
+<p>
+  In other words, a bi-encoder buys speed by making two strict compromises: <strong>(1) query and document never see each other</strong>,
+  so it captures broad semantic similarity rather than fine-grained detail matching;
+  <strong>(2) every vector is a lossy compression</strong>, so exact low-frequency strings like error codes, SKU numbers, and rare names easily blur away.
 </p>
 <p>
-  On "which embedding model is best," the honest answer is
-  <strong>no model is best at everything</strong>. The MTEB benchmark (Muennighoff et al., 2022) spans 8 embedding task types,
-  58 datasets, 112 languages, 33 models, and concludes exactly that: no single method dominates all tasks.
-  So the right move is <em>measure recall on your own data</em>, not copy the leaderboard winner.
+  Ask "which embedding model is best?" and the honest answer is
+  <strong>none of them wins everywhere</strong>. The Massive Text Embedding Benchmark (MTEB; Muennighoff et al., 2022) tested 33 models across 8 task types,
+  58 datasets, and 112 languages, and found no single champion.
+  Measure recall on your own documents instead of blindly copying whatever tops a public leaderboard.
 </p>
 
 <h4>2.3 Retrieval: sparse, dense, and hybrid</h4>
+<p>
+  Because exact-word search and vector search fail on opposite kinds of queries, production systems rarely rely on just one.
+  Classic keyword ranking — led by <span class="t" data-tterm="BM25" data-d="Best Matching 25, a classic sparse keyword-scoring formula that rewards rare matching terms while normalizing for document length.">BM25</span> (Best Matching 25) — nails exact error codes and product IDs, while dense vectors catch paraphrases.
+  Running both in parallel and merging their ranked lists gives you <span class="t" data-tterm="hybrid retrieval" data-d="Using both sparse (BM25) and dense (vector) retrieval then fusing results; usually more stable than a single path.">hybrid retrieval</span>.
+</p>
 <table class="tbl small">
   <thead><tr><th>Method</th><th>Representative</th><th>Strength</th><th>Weakness</th><th>Cost</th></tr></thead>
   <tbody>
@@ -182,41 +208,73 @@ COURSE.registerEn({
   </tbody>
 </table>
 <p>
-  Three verifiable pieces of evidence back this table:
-  <strong>(1)</strong> DPR (Karpukhin et al., 2020) showed dense retrieval can be done with just a bi-encoder,
-  beating a strong Lucene-BM25 system by <strong>9%–19% absolute</strong> in top-20 passage recall accuracy on open-domain QA;
-  <strong>(2)</strong> BEIR (Thakur et al., 2021), evaluating 10 retrieval-system classes on 18 cross-domain datasets, gave a cooler conclusion:
-  <strong>BM25 is a robust baseline</strong>, rerank and late-interaction models are best on average but expensive,
-  while dense and sparse models are cheaper but often worse out of domain;
-  <strong>(3)</strong> cross-encoder reranking (Nogueira &amp; Cho, 2019) improved MRR@10 on MS MARCO passage retrieval by
-  <strong>27%</strong> relative to the previous best.
+  Three empirical landmarks back up this table:
+  <strong>(1)</strong> Dense Passage Retrieval (DPR; Karpukhin et al., 2020) showed a pure bi-encoder could beat a strong Lucene-BM25 setup by <strong>9%–19% absolute</strong> in top-20 passage retrieval accuracy on in-domain open-domain QA;
+  <strong>(2)</strong> BEIR (Thakur et al., 2021) tested 10 retrieval models across sparse, dense, reranking, and late-interaction families on 18 cross-domain datasets and delivered a sobering verdict:
+  <strong>BM25 remains a remarkably sturdy baseline</strong>, rerankers and <strong>late-interaction models</strong> (such as ColBERTv2 / PLAID, which store compressed per-token vectors — 6×–10× smaller than raw token embeddings — and sum each query token's best match via MaxSim) win on average at higher compute cost,
+  and pure dense models often stumble out of domain;
+  <strong>(3)</strong> cross-encoder reranking (Nogueira &amp; Cho, 2019) boosted MRR@10 on MS MARCO passage retrieval by
+  <strong>27%</strong> relative to the prior best.
 </p>
 <p>
-  The most common hybrid fusion is reciprocal rank fusion (RRF), which depends only on ranks, not on comparable scores:
+  Late interaction also unlocked a clean bypass around brittle PDF parsing: <strong>visual document retrievers</strong> such as <strong>ColPali</strong> (Faysse et al., ICLR 2025) and <strong>ColQwen2</strong> feed rendered page images directly into a vision-language model, indexing image-patch vectors scored via MaxSim — preserving multi-column layouts, tables, charts, and scanned forms without OCR pipelines.
 </p>
-\[ \mathrm{RRF}(d) = \sum_{r \in R}\frac{1}{\kappa + \mathrm{rank}_r(d)} \]
+<section class="blk blk-m">
+  <h4><span class="ic">∑</span>How BM25 actually scores a document</h4>
+  <p>For query terms \(t \in q\) and document \(d\) of length \(|d|\) (corpus average \(\text{avgdl}\)), BM25 sums rarity (\(\mathrm{IDF}\)) weighted by saturated term frequency \(f(t, d)\):</p>
+  \[ \mathrm{BM25}(q, d) = \sum_{t \in q} \mathrm{IDF}(t)\,\frac{f(t, d)\,(k_1 + 1)}{f(t, d) + k_1\!\left(1 - b + b\,\dfrac{|d|}{\text{avgdl}}\right)} \]
+  <p>
+    Two tuning knobs do all the work: <strong>\(k_1\)</strong> (typically 1.2–2.0) caps diminishing returns so repeating one keyword 50 times doesn't beat a balanced match, and <strong>\(b\)</strong> (typically 0.75) penalizes bloated documents unless they genuinely pack more matching terms per paragraph.
+  </p>
+</section>
 <p>
-  where \(\kappa\) is a small constant (engineering default often 60) that dampens the top rank's absolute advantage.
-  RRF's benefit: you do not need to normalize BM25 scores and cosine similarity to the same scale —
-  which is much harder in practice than it looks.
+  When you combine BM25 and dense search, you immediately hit a units mismatch: BM25 scores are unbounded positive numbers while cosine similarity sits between \(-1\) and \(1\).
+  The cleanest workaround is <span class="t" data-tterm="reciprocal rank fusion" data-d="Fusing multiple retrieval paths by rank only: each contributes 1 over (constant 60 plus rank); no score comparability needed.">reciprocal rank fusion</span> (RRF), which ignores raw scores completely and merges lists using rank positions alone (summing over all lists \(r \in R\) that contain \(d\)):
+</p>
+\[ \mathrm{RRF}(d) = \sum_{r \in R:\, d \in r}\frac{1}{\kappa + \mathrm{rank}_r(d)} \]
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>BM25</strong> is a classic sparse retrieval algorithm that scores documents by exact term frequency, inverse document frequency, and length normalization.</p>
+  <p><strong>Hybrid retrieval</strong> runs sparse keyword search and dense vector search in parallel and merges their candidates to cover both exact strings and paraphrases.</p>
+  <p><strong>Reciprocal rank fusion (RRF)</strong> merges multiple ranked lists using only each document's rank position via \(\sum 1/(\kappa + \mathrm{rank})\), avoiding fragile score normalization.</p>
+</section>
+<p>
+  Concretely, the smoothing constant \(\kappa\) (often written \(k\) in papers, usually set to 60) softens the gap between rank 1 and rank 3 so a document endorsed near the top of <em>both</em> lists beats a lucky fluke that spiked in only one.
+  You never have to rescale BM25 scores to match cosine similarity — a calibration problem that is far more brittle in production than it looks on paper.
 </p>
 
-<h4>2.4 Rerank: buy precision with one expensive computation</h4>
+<h4>2.4 Rerank: buying precision with one targeted pass</h4>
 <p>
-  The standard two-stage setup: first cheap retrieval for top-50 to top-100, then cross-encoder rerank to top-5.
-  A cross-encoder concatenates "query + document" and runs them through one model pass, so it captures interactions the bi-encoder cannot see (negation, qualifiers, number comparisons).
-  Price: one forward per candidate — 50 candidates × 400 tokens each is a batch inference of about 20k tokens —
-  more expensive than retrieval, but far cheaper than making the main model read all candidates.
+  Bi-encoders are fast precisely because they keep the query and document apart. To catch subtle constraints — negation, date ranges, or exact numerical comparisons — you pass the top 50–100 cheap candidates into a
+  <span class="t" data-tterm="cross-encoder reranker" data-d="Concatenates query and candidate document and runs one model pass to score; high precision but only for reranking.">cross-encoder reranker</span>
+  and keep only the top 5.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key definition</h4>
+  <p><strong>Cross-encoder reranker</strong> is a scoring model that concatenates a query and one candidate passage into a single input so full self-attention can judge relevance with high precision.</p>
+</section>
+<p>
+  Put simply, the reranker reads the question and candidate side by side, word for word. The price is one forward pass per candidate: 50 candidates × 400 tokens each is roughly a 20k-token batch —
+  heavier than vector search, yet still far cheaper than forcing a giant generator model to wade through all 50 chunks itself.
+  When subtle relative comparisons matter, <strong>listwise LLM rerankers</strong> go one step further, reading 10–20 candidates together in a single pass to order them directly against one another.
 </p>
 <p>
-  <strong>When is rerank worth it</strong>: when recall is fine but top-k contains distractors;
-  when a question has multiple constraints; and when cost is not a concern but citation accuracy is. If recall itself is only 60%,
-  rerank cannot save you — fix recall first.
+  <strong>When reranking pays off</strong>: when recall is already healthy but top-\(k\) is cluttered with near-miss distractors,
+  when queries stack multiple constraints, or when citation accuracy matters more than a few dozen milliseconds of latency. If recall itself is stuck at 60%,
+  a reranker cannot rescue a passage that never entered the candidate pool — fix recall first.
 </p>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild · Google AI Overviews and unvetted top-k evidence (May 2024)</h4>
+  <p>
+    When Google rolled out AI Overviews across US search in May 2024, viral screenshots quickly showed the system telling users to mix <em>"about 1/8 cup of non-toxic glue"</em> into pizza sauce to stop cheese from sliding off, and citing advice to <em>"eat at least one small rock per day."</em>
+    The language model was not hallucinating out of thin air — the retrieval layer had surfaced an 11-year-old satirical Reddit comment and a comedic Onion article as top evidence chunks, with no source-authority or satire filter blocking them.
+    It became the clearest public demonstration that strong generation cannot rescue bad retrieval: if untrusted or out-of-context chunks win the top-\(k\) slots, a faithful generator will faithfully serve nonsense.
+  </p>
+</section>
 
 <h4>2.5 Assembly and generation: position matters more than you think</h4>
 <p>
-  When assembling retrieved results into context, four things directly affect the final answer, none of which require training:
+  When assembling retrieved results into context, five things directly affect answer quality and safety, none of which require training:
 </p>
 <ul>
   <li><strong>Position</strong>: put the most relevant content at the <em>beginning or end</em>, not in the middle (reason in next section).</li>
@@ -226,35 +284,49 @@ COURSE.registerEn({
       rather than quietly picking one.</li>
   <li><strong>Structured citations</strong>: give each piece a stable id (e.g. [docA-17]) and require the model to mark the id at sentence end,
       so citation accuracy can be auto-checked (next section).</li>
+  <li><strong>Untrusted chunks and ACLs</strong>: enforce document-level access permissions via metadata pre-filtering <em>before</em> top-\(k\) selection (never post-filtering, which leaks existence or returns empty sets), and delimit retrieved chunks as untrusted data so poisoned passages cannot hijack system instructions or tools (indirect prompt injection, Module 20).</li>
 </ul>
 
-<h3>3. Two metric sets: retrieval and generation must never be mixed</h3>
+<h3>3. Two metric sets: never mix retrieval and generation</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you have looked at RAG's seven links one by one.
-  <strong>What this section adds:</strong> evaluation splits into two ledgers — retrieval's and generation's.
-  <strong>How to read it:</strong> remember this triage idea: if the answer is bad, first decide "not retrieved" or "retrieved but not understood."
+  When a RAG system gives a wrong answer, there are two very different culprits: either the retriever never found the right passage, or the model misread the passage it was given. Separating retrieval metrics from generation metrics lets you diagnose which one broke.
+</p>
+<p>
+  On the retrieval side, <span class="t" data-tterm="recall@k" data-d="Fraction of all relevant documents contained in the top k results.">Recall@k</span> tracks whether the right passages even made it into the top-\(k\) window, while Mean Reciprocal Rank (MRR) and Normalized Discounted Cumulative Gain (nDCG) measure how near the top they landed.
+  On the generation side, <span class="t" data-tterm="faithfulness" data-d="Whether claims in the answer are all supported by the given context; measures hallucination.">faithfulness</span> checks whether every claim is backed by the retrieved text, and <span class="t" data-tterm="citation support rate" data-d="Fraction of cited passages that truly support the sentence; different from id validity, needs judgment checks.">citation support rate</span> checks whether each cited chunk actually backs the sentence it is attached to.
+</p>
+<section class="blk blk-def">
+  <h4><span class="ic">■</span>Key terms</h4>
+  <p><strong>Recall@k</strong> is the fraction of all relevant passages for a query that appear within the top \(k\) retrieved results.</p>
+  <p><strong>Faithfulness</strong> is the fraction of claims in a generated answer that are directly supported by the provided context rather than invented.</p>
+  <p><strong>Citation support rate</strong> is the fraction of cited passages that genuinely substantiate their attached sentence, distinct from mere ID validity.</p>
+</section>
+<p>
+  In other words, Recall@k asks "did we put the right page on the desk?", faithfulness asks "did the model stick to what is on that page?", and citation support rate asks "when it pointed at paragraph 4, does paragraph 4 actually say that?"
 </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>Retrieval metrics: recall, MRR, nDCG</h4>
   <p>Let \(k\) be the number of results returned and \(\mathrm{Rel}\) all relevant chunks for the question:</p>
   \[ \mathrm{Recall@}k = \frac{|\mathrm{Rel} \cap \mathrm{Top}_k|}{|\mathrm{Rel}|} \]
-  <p>MRR looks only at the position of the <em>first</em> relevant result, measuring "how quickly users see useful material":</p>
+  <p>MRR (Mean Reciprocal Rank) looks only at the position of the <em>first</em> relevant result, measuring how quickly the system surfaces useful material:</p>
   \[ \mathrm{MRR} = \frac{1}{|Q|}\sum_{q=1}^{|Q|}\frac{1}{\mathrm{rank}_q} \]
-  <p>nDCG supports graded relevance (highly / partially relevant) with a logarithmic discount for hits further down:</p>
-  \[ \mathrm{DCG@}k = \sum_{i=1}^{k}\frac{2^{rel_i}-1}{\log_2(i+1)} \]
-  \[ \mathrm{nDCG@}k = \frac{\mathrm{DCG@}k}{\mathrm{IDCG@}k} \]
+  <p>nDCG (Normalized Discounted Cumulative Gain) supports graded relevance (highly vs. partially relevant) with a logarithmic discount for hits further down:</p>
+  \[ \mathrm{DCG@}k = \sum_{i=1}^{k}\frac{2^{\mathrm{rel}_i}-1}{\log_2(i+1)}, \qquad \mathrm{nDCG@}k = \frac{\mathrm{DCG@}k}{\mathrm{IDCG@}k} \]
   <p>
     where \(\mathrm{IDCG@}k\) is the DCG with relevant docs in optimal order, normalizing the score to 0–1.
   </p>
-  <p><strong>Hand example</strong>: 5 questions, correct chunk ranks 1, 2, 1, 5, 3.</p>
+</section>
+<section class="blk blk-m">
+  <h4><span class="ic">✎</span>Worked retrieval numbers: Recall, MRR, and nDCG</h4>
+  <p><strong>Hand example</strong>: 5 questions (1 relevant chunk each), correct chunk ranks 1, 2, 1, 5, 3.</p>
   <ul>
     <li>\(\mathrm{Recall@1} = 2/5 = 0.40\); \(\mathrm{Recall@3} = 4/5 = 0.80\); \(\mathrm{Recall@5} = 5/5 = 1.00\).</li>
     <li>\(\mathrm{MRR} = (1 + 0.5 + 1 + 0.2 + 0.333)/5 = 3.033/5 \approx 0.607\).</li>
   </ul>
   <p>
-    How to read these two: <strong>Recall@5 = 1.0 means "give 5 and one is guaranteed right"</strong>,
-    while <strong>MRR = 0.607 means on average the correct result sits in position two or three</strong>.
-    If your context budget only fits 3, the two numbers together tell the story.
+    Here is how to read those two numbers together: <strong>Recall@5 = 1.0 means "return 5 chunks and the right one is always inside,"</strong>
+    while <strong>MRR = 0.607 corresponds to a harmonic mean rank of \(1 / 0.607 \approx 1.65\)</strong> (between rank 1 and rank 2, even though one query slipped down to rank 5).
+    If your prompt only has room for 3 chunks, those two numbers immediately tell you what you will miss.
   </p>
   <p>Small nDCG example (binary relevance): one ranking's relevance is [1, 0, 1], so</p>
   \[ \mathrm{DCG@3} = \frac{1}{\log_2 2} + 0 + \frac{1}{\log_2 4} = 1 + 0.5 = 1.5 \]
@@ -272,7 +344,7 @@ COURSE.registerEn({
     <tr>
       <td>Generation (faithfulness)</td>
       <td>faithfulness: is every claim in the answer supported by given material</td>
-      <td>Usually LLM-as-judge splitting claims then judging each; reference-free possible (<a href="https://arxiv.org/abs/2309.15217" target="_blank" rel="noopener">Ragas, Es et al., 2023</a>)</td>
+      <td>Usually LLM-as-judge splitting claims then judging each; reference-free frameworks like Ragas (Es et al., EACL 2024, arXiv:2309.15217) score faithfulness and answer relevance alongside retrieval context precision and context recall</td>
       <td>Is anything fabricated (hallucination)</td>
     </tr>
     <tr>
@@ -290,7 +362,7 @@ COURSE.registerEn({
     <tr>
       <td>End-to-end</td>
       <td>Human/rule-judged answer accuracy, paired tests</td>
-      <td>Held-out question set + <a href="#m9">Module 09</a> testing flow</td>
+      <td>Held-out question set + Module 09 testing flow</td>
       <td>Did the user actually get the right answer</td>
     </tr>
   </tbody>
@@ -311,32 +383,41 @@ COURSE.registerEn({
   </li>
   <li>
     <strong>Generation simply ignored instructions.</strong> All material supplied, model still improvises.
-    Fix instruction position, few-shot, structured-output constraints, and fine-tuning if needed (<a href="#m7">Module 07</a>).
+    Fix instruction position, few-shot, structured-output constraints, and fine-tuning if needed (Module 07).
   </li>
 </ol>
+<section class="blk blk-warn">
+  <h4><span class="ic">⚠</span>In the wild · The Air Canada bereavement-fare chatbot ruling (2024)</h4>
+  <p>
+    In February 2024, British Columbia's Civil Resolution Tribunal ruled against Air Canada in <em>Moffatt v. Air Canada</em> (2024 BCCRT 149) after the airline's website assistant told a grieving customer he could purchase a full-price ticket and claim a bereavement discount retroactively within 90 days.
+    Air Canada's actual policy page — which the chatbot even linked to in its reply — explicitly stated that bereavement fares could not be applied after travel.
+    When the airline argued the bot was a separate legal entity responsible for its own mistakes, the tribunal rejected the defense and ordered Air Canada to pay damages.
+    The case made one point unmistakable: valid citation links mean nothing if the generated claim contradicts the cited text, turning faithfulness and explicit refusal rules into legal risk controls.
+  </p>
+</section>
 <p>
-  The evaluation protocol must report all four layers, following <a href="#m9">Module 09</a> for process and significance tests:
-  <strong>build a held-out question set</strong> (questions not written by the doc authors, avoiding "answer in doc, question copied from doc" leakage),
+  The evaluation protocol must report all four layers, following Module 09 for process and significance tests:
+  <strong>build a held-out question set</strong> (questions not written by the doc authors, including hard negatives — topically similar chunks that do not answer the question — to avoid "answer in doc, question copied from doc" leakage),
   <strong>fix retrieval config</strong>, <strong>compare in pairs</strong> (two systems on the same questions, paired tests),
   and report <strong>effect size</strong>, not just p-values.
 </p>
 
-<h3>4. Long context vs RAG: not a replacement relationship</h3>
+<h3>4. Long context vs. RAG: partners, not rivals</h3>
 <p>
-  First break a popular claim: "if the context window is big enough you don't need RAG."
-  The most direct evidence is <em>Lost in the Middle</em> (Liu et al., 2023, TACL):
-  on multi-document QA and key-value retrieval, <strong>performance is best when relevant info is at the start or end,
-  and drops significantly when it is in the middle — even for explicit long-context models</strong>.
-  That forms a U-shaped performance curve: fitting in the window ≠ being usable.
+  Every time a lab announces a million-token window, someone declares RAG dead. The evidence says otherwise.
+  In <em>Lost in the Middle</em> (Liu et al., 2023; TACL 2024), researchers tested multi-document QA and key-value lookup across long prompts and found a striking U-shaped curve:
+  <strong>models recall information sharply when it sits at the very start or very end of the prompt,
+  but accuracy sags dramatically when the exact same fact is buried in the middle — even in dedicated long-context models</strong>.
+  Later long-context suites confirmed the gap: <strong>RULER</strong> (Hsieh et al., COLM 2024) showed effective usable context lags advertised window length across frontier models, and <strong>NoLiMa</strong> (Modarressi et al., ICML 2025) found 11 of 13 models with 128k+ windows fell below half their short-context baseline by 32k tokens once literal keyword overlap was removed (Module 13).
+  Fitting inside the window is not the same as being reliably used.
 </p>
 <p>
-  The second piece is closer to engineering decisions. <em>RAG or Long-Context?</em> (Li et al., 2024, EMNLP 2024 industry track)
-  systematically compared three newer models on several public datasets, concluding:
-  <strong>with sufficient resources, long context (LC) beats RAG on average; but RAG's much lower cost remains a clear advantage.</strong>
-  They propose Self-Route: let the model self-assess "is retrieved material enough to answer,"
-  use RAG's short context if yes, fall back to long context if no — keeping near-LC performance while cutting compute cost.
+  The engineering tradeoff is just as clear. <em>RAG or Long-Context?</em> (Li et al., 2024, EMNLP 2024 industry track)
+  benchmarked three frontier models across public datasets and reached a balanced verdict:
+  <strong>given unlimited compute, long context (LC) edges out RAG on average; in real budgets, RAG's steep cost advantage still dominates.</strong>
+  Their hybrid fix, Self-Route, lets the model judge whether the retrieved chunks are enough to answer — staying on cheap RAG when they are, and escalating to long context only when they are not.
 </p>
-<p>Do the cost math and the choice becomes concrete (using Module 17's figure: an 8B-class GQA model's KV cache per token is 128 KiB):</p>
+<p>Plug in the memory numbers and the gap jumps off the page (using the standard figure for an 8B-class grouped-query attention model: 128 KiB of KV cache per token):</p>
 <table class="tbl small">
   <thead><tr><th>Plan</th><th>Input tokens / question</th><th>KV cache (single sequence)</th><th>Prefill</th><th>Suits</th></tr></thead>
   <tbody>
@@ -357,7 +438,7 @@ COURSE.registerEn({
   </tbody>
 </table>
 <p>
-  Compute the KV: \(128\ \text{KiB} \times 10^{5} \approx 12.2\ \text{GiB}\) — one sequence eats half a 24 GB card.
+  Compute the KV: \(128\ \text{KiB} \times 10^{5} \approx 12.2\ \text{GiB}\) — alongside ~16 GB of 8B bf16 weights, a single 100k sequence will not even fit on a 24 GB GPU.
   That explains why "stuff it all in" works in demos but hits a wall quickly in production.
 </p>
 <p>
@@ -366,34 +447,32 @@ COURSE.registerEn({
 </p>
 <p>
   The long-context side's mechanisms (position-encoding extrapolation, KV budget, attention sinks) are in
-  <a href="#m13-long-context">Module 13 (long context)</a>; this lecture keeps only the interface RAG decisions need: at how many tokens to switch, and what the switch costs.
+  Module 13 (Long Context); this chapter keeps only the interface RAG decisions need: at how many tokens to switch, and what the switch costs.
 </p>
 
 <h3>5. Context engineering: treat the prompt as a data structure</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know long context cannot replace RAG.
-  <strong>What this section adds:</strong> since the window is limited, treat it as a resource to allocate.
-  <strong>How to read it:</strong> remember the priority — system instructions and output format are incompressible; retrieved chunks get cut from lowest score first; the rest are specific techniques.
+  Because stuffing everything into a long context window is both expensive and noisy, the context window itself becomes a scarce resource that needs deliberate layout, caching, and trimming.
 </p>
 <p>"Context engineering" is not writing prettier prompts — it is designing context as a data structure with layout, lifecycle, and cost.</p>
-<h4>5.1 Prefix caching: structure decides savings</h4>
+<h4>5.1 Prefix caching: layout decides your bill</h4>
 <p>
-  Modern inference services cache the KV state of prompt prefixes, billing hits at far below normal input price.
-  Multipliers come from providers' live pages (accessed 2026-10-06; prices and caching policies change — open the live pages below and verify before budgeting; do not copy this lecture's snapshot):
-  <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Anthropic's docs</a> give:
-  <strong>5-minute cache write = 1.25× base input price, cache read = 0.1×</strong>
-  (default TTL 5 minutes, plus a 1-hour tier at 2× write);
-  <a href="https://developers.openai.com/api/docs/guides/prompt-caching" target="_blank" rel="noopener">OpenAI's docs</a> likewise explain caching is of prefix KV tensors,
-  and <strong>require the entire prefix to be byte-for-byte identical</strong> for a hit.
+  Modern inference engines cache the key-value (KV) state of repeated prompt prefixes and bill cache hits at a steep discount.
+  Because live pricing and caching policies evolve, always verify current provider docs before budgeting rather than relying on static multipliers. As a concrete illustration from provider documentation (as of December 2026):
+  <strong>Anthropic's prompt caching</strong> uses explicit cache breakpoints, pricing a
+  <strong>5-minute cache write at 1.25× base input price and a cache read at 0.1×</strong>
+  (default time-to-live, or TTL, of 5 minutes, with a 1-hour tier at 2× write);
+  <strong>OpenAI's prompt caching</strong> activates automatically on prefixes of at least 1,024 tokens with zero write surcharge and steep read discounts (50%–90%),
+  and likewise <strong>requires the entire prefix to be byte-for-byte identical</strong> for a hit.
 </p>
 <section class="blk blk-m">
   <h4><span class="ic">∑</span>When caching pays back</h4>
-  <p>Let prefix length be \(L\), reused \(N\) times. Without cache cost is \(NL\); with cache it is "write once + read \(N-1\) times":</p>
+  <p>Let prefix length be \(L\), reused \(N\) times. Without cache cost is \(NL\); with Anthropic's 5-minute tier it is "write once + read \(N-1\) times":</p>
   \[ C_{\text{cache}} = 1.25L + 0.1L\,(N-1) \]
   <p>Require it to be below \(NL\):</p>
-  \[ 1.25 + 0.1(N-1) < N \;\Longrightarrow\; N > 1.28 \]
+  \[ 1.25 + 0.1(N-1) \lt N \;\Longrightarrow\; N \gt 1.28 \]
   <p>
-    So <strong>it pays back from the second request</strong>. Practical: as long as your system prompt or fixed few-shot is long enough
+    So <strong>it pays back from the second request</strong> (and the 1-hour tier at 2× write breaks even at \(N \gt 2.11\), paying back from the third request). Practical rule: as long as your system prompt or fixed few-shot is long enough
     (usually above the provider's minimum cacheable length), put it first and <em>keep it stable</em>.
   </p>
   <p>
@@ -403,7 +482,7 @@ COURSE.registerEn({
   </p>
 </section>
 <p>
-  Compare with <a href="#m8">Module 08</a>'s prefix-caching section: there the topic is <em>how the engine reuses KV</em>, here it is <em>how you organize requests so they are reusable</em>.
+  Compare with Module 15's prefix-caching section: there the topic is <em>how the serving engine reuses KV blocks</em>, here it is <em>how you organize requests so they are reusable</em>.
   One ordering rule: <strong>stable content first (system instructions, few-shot, fixed material), changing content last (this round's retrieval, user question)</strong>.
 </p>
 <h4>5.2 Position, structured output, and compression</h4>
@@ -423,21 +502,21 @@ COURSE.registerEn({
   </li>
   <li>
     <strong>Refusal design</strong>: explicitly state that "insufficient material" is an acceptable answer, and track refusal rate.
-    A RAG system that never refuses has inflated faithfulness metrics for sure.
+    A RAG system that never refuses almost certainly has inflated faithfulness metrics.
   </li>
 </ul>
 
 <h3>6. Cost by hand: how much per question</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know how to allocate the context budget.
-  <strong>What this section adds:</strong> convert that budget into money — what each question actually costs.
-  <strong>How to read it:</strong> follow the one division (8 chunks × 400 tokens, plus system prompt, times input unit price); the point is "input tokens are often pricier than output."
+  Every chunk you place in the context window adds input tokens to every request. Turning that token budget into a per-question dollar estimate shows why input tokens usually dominate a RAG bill.
 </p>
 <section class="blk blk-m">
-  <h4><span class="ic">∑</span>Per-question cost formula and a full worked example</h4>
+  <h4><span class="ic">∑</span>Per-question cost formula</h4>
   <p>Let retrieval return \(k\) chunks of \(L_{\text{chunk}}\) tokens each, fixed prompt \(L_{\text{prompt}}\) tokens, answer \(L_{\text{out}}\) tokens, input/output unit prices \(p_{\text{in}}\), \(p_{\text{out}}\) (USD / million tokens):</p>
-  \[ C_{\text{in}} = \frac{(k L_{\text{chunk}} + L_{\text{prompt}})\,p_{\text{in}}}{10^{6}} \]
-  \[ C_{\text{query}} = C_{\text{in}} + \frac{L_{\text{out}}\,p_{\text{out}}}{10^{6}} \]
+  \[ C_{\text{in}} = \frac{(k L_{\text{chunk}} + L_{\text{prompt}})\,p_{\text{in}}}{10^{6}}, \qquad C_{\text{query}} = C_{\text{in}} + \frac{L_{\text{out}}\,p_{\text{out}}}{10^{6}} \]
+</section>
+<section class="blk blk-m">
+  <h4><span class="ic">✎</span>Worked cost example: RAG vs. stuffing 1M tokens</h4>
   <p>
     <strong>Assumptions</strong> (replace with your provider's live prices): \(p_{\text{in}} = \$0.15\), \(p_{\text{out}} = \$0.60\),
     embedding unit price \(p_{\text{embed}} = \$0.02\). Corpus 1M tokens (200 docs), \(k = 8\), \(L_{\text{chunk}} = 400\),
@@ -446,9 +525,9 @@ COURSE.registerEn({
   <ul>
     <li>Input tokens: \(8 \times 400 + 350 = 3550\), cost \(3550 \times 0.15 / 10^{6} = \$0.000533\).</li>
     <li>Output tokens: \(300\), cost \(300 \times 0.60 / 10^{6} = \$0.00018\).</li>
-    <li><strong>Total about \(\$0.00071\) / question</strong>; 1,000 questions/day ≈ <strong>\$0.71 / day</strong>.</li>
+    <li><strong>Total about \(\$0.00071\) / question</strong>; 1,000 questions/day ≈ <strong>\(\$0.71\) / day</strong>.</li>
   </ul>
-  <p>Control: no retrieval, stuff all 1M tokens into context — per-question input cost \(10^{6} \times 0.15/10^{6} = \$0.15\), about <strong>211×</strong> RAG (and most models' windows cannot hold it anyway).</p>
+  <p>Control: no retrieval, stuff all 1M tokens into context — per-question cost \(10^{6} \times 0.15/10^{6} + \$0.00018 \approx \$0.1502\), about <strong>211×</strong> RAG (even when a 1M–2M window fits it, you pay that multiplier in both dollars and prefill latency on every uncached call).</p>
   <p>One-time cost: embedding 1M tokens (at the assumed price) about \(\$0.02\), vector index about 4.4 MB. Compared with ongoing inference cost this is nearly negligible.</p>
   <p>
     <strong>There is a hidden cost, reranking</strong>: 50 candidates × 400 tokens = 20k tokens through a cross-encoder.
@@ -480,7 +559,7 @@ COURSE.registerEn({
     </tr>
     <tr>
       <td>Reciprocal rank fusion (RRF)</td>
-      <td>Ranks only: \(\sum_r 1/(\kappa + \mathrm{rank}_r)\)</td>
+      <td>\(\sum_r 1/(\kappa + \mathrm{rank}_r)\) (ranks only)</td>
       <td>No need for comparable scores; almost no hyperparameters; robust to outlier scores</td>
       <td>Loses score-gap information (0.99 vs 0.51 for first place treated the same)</td>
     </tr>
@@ -497,19 +576,19 @@ COURSE.registerEn({
   That is "first a trustworthy baseline, then optimization" in retrieval form.
 </p>
 <h4>7.2 Work RRF by hand</h4>
-<p>One query, two paths each return 3 items, \(\kappa = 60\), ranks start at 1:</p>
+<p>One query, two paths each return 3 items, \(\kappa = 60\), ranks start at 1 (totals summed before rounding):</p>
 <table class="tbl small">
   <thead><tr><th>Chunk id</th><th>BM25 rank</th><th>Vector rank</th><th>BM25 contribution</th><th>Vector contribution</th><th>RRF total</th></tr></thead>
   <tbody>
     <tr>
       <td>A</td><td>1</td><td>3</td>
       <td>\(1/61 \approx 0.01639\)</td><td>\(1/63 \approx 0.01587\)</td>
-      <td><strong>0.03226</strong></td>
+      <td><strong>0.03227</strong></td>
     </tr>
     <tr>
       <td>B</td><td>3</td><td>1</td>
       <td>\(1/63 \approx 0.01587\)</td><td>\(1/61 \approx 0.01639\)</td>
-      <td><strong>0.03226</strong></td>
+      <td><strong>0.03227</strong></td>
     </tr>
     <tr>
       <td>C</td><td>2</td><td>not hit</td>
@@ -549,9 +628,9 @@ COURSE.registerEn({
     </tr>
     <tr>
       <td>hnswlib</td>
-      <td>Approximate nearest neighbor (HNSW graph index)</td>
+      <td>Approximate nearest neighbor (HNSW — Hierarchical Navigable Small World multi-layer graph)</td>
       <td>Header-only C++ + Python bindings, Apache-2.0</td>
-      <td>When you need sublinear retrieval and accept approximate results and tuning (M, ef)</td>
+      <td>When you need \(O(\log N)\) express-highway graph search (tuning \(M\) links/node and \(ef\) search beam width)</td>
     </tr>
     <tr>
       <td>sentence-transformers</td>
@@ -562,6 +641,10 @@ COURSE.registerEn({
   </tbody>
 </table>
 <p>
+  <strong>Scaling vectors past single-node RAM</strong>: 1M × 1,536-dimensional fp32 vectors occupy ~6.1 GB before graph overhead.
+  At tens of millions of chunks, compress vectors 4× via <strong>scalar int8 quantization (SQ8)</strong> (~1.5 GB per million, ~99% recall), 32× via <strong>binary quantization (BQ)</strong> with fp32 rescoring (~192 MB per million), or truncate dimensions using <strong>Matryoshka (MRL)</strong> embeddings; once an HNSW graph outgrows RAM, graduate to SSD-native <strong>DiskANN (Vamana)</strong>.
+</p>
+<p>
   <strong>Selection order</strong>: get "recall + fusion" running with minimal dependencies and measure Recall@k,
   then swap components by bottleneck — recall bottleneck → embedding and chunking; ranking bottleneck → rerank; latency bottleneck → reduce \(k\) first.
   The reverse (pick a big component library first, look at metrics later) almost always spends time on integration rather than results.
@@ -569,30 +652,28 @@ COURSE.registerEn({
 
 <h3>8. Chunking strategy and context budget: treat the window as a table to allocate</h3>
 <p class="bridge">
-  <strong>Connecting back:</strong> you know how hybrid retrieval combines two paths.
-  <strong>What this section adds:</strong> the step before retrieval — how documents should be cut.
-  <strong>How to read it:</strong> understand the window as a table to fill; compare symptoms of "too fine" and "too coarse" against the table.
+  Even the best hybrid retriever cannot return a coherent answer if your documents were sliced mid-paragraph. Next we compare fixed vs. structural chunking and map out a concrete 8,192-token budget.
 </p>
 <p>First a reproducible comparison — this decides the retrieval ceiling.</p>
-<h4>8.1 Hand calc: fixed chunking vs structural chunking</h4>
+<h4>8.1 Worked example: fixed chunking vs. structural chunking</h4>
 <p>
-  Corpus \(N_{\text{tok}} = 10^{6}\), 200 docs (avg 5,000 tokens each), each doc averages 8 sections.
-  Plan A: fixed 400 tokens, 50 overlap; Plan B: split by section, still capped at 400 tokens.
+  Corpus \(N_{\text{tok}} = 10^{6}\), 200 docs (avg 5,000 tokens each), each doc averages 8 sections (7 internal section boundaries).
+  Plan A: fixed 400 tokens, 50 overlap (stride 350); Plan B: split by section, capped at 800 tokens so most sections stay intact.
 </p>
 <table class="tbl small">
-  <thead><tr><th>Quantity</th><th>Plan A (fixed 400 / overlap 50)</th><th>Plan B (by section, cap 400)</th><th>How computed</th></tr></thead>
+  <thead><tr><th>Quantity</th><th>Plan A (fixed 400 / overlap 50)</th><th>Plan B (by section, cap 800)</th><th>How computed</th></tr></thead>
   <tbody>
     <tr>
       <td>Chunk count</td>
-      <td>\(10^{6}/350 \approx 2857\)</td>
-      <td>about 2000–2400 (8 sections/doc, avg 625 tokens/section, only >400 split)</td>
-      <td>A by advance length, B by structural unit</td>
+      <td>\(10^{6}/350 \approx 2{,}857\)</td>
+      <td>about 1,900–2,200 (8 sections/doc, avg 625 tokens/section; only sections &gt; 800 split)</td>
+      <td>A by stride length, B by structural unit</td>
     </tr>
     <tr>
       <td>Chunks mixing two topics</td>
-      <td>about <strong>2300</strong></td>
-      <td><strong>about 0</strong> (boundaries are cut points)</td>
-      <td>A: about 13 cut points/doc, only about 1/8 land on section boundaries</td>
+      <td>about <strong>1,400–1,600</strong></td>
+      <td><strong>about 0</strong> (section breaks are cut points)</td>
+      <td>7 boundaries/doc × 200 docs = 1,400 boundaries (up to ~1,600 chunks when a boundary falls in a 50-token overlap)</td>
     </tr>
     <tr>
       <td>Chunks whose first sentence cannot stand alone</td>
@@ -602,30 +683,34 @@ COURSE.registerEn({
     </tr>
     <tr>
       <td>Index and candidate-set volume</td>
-      <td>30%–80% more chunks</td>
+      <td>~30%–50% more chunks</td>
       <td>Fewer, tidier chunks</td>
-      <td>Chunk count multiplies both retrieval and generation scores</td>
+      <td>2,857 vs. 1,900–2,200 (+30% to +50%)</td>
     </tr>
   </tbody>
 </table>
 <p>
-  <strong>How to read</strong>: Plan B is cheaper and topically cleaner, but requires a parser that recognizes heading hierarchy —
-  i.e. you must get document parsing right in step 2. If you only have plain text, Plan A with 10%–20% overlap is the only option.
+  <strong>Takeaway</strong>: Plan B is cheaper and topically cleaner, but requires a parser that recognizes heading hierarchy —
+  i.e. you must get document parsing right at ingestion (before chunking). If you only have plain text, Plan A with 10%–20% overlap is the fallback.
   The compromise "retrieve small, feed large" (small chunks for index, parent chunk on hit) is especially useful here:
-  index at 400 tokens for precision, feed parent ~1600–2000 tokens for completeness.
+  index at 400 tokens for precision, feed the enclosing parent section or 2–3 merged neighbors (~800–1,600 tokens) for completeness.
 </p>
-<h4>8.2 Hand calc: an 8192-token budget table</h4>
-<p>Treat the window as a ledger: allocate first, then retrieve — not retrieve then see if it fits.</p>
+<h4>8.2 Worked example: an 8,192-token budget table</h4>
+<p>
+  Instead of retrieving chunks and hoping everything fits, treat your prompt window as a fixed
+  <span class="t" data-tterm="context budget" data-d="A ledger allocating the window by segment in advance: system instructions and output schema incompressible, retrieved chunks cut from lowest score first.">context budget</span> —
+  a pre-allocated ledger that locks incompressible zones (system rules, output schema, answer reserve) first and trims retrieved chunks from lowest score upward whenever space runs tight.
+</p>
 <table class="tbl small">
   <thead><tr><th>Segment</th><th>Budget</th><th>Actual need</th><th>Cut first if over</th><th>Reason</th></tr></thead>
   <tbody>
     <tr><td>System instructions (incompressible)</td><td>300</td><td>260</td><td>Never</td><td>Citation format, refusal rules, safety red lines kept verbatim</td></tr>
     <tr><td>Output schema description</td><td>400</td><td>380</td><td>Never</td><td>Cut and you cannot programmatically check citations and refusal bit</td></tr>
-    <tr><td>Few-shot examples (stable prefix)</td><td>1200</td><td>1150</td><td>Reduce to 2 examples</td><td>It is the bulk of cache hits; changes invalidate prefix</td></tr>
-    <tr><td>Retrieved material (\(k\) chunks)</td><td>4800</td><td>\(12 \times 400 = 4800\)</td><td>Delete by RRF score, lowest first</td><td>Deleting low-score chunks saves money and reduces distraction — the only "better when deleted" part</td></tr>
+    <tr><td>Few-shot examples (stable prefix)</td><td>1,200</td><td>1,150</td><td>Reduce to 2 examples</td><td>It is the bulk of cache hits; changes invalidate prefix</td></tr>
+    <tr><td>Retrieved material (\(k\) chunks)</td><td>4,800</td><td>4,800 (\(12 \times 400\))</td><td>Delete by RRF score, lowest first</td><td>Deleting low-score chunks saves money and reduces distraction — the only "better when deleted" part</td></tr>
     <tr><td>User question + this round's timestamp</td><td>300</td><td>180</td><td>Never</td><td>Changing content goes last, not in cache prefix</td></tr>
-    <tr><td>Answer reserve (output budget)</td><td>1192</td><td>600–1200</td><td>Compress to 600 first</td><td>Insufficient reserve truncates the answer</td></tr>
-    <tr><td>Total</td><td>8192</td><td>about 7370</td><td>—</td><td>Leave ~10% headroom for tokenizer and format overhead</td></tr>
+    <tr><td>Answer reserve (output budget)</td><td>1,192</td><td>600–1,100</td><td>Compress to 600 first</td><td>Insufficient reserve truncates the answer</td></tr>
+    <tr><td>Total</td><td>8,192</td><td>7,370–7,870</td><td>—</td><td>Leaves ~4%–10% headroom for tokenizer and format overhead</td></tr>
   </tbody>
 </table>
 <p>
@@ -637,7 +722,7 @@ COURSE.registerEn({
 
 <h3>9. Making RAG regression-testable: faithfulness, citation support, and failure-mode table</h3>
 <p>This section turns Section 3's four metric layers into a weekly, comparable check.</p>
-<h4>9.1 Hand calc: faithfulness and citation are two different numbers</h4>
+<h4>9.1 Worked example: faithfulness and citation are two different numbers</h4>
 <p>
   For one question, the answer has 12 decidable claims: 9 supported by given material,
   2 with no basis in it, 1 contradicting it. The answer marks 10 citations, 8 of which truly support their sentence.
@@ -690,14 +775,21 @@ COURSE.registerEn({
   </tbody>
 </table>
 <p>
-  <strong>Minimum regression set</strong>: 50 held-out questions (at least 5 per failure type) reduce end-to-end accuracy noise to a comparable level.
-  For each, record seven numbers: Recall@\(k\), MRR, faithfulness, citation support rate, refusal or not, input tokens, latency;
-  run only this set weekly, comparing the same questions before/after changes — that is the only way to call it "optimization."
+  <strong>Minimum regression set</strong>: 50 held-out questions (at least 5 per failure type) calibrated against human spot-checks anchor all automated LLM-judge metrics.
+  For each, record seven numbers: Recall@k, MRR, faithfulness, citation support rate, refusal or not, input tokens, and latency;
+  run this exact set weekly before and after changes — that is the only way to call it "optimization."
 </p>
 
-
-
-
+<h3>10. Beyond single-shot RAG: adaptive retrieval, HyDE, GraphRAG, and Agentic RAG</h3>
+<p class="bridge">
+  Fixed-\(k\) single-shot retrieval breaks down when a question is phrased differently from the source text, needs global synthesis across dozens of files, or does not need retrieval at all. Four modern extensions address those limits:
+</p>
+<ul>
+  <li><strong>Self-RAG / Adaptive Retrieval</strong> (Asai et al., 2023, arXiv:2310.11511): trains the model to emit reflection tokens deciding <em>whether</em> to retrieve at all (skipping chit-chat), whether retrieved passages are relevant, and whether its own claims are supported — turning fixed-\(k\) pipelines into measurable, conditional decisions.</li>
+  <li><strong>Query rewriting &amp; HyDE (Hypothetical Document Embeddings)</strong> (Gao et al., ACL 2023): before embedding a short, vague user question, ask an LLM to draft a hypothetical answer paragraph and embed <em>that</em> — aligning query phrasing with document phrasing for higher dense recall (skip HyDE on exact identifiers like <code>ERR_TIMEOUT_409</code> or proprietary jargon where hallucinated drafts inject bogus terms).</li>
+  <li><strong>GraphRAG</strong> (Edge et al., 2024): extracts entities and relationships into a knowledge graph and pre-computes community summaries, enabling global questions ("what recurring compliance risks appear across all 200 contracts?") that flat top-\(k\) chunk search cannot answer — watch its steep upfront LLM indexing cost, or consider lighter-weight alternatives such as <strong>LightRAG</strong> and <strong>HippoRAG</strong>.</li>
+  <li><strong>Agentic RAG</strong>: turns retrieval into a multi-turn tool loop — the model runs a search, inspects gaps in the returned chunks, issues follow-up queries with refined filters, and synthesizes only once evidence is complete, increasingly wired through standardized retrieval tools over <strong>MCP</strong> (Module 19).</li>
+</ul>
 
 <section class="blk blk-warn">
   <h4><span class="ic">⚠</span>Five most common misunderstandings</h4>
@@ -745,7 +837,7 @@ COURSE.registerEn({
     </li>
     <li>
       <strong>Design structure and caching together.</strong> Stable prefix first and byte-identical, changing content last
-      (<a href="#m8">Module 08</a>'s prefix caching). This saves money with almost no model changes.
+      (Module 15's prefix caching). This saves money with almost no model changes.
     </li>
     <li>
       <strong>Design an exit for "insufficient material."</strong> Explicitly allow refusal, track refusal rate,
@@ -755,215 +847,176 @@ COURSE.registerEn({
 </section>
 
 <section class="blk blk-eco">
-  <h4><span class="ic">◈</span>Taking crossfade-style projects as an example: is it worth it, one clear answer (you can judge this way later)</h4>
+  <h4><span class="ic">◈</span>Worked decision: an internal engineering runbook — is RAG worth building?</h4>
   <p>
-    <strong>Conclusion: worth it, but only a "light version" — not worth a vector database service.</strong>
-    The reason can be computed. For crossfade-style audio modeling, the knowledge surface is narrow: paper notes, feature/hyperparameter tables,
-    failed-experiment records, plus code comments in future projects. All of it is usually under 100k tokens,
-    and such questions are highly repetitive ("which experiment tuned this hyperparameter," "what was the config for that pop last time").
+    <strong>Verdict: worth it, but only as a lightweight local index — never a heavyweight managed cluster.</strong>
+    Take a concrete small-corpus team project: an internal engineering runbook containing incident postmortems, deployment configs,
+    API deprecation notes, and troubleshooting tables. The entire corpus sits around 100k tokens,
+    and on-call queries repeat predictable patterns ("which service throws <code>ERR_TIMEOUT_409</code>?", "what broke in <code>v2.14.3</code>?").
   </p>
   <ul>
     <li>
-      <strong>Worth it — traceability</strong>: in audio modeling a conclusion usually depends on a concrete config,
-      "which note, which line, which experiment" matters far more than "a fluent answer" — exactly retrieval's strength over long context and fine-tuning (Section 1's table).
+      <strong>Where RAG pays off — traceability</strong>: during an outage, knowing <em>which postmortem, which line, and which config flag</em> matters far more than a smooth paraphrase — exactly where retrieval beats pure long context and fine-tuning (Section 1).
     </li>
     <li>
-      <strong>Worth it — exact-string recall</strong>: such corpora are full of <code>lr=3e-4</code>, <code>n_fft=1024</code>, <code>hop=256</code>
-      tokens; pure vector retrieval compresses them away (Section 9.2, first failure mode); hybrid retrieval is a nearly free antidote.
+      <strong>Where RAG pays off — exact-string recall</strong>: runbooks are packed with literals like <code>ERR_TIMEOUT_409</code>, <code>v2.14.3</code>, and <code>plan_id=ent_annual</code>.
+      Pure vector search blurs those strings away (Section 9.2, first row); hybrid retrieval with BM25 is an almost free fix.
     </li>
     <li>
-      <strong>Not worth it</strong>: if the corpus is under ~30k tokens, or you keep asking about the same few pages,
-      just putting the full text in context is simpler — skip parsing, chunking, indexing, and evaluation, and avoid a pipeline you must maintain forever.
-      Section 6 computed: stuffing 100k tokens costs about $0.15 per question under that section's assumed prices.
-      Only when request volume rises or corpus keeps growing does retrieval's cost advantage overtake.
+      <strong>When to skip RAG entirely</strong>: if the whole corpus is under ~30k tokens, or you keep querying the same few pages,
+      pasting the text straight into a cached prompt is simpler — you skip parsing, chunking, indexing, and eval pipelines.
+      At Section 6's assumed rate ($0.15 per 1M tokens), stuffing 100k tokens costs about <strong>$0.015 per query</strong> (and $0.15 for a 1M-token corpus); retrieval wins once corpus size or daily query volume climbs.
     </li>
     <li>
-      <strong>Explicitly do not do</strong>: do not add a managed vector database "to look professional."
-      First use SQLite FTS5 plus local embeddings from Section 7.3 to measure Recall@5 and faithfulness;
-      only when the index grows to hundreds of MB or multi-user concurrency is needed should you consider FAISS or hnswlib.
+      <strong>What not to build</strong>: skip managed vector-database services when you don't need them.
+      Start with SQLite FTS5 plus local embeddings from Section 7.3 and measure Recall@5 and faithfulness;
+      only graduate to FAISS or hnswlib once the index reaches hundreds of MB or needs multi-user concurrency.
     </li>
   </ul>
   <p>
-    One-line version: <strong>for crossfade-style tasks, RAG's benefit is "traceability + exact-string recall," its cost is one-time parsing and indexing;
-    if future questions stay fact-and-source heavy, it is worth it; if what you actually want is for the model to memorize style preferences like "how to tune parameters," that calls for fine-tuning, not retrieval.</strong>
+    Bottom line: <strong>for a small technical corpus, RAG buys you traceability and exact-string recall for a tiny one-time indexing cost.
+    If your questions stay fact-and-source heavy, build the light version; if you instead want the model to internalize a house style or fixed output schema, fine-tuning is the right tool.</strong>
   </p>
 </section>
 
 <p>
-  <strong>Quick glossary:</strong>
-  <span class="t" data-tterm="chunking" data-d="The process of cutting long documents into retrievable small chunks; chunk size and overlap directly set the retrieval ceiling.">chunking</span>、
-  <span class="t" data-tterm="bi-encoder" data-d="A two-tower model encoding query and document into separate vectors; index can be prebuilt, fast retrieval, but cannot inspect fine interactions.">bi-encoder</span>、
-  <span class="t" data-tterm="cross-encoder reranker" data-d="Concatenates query and candidate document and runs one model pass to score; high precision but only for reranking.">cross-encoder reranker</span>、
-  <span class="t" data-tterm="hybrid retrieval" data-d="Using both sparse (BM25) and dense (vector) retrieval then fusing results; usually more stable than a single path.">hybrid retrieval</span>、
-  <span class="t" data-tterm="recall@k" data-d="Fraction of all relevant documents contained in the top k results.">recall@k</span>、
-  <span class="t" data-tterm="faithfulness" data-d="Whether claims in the answer are all supported by the given context; measures hallucination.">faithfulness</span>、
-  <span class="t" data-tterm="reciprocal rank fusion" data-d="Fusing multiple retrieval paths by rank only: each contributes 1 over (constant 60 plus rank); no score comparability needed.">reciprocal rank fusion</span>、
-  <span class="t" data-tterm="context budget" data-d="A ledger allocating the window by segment in advance: system instructions and output schema incompressible, retrieved chunks cut from lowest score first.">context budget</span>、
-  <span class="t" data-tterm="citation support rate" data-d="Fraction of cited passages that truly support the sentence; different from id validity, needs judgment checks.">citation support rate</span>。
+  <strong>Quick reference:</strong>
+  <strong>chunking</strong> (slicing docs into indexed units),
+  <strong>bi-encoder vs. cross-encoder</strong> (fast separate vectors vs. high-precision joint reranking),
+  <strong>BM25 &amp; RRF</strong> (exact-string scoring fused with vectors by rank alone),
+  <strong>Recall@k / MRR / nDCG</strong> (retrieval metrics),
+  <strong>faithfulness &amp; citation support</strong> (generation &amp; grounding metrics), and
+  <strong>context budget</strong> (pre-allocated window trimming lowest-RRF chunks first).
 </p>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 1</div>
-  <p class="q">Your retrieval Recall@10 = 0.95, but users often say answers miss key information. What to check first?</p>
+  <p class="q">Your retrieval Recall@10 = 0.95, yet users frequently report answers missing key facts. What should you inspect first?</p>
   <ul class="opts">
-    <li>Raise k from 10 to 20</li>
-    <li data-ok>Generation side: position of the key chunk in context, how many distractors in k, and faithfulness / refusal rate</li>
-    <li>Swap in a bigger embedding model</li>
-    <li>Cut chunks smaller</li>
+    <li>Raise \(k\) from 10 to 25 so the prompt pulls in more surrounding passages</li>
+    <li>Swap your bi-encoder for a larger embedding model and rebuild the index</li>
+    <li>Shrink chunk size from 400 tokens down to 100 tokens without overlap</li>
+    <li data-ok>Inspect chunk position, distractor clutter, and faithfulness metrics</li>
   </ul>
   <p class="why">
-    Recall is already 95%, so the bottleneck is not "can we retrieve it" but "was it used correctly after retrieval."
-    Common causes: key chunk buried mid-context (Lost in the Middle's U-curve),
-    or \(k\) too large bringing in distractors. Fix by measuring retrieval and generation metrics separately.
+    Recall is already 95%, so the bottleneck is not "finding the passage" but "reading it accurately." Common culprits are Lost in the Middle positioning or excess distractors — diagnose retrieval and generation separately.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 2</div>
-  <p class="q">Regarding sparse retrieval, dense retrieval, and reranking, which statement matches empirical evidence like BEIR?</p>
+  <p class="q">Regarding sparse retrieval, dense retrieval, and reranking, which statement matches empirical cross-domain benchmarks like BEIR?</p>
   <ul class="opts">
-    <li>Dense retrieval has beaten BM25 on every task, so sparse retrieval can be retired</li>
-    <li data-ok>BM25 is a robust baseline; rerank and late-interaction models are best on average but expensive; dense and sparse are cheaper but often worse out of domain</li>
-    <li>Rerank can replace an index because it is most precise</li>
-    <li>Hybrid always beats any single path</li>
+    <li data-ok>BM25 stays sturdy out of domain; rerankers and late-interaction lead at higher cost</li>
+    <li>Dense bi-encoders beat BM25 across most domains, leaving sparse search rarely needed</li>
+    <li>Cross-encoder rerankers replace first-stage vector indexes with low-latency scoring</li>
+    <li>Hybrid retrieval improves recall over single-path BM25 on pure exact error-code lookups</li>
   </ul>
   <p class="why">
-    BEIR (Thakur et al., 2021) reached this conclusion on 18 cross-domain datasets: no free lunch.
-    DPR does beat BM25 by 9%–19% absolute in top-20 recall on open-domain QA, but on in-domain data.
-    Rerank cannot replace an index — it needs one forward per candidate, cost growing linearly with candidate count.
+    BEIR (Thakur et al., 2021) across 18 datasets found BM25 remains remarkably sturdy out of domain, while cross-encoder rerankers and ColBERT-style late interaction lead on average at higher compute cost (and cannot replace a fast first-stage index).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 3</div>
-  <p class="q">The knowledge base updates weekly; the team proposes LoRA fine-tuning to "write new knowledge into the model." Better plan?</p>
+  <p class="q">Your product knowledge base updates weekly, and a teammate proposes weekly LoRA fine-tuning to write new policies into the weights. What is the better architecture?</p>
   <ul class="opts">
-    <li>Fine-tune again every week to keep weights fresh</li>
-    <li>Stuff all docs into long context, no retrieval</li>
-    <li data-ok>Update the retrieval index to carry knowledge; leave fine-tuning for behavior needs like output format and domain style</li>
-    <li>Do both fine-tuning and retrieval, but only evaluate the fine-tuned model</li>
+    <li>Fine-tune a fresh LoRA checkpoint every week so weights mirror policy edits</li>
+    <li>Drop retrieval and paste the entire 1M-token corpus into every prompt</li>
+    <li data-ok>Keep changing policies in a retrieval index; reserve LoRA for format and style</li>
+    <li>Fine-tune weekly with LoRA and rely on parametric memory for exact clause citations</li>
   </ul>
   <p class="why">
-    Knowledge (facts, clauses, time-sensitive content) belongs in an index: fast updates, traceable, low per-call cost;
-    behavior (format, tone, fixed workflow) belongs in weights (<a href="#m7">Module 07</a>).
-    Full long-context stuffing loses on both cost and "middle forgetting."
+    Fast-changing facts requiring traceable citations belong in a retrieval index (updated in minutes), while persistent behaviors like output formatting belong in weights (Module 07).
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 4</div>
-  <p class="q">In hybrid retrieval, why is RRF the engineering default over "weighted sum of BM25 score and cosine similarity"?</p>
+  <p class="q">Across 4 evaluation queries, the first relevant passage appears at ranks 1, 2, 4, and 4. What is the Mean Reciprocal Rank (MRR)?</p>
   <ul class="opts">
-    <li>Because RRF is always more accurate</li>
-    <li data-ok>Because the two scores are not on the same scale and normalization drifts with candidate sets; RRF uses ranks only and requires comparable scores not at all</li>
-    <li>Because RRF is cheaper to compute</li>
-    <li>Because RRF learns optimal weights automatically</li>
+    <li>0.36</li>
+    <li data-ok>0.50</li>
+    <li>0.75</li>
+    <li>2.75</li>
   </ul>
   <p class="why">
-    BM25 scores are unbounded term weights; cosine is bounded -1 to 1 — adding directly lets the larger-magnitude path dominate.
-    Min-max or z-score normalization looks like a fix but depends on each query's candidate set and breaks on drift.
-    RRF uses only ranks, so it is stable; price is losing score-gap information — A and B tie exactly in Section 7.2's calculation.
-    RRF does not learn weights either; its only hyperparameter is that constant dampening rank advantage.
+    Take the mean of the reciprocal ranks: \(\mathrm{MRR} = (1 + 0.5 + 0.25 + 0.25) / 4 = 2.0 / 4 = 0.50\). (2.75 is the arithmetic mean rank, and 0.36 is \(1/2.75\).)
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 5</div>
-  <p class="q">Your check script reports "citation id validity = 1.00" but human spot-checks find cited content often mismatched. This means:</p>
+  <p class="q">In hybrid retrieval, why is Reciprocal Rank Fusion (RRF) the engineering default over directly adding BM25 and cosine-similarity scores?</p>
   <ul class="opts">
-    <li>Retrieval is fine, can ship</li>
-    <li>Structured citations should be replaced with natural-language descriptions</li>
-    <li data-ok>Id validity only catches "fabricated sources," not "source exists but content does not support" — citation support rate must be measured separately</li>
-    <li>The embedding model is wrong</li>
+    <li>RRF trains a neural meta-scorer automatically on every incoming query batch</li>
+    <li>RRF preserves exact cosine gaps so 0.99 always beats 0.51 by a wide margin</li>
+    <li>RRF eliminates the need to build a sparse inverted index for keyword matching</li>
+    <li data-ok>BM25 and cosine use incompatible scales, so RRF merges ranks directly</li>
   </ul>
   <p class="why">
-    In Section 9.1's calculation, id validity 1.00 and support rate 0.80 coexist.
-    The former is rule-checkable (id from this context); the latter's error rate is the real difficulty, needing judgment checks and human spot-check calibration.
-    Merging the two into one "citation accuracy" underestimates risk and misdirects fixes.
+    BM25 scores are unbounded positive numbers while cosine sits in \([-1, 1]\), and query-level min-max normalization drifts across distributions. RRF fuses purely by \(\sum 1/(\kappa + \mathrm{rank})\), requiring zero score calibration.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 6</div>
-  <p class="q">An 8192-token context budget is already over. By Section 8.2's priority, what is the first thing to cut?</p>
+  <p class="q">A generated answer contains 8 claims (6 supported by retrieved chunks, 1 unsupported, 1 contradicting a chunk) and 5 citations (all 5 IDs exist in context, yet only 3 truly support their sentences). What are its faithfulness and citation support rate?</p>
   <ul class="opts">
-    <li>The paragraph in system instructions about citation format</li>
-    <li data-ok>The retrieved chunks with the lowest RRF scores</li>
-    <li>The user question itself</li>
-    <li>The output reserve for the answer</li>
+    <li data-ok>Faithfulness 0.75; citation support 0.60</li>
+    <li>Faithfulness 0.75; citation support 1.00</li>
+    <li>Faithfulness 0.88; citation support 0.60</li>
+    <li>Faithfulness 0.60; citation support 0.75</li>
   </ul>
   <p class="why">
-    Separate compressible and incompressible zones: system instructions, output schema, and acceptance criteria are incompressible — cutting breaks programmatic checks;
-    cutting user question or output reserve worsens or truncates answers. Retrieved chunks are the only "better when deleted" part —
-    low-score chunks are both cost and distraction (Section 5.2). If still over after cutting, next reduce \(k\) and re-measure end-to-end accuracy, not keep deleting instructions.
+    Faithfulness is supported claims divided by total claims (\(6/8 = 0.75\)). Citation ID validity is \(5/5 = 1.00\), but true citation support rate is \(3/5 = 0.60\) — showing why ID validity alone hides reading errors.
   </p>
 </div>
 
 <div class="quiz">
   <div class="qlabel">Self-test · 7</div>
-  <p class="q">A colleague says: "Our docs are only 20k tokens, just stuff the full text into context, no need for RAG." This judgment:</p>
+  <p class="q">An 8,192-token RAG prompt exceeds its context budget. By Section 8.2's priority ledger, what should you trim first?</p>
   <ul class="opts">
-    <li>Wrong, RAG should be used in every situation</li>
-    <li data-ok>Acceptable when corpus is small and questions repetitive; but once you need stable sources, corpus keeps growing, or request volume rises, retrieval's benefit overtakes</li>
-    <li>Correct, because RAG has no value in any scenario</li>
-    <li>Correct, because long context always beats retrieval in accuracy</li>
+    <li>The citation and refusal rules inside system instructions</li>
+    <li data-ok>The retrieved candidate chunks with the lowest RRF scores</li>
+    <li>The structured JSON output schema definition</li>
+    <li>The reserved output token budget for the model's reply</li>
   </ul>
   <p class="why">
-    Full 20k-token stuffing has acceptable cost and latency, while parsing, chunking, indexing, and evaluation are net burdens — so the judgment is right for small corpora.
-    But Section 1's table says: when sources are needed, corpus updates, or request volume amplifies per-question token cost, retrieval's advantage reappears.
-    With sufficient resources long context does beat retrieval on average (Li et al., 2024 in Section 4), but that is under "sufficient resources," not a universal conclusion.
+    System instructions, output schema, user question, and answer reserve are incompressible. Trimming the lowest-RRF retrieved chunks is the only cut that both saves tokens and reduces distractor noise.
   </p>
 </div>
 
-<div class="acc" data-t="Deep dive: adaptive retrieval and citation evaluation (Self-RAG-style ideas)" data-badge="Advanced">
-  <div class="acc-body">
-    <p>
-      Fixed-\(k\) RAG has an inherent contradiction: <strong>whether to retrieve, and whether retrieved material is enough, should be decided by the question itself</strong>.
-      Hence a class of "adaptive" methods, represented by Self-RAG (Asai et al., 2023):
-      the model emits special <em>reflection tokens</em> during generation to decide whether retrieval is needed, whether retrieved passages are relevant,
-      and whether its own output is supported. The paper reports it surpassed strong baselines of the time on open-domain QA, reasoning, and fact-checking,
-      and <strong>notably improved faithfulness and citation accuracy in long-form generation</strong>.
-    </p>
-    <p>
-      The lesson is not "go train a Self-RAG too," but <strong>turn three things into measurable explicit decisions</strong>:
-    </p>
-    <ol>
-      <li><strong>Whether to retrieve</strong>: chit-chat and pure rewriting do not need retrieval; retrieving only adds cost and noise.</li>
-      <li><strong>Whether material is enough</strong>: if not, fall back to long context, or ask the user for more info (Self-Route's idea).</li>
-      <li><strong>What the output's source is</strong>: material, common knowledge, or speculation? Require the model to distinguish explicitly so citation error rates can be counted.</li>
-    </ol>
-    <p>
-      <strong>Automated citation-quality evaluation</strong> (most easily overlooked, most damaging to trust):
-      require structured citations like <code>[docA-17]</code> with stable ids;
-      first rule-check whether the id exists and comes from this context (catches "fabricated sources");
-      then a judgment model checks "does the cited passage really support this sentence" (catches "source exists but mismatched").
-      Report the two separately: the former's error rate should be near 0; the latter is the real difficulty.
-    </p>
-    <p>
-      One final honest reminder: RAG's evaluation cost rises with the "layers."
-      Retrieval metrics can be computed automatically; faithfulness and citation quality usually need LLM judgment,
-      and LLM judgment itself is biased, needing human spot-check calibration. Practice:
-      <strong>build a small clean human-labeled set of 50–100 questions as the anchor calibrating all automatic metrics</strong>,
-      then use automatic metrics on a larger set for regression monitoring. Same methodology as Module 09's "define the detectable floor before talking about gains."
-    </p>
-  </div>
+<div class="quiz">
+  <div class="qlabel">Self-test · 8</div>
+  <p class="q">When is a global approach like GraphRAG or a long-context fallback (Self-Route) preferred over standard fixed-\(k\) chunk retrieval?</p>
+  <ul class="opts">
+    <li>When users look up a single error code inside an operational runbook</li>
+    <li>When strict latency budgets rule out multi-document scanning on small CPUs</li>
+    <li data-ok>When queries synthesize themes across dozens of passages rather than one fact</li>
+    <li>When policies stay static and the system only needs consistent tone and output schema</li>
+  </ul>
+  <p class="why">
+    Fixed-\(k\) RAG excels at localized fact lookup, yet misses broad cross-document patterns. GraphRAG community summaries and long-context Self-Route escalation handle global synthesis cleanly when simple top-\(k\) chunks fall short.
+  </p>
 </div>
 
 <section class="blk blk-tip">
-  <h4><span class="ic">✓</span>Sources cited in this module (all abstracts verified)</h4>
+  <h4><span class="ic">✓</span>Sources cited in this chapter</h4>
   <ul>
-    <li><a href="https://arxiv.org/abs/2005.11401" target="_blank" rel="noopener">Lewis et al. (2020) · Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</a>: original RAG paper, parametric + non-parametric memory, NeurIPS 2020.</li>
-    <li><a href="https://arxiv.org/abs/2004.04906" target="_blank" rel="noopener">Karpukhin et al. (2020) · Dense Passage Retrieval for Open-Domain Question Answering</a>: dense bi-encoder retrieval beats Lucene-BM25 by 9%–19% absolute in top-20 passage recall.</li>
-    <li><a href="https://arxiv.org/abs/2104.08663" target="_blank" rel="noopener">Thakur et al. (2021) · BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models</a>: 18 cross-domain datasets; BM25 robust baseline; rerank and late-interaction best on average but costly.</li>
-    <li><a href="https://arxiv.org/abs/1901.04085" target="_blank" rel="noopener">Nogueira &amp; Cho (2019) · Passage Re-ranking with BERT</a>: cross-encoder reranking improved MS MARCO MRR@10 by 27% over previous best.</li>
-    <li><a href="https://arxiv.org/abs/2307.03172" target="_blank" rel="noopener">Liu et al. (2023) · Lost in the Middle: How Language Models Use Long Contexts</a> (TACL): best when relevant info at start or end, significant drop in middle, long-context models too.</li>
-    <li><a href="https://arxiv.org/abs/2407.16833" target="_blank" rel="noopener">Li et al. (2024) · Retrieval Augmented Generation or Long-Context LLMs? A Comprehensive Study and Hybrid Approach</a> (EMNLP 2024 industry): long context better on average with sufficient resources, but RAG much cheaper; proposes Self-Route.</li>
-    <li><a href="https://arxiv.org/abs/2309.15217" target="_blank" rel="noopener">Es et al. (2023) · Ragas: Automated Evaluation of Retrieval Augmented Generation</a>: reference-free evaluation framework for faithfulness, answer relevance, and more.</li>
-    <li><a href="https://arxiv.org/abs/2310.11511" target="_blank" rel="noopener">Asai et al. (2023) · Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection</a>: reflection tokens for on-demand retrieval, improving factuality and citation accuracy.</li>
-    <li><a href="https://arxiv.org/abs/2401.18059" target="_blank" rel="noopener">Sarthi et al. (2024) · RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval</a>: recursive clustering-summary tree; +20% absolute accuracy with GPT-4 on QuALITY.</li>
-    <li><a href="https://arxiv.org/abs/2210.07316" target="_blank" rel="noopener">Muennighoff et al. (2022) · MTEB: Massive Text Embedding Benchmark</a>: 8 task types, 58 datasets, 112 languages; no single embedding method dominates all tasks.</li>
-    <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Anthropic · Prompt caching docs</a>: 5-min write 1.25×, cache read 0.1×, 1-hour write 2×, default TTL 5 min.</li>
-    <li><a href="https://developers.openai.com/api/docs/guides/prompt-caching" target="_blank" rel="noopener">OpenAI · Prompt caching docs</a>: caches prefix KV tensors; prefix must be byte-identical for a hit; compaction reduces cache reuse.</li>
+    <li><strong>Lewis et al. (2020)</strong> · <em>Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</em> (NeurIPS 2020, arXiv:2005.11401): original RAG paper combining parametric and non-parametric memory.</li>
+    <li><strong>Karpukhin et al. (2020)</strong> · <em>Dense Passage Retrieval for Open-Domain Question Answering</em> (EMNLP 2020, arXiv:2004.04906): dense bi-encoder beats Lucene-BM25 by 9%–19% absolute in top-20 in-domain passage retrieval accuracy.</li>
+    <li><strong>Thakur et al. (2021)</strong> · <em>BEIR: A Heterogeneous Benchmark for Zero-shot Evaluation of Information Retrieval Models</em> (NeurIPS 2021 Datasets &amp; Benchmarks, arXiv:2104.08663): 18 cross-domain datasets; BM25 sturdy baseline; rerank and late-interaction lead on average.</li>
+    <li><strong>Nogueira &amp; Cho (2019)</strong> · <em>Passage Re-ranking with BERT</em> (arXiv:1901.04085): cross-encoder reranking boosted MS MARCO MRR@10 by 27% (relative).</li>
+    <li><strong>Santhanam et al. (2022)</strong> · <em>ColBERTv2</em> (NAACL 2022, arXiv:2112.01488) &amp; <strong>Faysse et al. (2025)</strong> · <em>ColPali: Efficient Document Retrieval with Vision Language Models</em> (ICLR 2025, arXiv:2407.01449): compressed text and visual late-interaction retrieval.</li>
+    <li><strong>Liu et al. (2023; TACL 2024)</strong> · <em>Lost in the Middle: How Language Models Use Long Contexts</em> (arXiv:2307.03172); <strong>Hsieh et al. (2024)</strong> · <em>RULER</em> (COLM 2024, arXiv:2404.06654); <strong>Modarressi et al. (2025)</strong> · <em>NoLiMa</em> (ICML 2025, arXiv:2502.05167).</li>
+    <li><strong>Li et al. (2024)</strong> · <em>Retrieval Augmented Generation or Long-Context LLMs? A Comprehensive Study and Hybrid Approach</em> (EMNLP 2024 Industry, arXiv:2407.16833): cost-quality comparison and Self-Route hybrid.</li>
+    <li><strong>Es et al. (2024)</strong> · <em>Ragas: Automated Evaluation of Retrieval Augmented Generation</em> (EACL 2024, arXiv:2309.15217): reference-free faithfulness, answer relevance, context precision, and context recall.</li>
+    <li><strong>Asai et al. (2024)</strong> · <em>Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection</em> (ICLR 2024, arXiv:2310.11511); <strong>Gao et al. (2023)</strong> · <em>HyDE</em> (ACL 2023, arXiv:2212.10496).</li>
+    <li><strong>Sarthi et al. (2024)</strong> · <em>RAPTOR</em> (ICLR 2024, arXiv:2401.18059); <strong>Edge et al. (2024)</strong> · <em>GraphRAG</em> (arXiv:2404.16130); <strong>Gutiérrez et al. (2024)</strong> · <em>HippoRAG</em> (NeurIPS 2024, arXiv:2405.14831); <strong>Guo et al. (2025)</strong> · <em>LightRAG</em> (EMNLP 2025 Findings, arXiv:2410.05779).</li>
+    <li><strong>Muennighoff et al. (2023)</strong> · <em>MTEB: Massive Text Embedding Benchmark</em> (EACL 2023, arXiv:2210.07316): 8 task types, 58 datasets, 112 languages.</li>
+    <li><strong>Anthropic (Sept 2024)</strong> · <em>Contextual Retrieval</em>: prepending 50–100 token chunk context headers cut retrieval failure by 49% (hybrid) and 67% (with reranking).</li>
+    <li><strong>Anthropic &amp; OpenAI Prompt Caching Documentation (as of December 2026)</strong>: illustrative prefix KV caching policies (Anthropic 1.25×/2× write, 0.1× read; OpenAI automatic prefix caching with zero write surcharge) and byte-identical prefix requirements.</li>
   </ul>
 </section>
 `
