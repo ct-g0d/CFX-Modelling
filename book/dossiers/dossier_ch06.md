@@ -1,7 +1,7 @@
 # `dossier_ch06` — Chapter 6: Serving Intelligence at Scale: Inference, FlashAttention & Nondeterminism
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 6 — Serving Intelligence at Scale: Inference, FlashAttention & Nondeterminism
 - **Legacy Source Modules:**
   - `ai-course/content-en/08-inference.js` (Module 08: Inference & Serving)

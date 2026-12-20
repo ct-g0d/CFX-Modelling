@@ -1,7 +1,7 @@
 # `dossier_ch05` — Chapter 5: Taming the Wild Text Completer: Post-Training, Alignment & Model Taste
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 5 — Taming the Wild Text Completer: Post-Training, Alignment & Model Taste
 - **Legacy Source Module:** `ai-course/content-en/07-finetuning.js` (Module 07: Fine-tuning & Alignment)
 - **Word Budget:** **3,400–4,200 words**

@@ -1,7 +1,7 @@
 # `dossier_ch11` — Chapter 11: Beyond the Transformer & Multimodal Worlds
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 11 — Beyond the Transformer & Multimodal Worlds
 - **Legacy Source Modules:**
   - `ai-course/content-en/02-tokenization.js` *(Section 8 ONLY — neural audio codecs: SoundStream, EnCodec, Mimi, RVQ; lines 353–392)*

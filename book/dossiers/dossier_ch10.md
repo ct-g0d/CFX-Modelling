@@ -1,7 +1,7 @@
 # `dossier_ch10` — Chapter 10: Measuring Truth, Hardening Security & Opening the Black Box
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 10 — Measuring Truth, Hardening Security & Opening the Black Box
 - **Legacy Source Modules:**
   - `ai-course/content-en/09-evaluation.js` (Module 09: Evaluation & Research Methods)

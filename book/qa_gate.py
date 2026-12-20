@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic regex & budget gate for LLM Theory and Biography (v2.0)."""
+"""Deterministic regex & budget gate for Math in Advanced (v2.0)."""
 
 import json
 import re

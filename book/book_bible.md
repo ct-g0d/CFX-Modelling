@@ -1,4 +1,4 @@
-# Book Bible — *LLM Theory and Biography* (Part I: Linear Theory Spine, Ch 1–12)
+# Book Bible — *Math in Advanced* (Part I: Linear Theory Spine, Ch 1–12)
 
 > **Status:** BYTE-FROZEN GLOBAL SPINE (Phase 2 Lock). Do not edit mid-draft. Every Part I drafting session (`Prompt A`) and fresh-context Critic session (`Prompt C`) must obey this bible alongside `book/story_state.json` and the active chapter's `book/dossiers/dossier_chXX.md`.
 

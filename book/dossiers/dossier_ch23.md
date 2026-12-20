@@ -6,7 +6,7 @@
 
 ## 1. Scope, Word Budget & Causal Handoffs
 
-- **Chapter:** 23 of 23 (*LLM Theory and Biography* — **Part II & Book Finale**)
+- **Chapter:** 23 of 23 (*Math in Advanced* — **Part II & Book Finale**)
 - **Part:** Part II — Narrative Biography (2012–December 2026)
 - **Title:** *Grok 4.6–4.8, The 17M-Line Proof & Projections at the Edge of December 2026*
 - **Legacy Scope:** Legacy Ch 20 expanded with the xAI Grok 4 / 4.6 / 4.7 / 4.8 arc, Gemini 3 & 4 + Antigravity `/teamwork`, Meta Muse, Mistral Large 4 & 5, Claude Fable/Mythos 5.2 + Nov 19 `ANT` IPO + Nov 20 RH/GRH proof, Nov 30 lattice crypto papers + Dec 2 PQC directive, UK AISI Dec 1/8 parity, Dec 11 GPT-6.3 Astra, and OpenAI's `$50B` revenue plateau / H1 2027 IPO push.

@@ -7,7 +7,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Book / Part:** *LLM Theory and Biography* — **Part II (Narrative Biography, 2012–December 2026)**
+- **Book / Part:** *Math in Advanced* — **Part II (Narrative Biography, 2012–December 2026)**
 - **Chapter Title:** Chapter 14 — *The Bet on Scale: GPT-1, Kevin Scott's Panic & ChatGPT (2018–2022)*
 - **Legacy Scope:** Legacy Ch 12, expanded with GPT-1/GPT-3 primary sources, unsealed Kevin Scott email, the Anthropic split, and GitHub Copilot.
 - **Word Budget:** **4,800–5,800 words total** (hard floor 4,800w; hard ceiling 5,800w).

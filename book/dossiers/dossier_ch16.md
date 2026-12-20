@@ -7,7 +7,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Book / Part:** *LLM Theory and Biography* — **Part II (Narrative Biography, 2012–December 2026)**
+- **Book / Part:** *Math in Advanced* — **Part II (Narrative Biography, 2012–December 2026)**
 - **Chapter Title:** Chapter 16 — *The Leak, The Coup & The Open-Weight Rebellion (2023–2026)*
 - **Legacy Scope:** Legacy Ch 14 + Llama 2–4, Mistral 7B / Mixtral / origin dispute, *NYT* lawsuit, SB 1047, EU AI Act, GPT-4o *"Her"*/Sky & Sora, xAI Colossus / Grok-1 / Grok 3, and Super Bowl LX ad clash.
 - **Word Budget:** **5,200–6,000 words total** (hard floor 5,200w; hard ceiling 6,000w).

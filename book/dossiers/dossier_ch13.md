@@ -7,7 +7,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Book / Part:** *LLM Theory and Biography* — **Part II (Narrative Biography, 2012–December 2026)**
+- **Book / Part:** *Math in Advanced* — **Part II (Narrative Biography, 2012–December 2026)**
 - **Chapter Title:** Chapter 13 — *Before the Spark: Word Geometry & The Eight Rebels at Google (2012–2017)*
 - **Legacy Scope:** Legacy Ch 11, expanded with primary AlexNet, Word2Vec, Seq2Seq, Bahdanau, ResNet, AlphaGo, and Transformer sources.
 - **Word Budget:** **4,500–5,500 words total** (hard floor 4,500w; hard ceiling 5,500w).

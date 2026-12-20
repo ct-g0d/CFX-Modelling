@@ -1,7 +1,7 @@
 # `dossier_ch12` — Chapter 12: Minds Without Guarantees: Consciousness & Model Welfare Bridge
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I Closing Bridge** *(peeled cleanly out of Ch 10 into a short standalone bridge into Part II)*
+- **Book:** *Math in Advanced* — **Part I Closing Bridge** *(peeled cleanly out of Ch 10 into a short standalone bridge into Part II)*
 - **Chapter Title:** Chapter 12 — Minds Without Guarantees: Consciousness & Model Welfare Bridge
 - **Legacy Source Module:** `ai-course/content-en/22-consciousness.js` *(Module 22: Machine Consciousness — stripped of Part II human drama, worked scoring/break-even algebra, overlapping architecture recap, and quizzes)*
 - **Word Budget:** **2,600–3,400 words**

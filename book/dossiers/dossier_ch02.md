@@ -4,7 +4,7 @@
 
 | Field | Value |
 | :--- | :--- |
-| **Book / Part** | *LLM Theory and Biography* — Part I (Linear Theory Spine) |
+| **Book / Part** | *Math in Advanced* — Part I (Linear Theory Spine) |
 | **Chapter** | **Chapter 2: The Context Engine: Attention & Transformer Anatomy** |
 | **Legacy Sources Absorbed** | `03-attention.js`, `04-transformer.js` (strictly excluding FlashAttention, Induction Heads, GQA/MLA, Jacobian proofs, FLOPs/VRAM ledgers, and quizzes) |
 | **Word Budget** | **3,750–4,300 words** (within the 3,600–4,400w chapter target) |

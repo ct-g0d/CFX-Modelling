@@ -4,7 +4,7 @@
 
 | Field | Value |
 | :--- | :--- |
-| **Book / Part** | *LLM Theory and Biography* — Part I (Linear Theory Spine) |
+| **Book / Part** | *Math in Advanced* — Part I (Linear Theory Spine) |
 | **Chapter** | **Chapter 1: From Raw Text to Next-Token Bets** |
 | **Legacy Sources Absorbed** | `00-orientation.js`, `00b-primer.js` (pipeline parts ONLY), `01-language-models.js`, `02-tokenization.js` (text tokenization ONLY) |
 | **Word Budget** | **3,400–3,600 words** (within the 3,400–4,200w chapter target) |
@@ -217,7 +217,7 @@ All numbers below are pulled directly from the legacy modules and capped at UK A
 | `00b-primer.js` | §5 Gradient descent equation, 1D parabola stability proof ($\eta > 2/a$), learning-rate regime table, warmup/cosine/AdamW canyon analogy | **Ch 3** |
 | `00b-primer.js` | §6 6-step training loop, `6N` FLOPs, `16 bytes/param` VRAM table, 70B = 1.1 TB calc; §7 2012–2017 history table | **Ch 4** / Part II |
 | `00b-primer.js` | KV Cache mechanics (mentioned in §1) | **Ch 6** |
-| `00b-primer.js` | All 5 self-test quizzes | Cut (no quizzes in *LLM Theory and Biography*) |
+| `00b-primer.js` | All 5 self-test quizzes | Cut (no quizzes in *Math in Advanced*) |
 | `01-language-models.js` | §2 Add-one (Laplace) smoothing algebra `(\text{count}(c,w)+1)/(\text{count}(c)+V)`, backoff formulas, Lagrange-multiplier optimality sidebar | Cut (stripped per Ch 1 compression map) |
 | `01-language-models.js` | §3 Formal KL divergence summation formula, Gibbs' inequality proof ($\ln u \le u - 1$), full `H(P,Q) = H(P) + D_KL` derivation, worked coin KL penalty arithmetic (`1.204 - 0.693 = 0.511`) | Cut / simplify to plain-English entropy-floor intuition |
 | `01-language-models.js` | §4 3-line calculus derivation of $\partial\mathcal{L}/\partial z_i = p_i - y_i$, two-word error-gradient hand-calc (`-0.269, +0.269`), 4-word fill-in-the-blank quiz | **Ch 3** / cut |

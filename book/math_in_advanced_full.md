@@ -1,4 +1,4 @@
-# LLM Theory & Biography
+# Math in Advanced
 
 ## Part I: Linear Theory Spine
 

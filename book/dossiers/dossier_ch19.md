@@ -6,7 +6,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Chapter:** 19 of 23 (*LLM Theory and Biography*)
+- **Chapter:** 19 of 23 (*Math in Advanced*)
 - **Part:** Part II — Narrative Biography (2012–December 2026)
 - **Title (canonical dossier heading):** *The Hidden Scratchpad: Alignment Faking, Haunted Numbers & Usage-Limit Wars (2024–2026)*
   - *Discrepancy note:* The 23-chapter index (line 59) shortens the subtitle to *"Alignment Faking, Limits & Stealth Wars (2024–2026)"*; `dossier_ch19` (line 2215) uses *"Alignment Faking, Haunted Numbers & Usage-Limit Wars (2024–2026)"*. Use the fuller `dossier_ch19` subtitle here and align the TOC at assembly.

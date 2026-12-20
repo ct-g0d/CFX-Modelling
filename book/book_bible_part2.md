@@ -1,7 +1,7 @@
 # Book Bible: Part II: Narrative Biography (2012–December 2026)
 
 > **Status:** Byte-Frozen Master Reference for Chapters 13–23  
-> **Book:** *LLM Theory and Biography*  
+> **Book:** *Math in Advanced*  
 > **Timeline Present Day:** December 2026  
 > **Grounding Basis:** 11 programmatically audited primary-source dossiers (`book/dossiers/dossier_ch13.md` through `book/dossiers/dossier_ch23.md`, covering 1,162 audited source rows). Part II is built fresh from verified primary papers, system cards, court filings, government advisories, and investigative reporting: never copied from earlier draft manuscripts.
 

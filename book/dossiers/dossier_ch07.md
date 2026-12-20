@@ -1,7 +1,7 @@
 # `dossier_ch07` — Chapter 7: Shrinking, Merging & Teaching Smaller Minds
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 7 — Shrinking, Merging & Teaching Smaller Minds
 - **Legacy Source Modules:**
   - `ai-course/content-en/14-compression.js` (Module 14: Compression & Merging)
