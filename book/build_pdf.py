@@ -548,7 +548,7 @@ def parse_chapter(num: int) -> ChapterInfo:
         raise ValueError(f"{path} missing leading H1 chapter heading.")
 
     full_heading = lines[0][2:].strip()
-    title = re.sub(r"^Chapter\s+\d+:\s*", "", full_heading).strip()
+    title = re.sub(r"^(?:Chapter\s+\d+|Prologue|Field Guide)\s*:\s*", "", full_heading, flags=re.I).strip()
     body_md = "\n".join(lines[1:]).strip()
 
     # Protect display $$...$$ and \[...\] + inline \(...\) from Python-Markdown escaping backslashes.
@@ -609,7 +609,7 @@ def parse_chapter(num: int) -> ChapterInfo:
             if strong and raw_p == strong.get_text(strip=True):
                 raw_h = strong.get_text(strip=True)
                 m = re.match(
-                    r"^(Sidebar|Optional|Grab a pen|Engineering note|Math check|Warning|Definition|Note)\s*[:·-]\s*(.*)$",
+                    r"^(Sidebar|Optional|Grab a pen|Engineering note|Math check|Warning|Definition|Note|Plain English|Symbol decoder|How to read it|Intuition|Dossier|Case file|Incident|Field note|Timeline)\s*[:·-]\s*(.*)$",
                     raw_h,
                     re.I,
                 )
@@ -621,11 +621,17 @@ def parse_chapter(num: int) -> ChapterInfo:
                 first_p.decompose()
 
         b_key = badge.lower()
-        if b_key in ("engineering note", "math check", "warning", "definition"):
+        if b_key in ("engineering note", "math check", "warning", "definition", "plain english", "symbol decoder", "how to read it", "intuition", "incident", "case file"):
             cls_map = {
                 "engineering note": "blk blk-tip",
                 "math check": "blk blk-m",
+                "plain english": "blk blk-m",
+                "symbol decoder": "blk blk-m",
+                "how to read it": "blk blk-m",
+                "intuition": "blk blk-tip",
                 "warning": "blk blk-warn",
+                "incident": "blk blk-warn",
+                "case file": "blk blk-warn",
                 "definition": "blk blk-def",
             }
             box = soup.new_tag("div", **{"class": cls_map[b_key]})
@@ -665,8 +671,8 @@ def parse_chapter(num: int) -> ChapterInfo:
     return ChapterInfo(
         id=f"ch-{num:02d}",
         number=num,
-        num_str=f"{num:02d}",
-        label=f"Chapter {num:02d}",
+        num_str="00" if num == 0 else f"{num:02d}",
+        label="Field Guide" if num == 0 else f"Chapter {num:02d}",
         part=1 if num <= 12 else 2,
         title=title,
         word_count=word_count,
@@ -1676,8 +1682,9 @@ def postprocess_pdf(
 
 
 def main() -> None:
-    print("[1/5] Loading 23 chapters...")
-    chapters = [parse_chapter(i) for i in range(1, 24)]
+    ch_nums = ([0] if (CHAPTERS_DIR / "ch00.md").is_file() else []) + list(range(1, 24))
+    print(f"[1/5] Loading {len(ch_nums)} chapters...")
+    chapters = [parse_chapter(i) for i in ch_nums]
     total_words = sum(c.word_count for c in chapters)
     print(f"      Loaded {len(chapters)} chapters ({total_words:,} words).")
 
