@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build the Paper Edition PDF of *LLM Theory & Biography* matching the exact
+Build the Paper Edition PDF of *Math in Advanced* matching the exact
 CFX Paper Edition visual system from `ai-course/tools/build_pdf.py`:
 
   - Pure #ffffff canvas, warm #c4bfb7 / #969087 hairlines, e-ink calibrated
@@ -39,7 +39,7 @@ BOOK_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BOOK_DIR.parent
 AI_COURSE_DIR = REPO_ROOT / "ai-course"
 CHAPTERS_DIR = BOOK_DIR / "chapters"
-OUT_PDF = BOOK_DIR / "LLM_Theory_and_Biography.pdf"
+OUT_PDF = BOOK_DIR / "Math in Advanced.pdf"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 PARTS = [
@@ -1325,7 +1325,7 @@ def build_cover_html() -> str:
 <section class="cover-page" id="cover">
   <div>
     <div class="cover-accent-rule"></div>
-    <h1 class="cover-title">LLM Theory<br/><span class="amp">&amp;</span> Biography</h1>
+    <h1 class="cover-title">Math in<br/>Advanced</h1>
   </div>
   <div class="cover-art-wrap">{bayer_svg}</div>
   <div class="cover-mark">CFX</div>
@@ -1455,7 +1455,7 @@ def build_full_html(
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>LLM Theory &amp; Biography</title>
+<title>Math in Advanced</title>
 <link rel="stylesheet" href="{katex_css_uri}" />
 <style>
 {build_css(fonts_uri)}
@@ -1591,7 +1591,7 @@ def postprocess_pdf(
         if not is_opener:
             page.insert_text(
                 pymupdf.Point(margin_x, header_y),
-                "LLM Theory & Biography",
+                "Math in Advanced",
                 fontsize=7.6,
                 fontname=fontname,
                 color=fg_muted,
@@ -1663,7 +1663,7 @@ def postprocess_pdf(
 
     doc.set_metadata(
         {
-            "title": "LLM Theory & Biography",
+            "title": "Math in Advanced",
             "author": "CFX Modelling",
             "subject": "Part I: Linear Theory Spine (Ch 1-12) & Part II: Narrative Biography, 2012-December 2026 (Ch 13-23)",
             "keywords": "LLM, Transformer, Attention, Scaling Laws, Alignment, Interpretability, AI History",

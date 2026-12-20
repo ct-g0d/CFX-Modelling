@@ -7,7 +7,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Book / Part:** *LLM Theory and Biography* — **Part II (Narrative Biography, 2012–December 2026)**
+- **Book / Part:** *Math in Advanced* — **Part II (Narrative Biography, 2012–December 2026)**
 - **Chapter Title:** Chapter 15 — *Ghosts in the Early Machine: LaMDA, Sydney, Bard's Flop & Early Commercial Chaos (2022–2024)*
 - **Legacy Scope:** Legacy Ch 13 + Bard $100B JWST error, Brain + DeepMind merger, Air Canada ruling, Chevy Tahoe bot, and ChatGPT Feb 20, 2024 kernel outage.
 - **Word Budget:** **5,000–5,800 words total** (hard floor 5,000w; hard ceiling 5,800w).

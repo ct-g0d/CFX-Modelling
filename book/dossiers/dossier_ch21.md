@@ -6,7 +6,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Chapter:** 21 of 23 (*LLM Theory and Biography*)
+- **Chapter:** 21 of 23 (*Math in Advanced*)
 - **Part:** Part II — Narrative Biography (2012–December 2026)
 - **Title:** *Breaking the Benchmarks: Vending-Bench 2, Cheat Suites & The 2026 Sandbox Escapes (2016–Dec 2026)*
 - **Legacy Scope:** NEW dedicated chapter isolating reward hacking, benchmark collapses, and multi-lab containment escapes (split from legacy Ch 20 & Ch 23 to preserve the `<= 4h` cap).

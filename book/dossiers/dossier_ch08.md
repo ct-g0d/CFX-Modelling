@@ -1,7 +1,7 @@
 # `dossier_ch08` — Chapter 8: Breaking the Three Ceilings: MoE, Long Context & Test-Time Reasoning
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 8 — Breaking the Three Ceilings: MoE, Long Context & Test-Time Reasoning
 - **Legacy Source Modules:**
   - `ai-course/content-en/12-moe.js` (Module 12: Mixture of Experts)

@@ -7,7 +7,7 @@
 
 ## 1. Scope, Word Budget & Causal Handoffs
 
-- **Book / Part:** *LLM Theory and Biography* — **Part II (Narrative Biography, 2012–December 2026)**
+- **Book / Part:** *Math in Advanced* — **Part II (Narrative Biography, 2012–December 2026)**
 - **Chapter Title:** Chapter 18 — *Dissecting the Alien Brain: Golden Gate Claude, J-Space & Everyday Breakdowns (2024–2026)*
 - **Legacy Scope:** Legacy Ch 16, expanded with Gemini 2.5 Pro `"I am a disgrace"` loops, Claude Plays Pokémon, and GLM-5.4 / QwQ-32B / Qwen3.5 marathon-thinking loops.
 - **Word Budget Fix:** `agent_guideline.md` line 2116 sets **`4,800–5,600 words | 5–6 scenes × 850–950 words`**, while lines 2139–2143 only list 5 scenes summing to **`4,350–4,750w`** (below the 4,800w floor!). Resolved cleanly here into **6 balanced scenes × `820–930w`**, summing to **`4,960–5,500w`** (dead center of `4,800–5,600w` and safely inside `qa_gate.py`'s `800–1,050w` per-scene gate).

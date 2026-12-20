@@ -4,7 +4,7 @@
 
 | Field | Value |
 | :--- | :--- |
-| **Book / Part** | *LLM Theory and Biography* — Part I (Linear Theory Spine) |
+| **Book / Part** | *Math in Advanced* — Part I (Linear Theory Spine) |
 | **Chapter** | **Chapter 3: Data Curation, Backprop & Optimization Dynamics** |
 | **Legacy Sources Absorbed** | `00b-primer.js` (learning/backprop intuition ONLY), `05-pretraining.js` (minus Chinchilla/FLOPs/VRAM budgets), `11-data-engineering.js` (minus cluster topology, overlap, and async checkpointing) |
 | **Word Budget** | **3,800–4,300 words** (within the 3,600–4,400w chapter target) |

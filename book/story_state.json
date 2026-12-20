@@ -1,5 +1,5 @@
 {
-  "book_title": "LLM Theory and Biography",
+  "book_title": "Math in Advanced",
   "last_completed_chapter": 23,
   "active_part": "Part II",
   "part2_epistemic_prose_rule": "Keep [Confirmed]/[Disputed/Allegation]/[Rumor/Unverified] bracket tags strictly inside internal dossiers and qa_log.md. Reader-facing Part II prose uses ZERO square-bracket epistemic tags and expresses certainty, disputes, and unverified rumors naturally in investigative nonfiction prose.",

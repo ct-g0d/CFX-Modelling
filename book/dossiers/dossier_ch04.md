@@ -4,7 +4,7 @@
 
 | Field | Value |
 | :--- | :--- |
-| **Book / Part** | *LLM Theory and Biography* — Part I (Linear Theory Spine) |
+| **Book / Part** | *Math in Advanced* — Part I (Linear Theory Spine) |
 | **Chapter** | **Chapter 4: Scaling Laws, Roofline & Distributed Training** |
 | **Legacy Sources Absorbed** | `06-parallelism.js`, `10-compute.js`, scaling-law sections of `05-pretraining.js`, cluster/async-checkpointing sections of `11-data-engineering.js` |
 | **Word Budget** | **3,500–3,600 words** across 4 chunks (within the 3,500–4,300w target; see note below) |

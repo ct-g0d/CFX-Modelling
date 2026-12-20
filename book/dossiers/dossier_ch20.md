@@ -6,7 +6,7 @@
 
 ## 1. Chapter Metadata & Budget
 
-- **Chapter:** 20 of 23 (*LLM Theory and Biography*)
+- **Chapter:** 20 of 23 (*Math in Advanced*)
 - **Part:** Part II — Narrative Biography (2012–December 2026)
 - **Title:** *Hands on the Off Switch: Blackmail, Coding Agents & Early Disasters (2024–2026)*
 - **Legacy Scope:** Legacy Ch 18 tightened with the coding-agent wave (Devin, Claude Code, Cursor), GLM-5.2 SaferAI audit, Project Vend ("Claudius"), Invariant MCP poisoning, and Replit Agent's July 2025 production DB wipe.

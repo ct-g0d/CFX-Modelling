@@ -7,7 +7,7 @@
 
 ## 1. Scope, Word Budget & Causal Handoffs
 
-- **Book / Part:** *LLM Theory and Biography* — **Part II (Narrative Biography, 2012–December 2026)**
+- **Book / Part:** *Math in Advanced* — **Part II (Narrative Biography, 2012–December 2026)**
 - **Chapter Title:** Chapter 17 — *The Sputnik Shock, Chinese IPOs & The Distillation Wars (2024–2026)*
 - **Legacy Scope:** Legacy Ch 15, expanded with Alibaba Qwen, Z.ai (Zhipu/GLM), Moonshot AI (Kimi), MiniMax, Jan 2026 HKEX IPOs & HSBC margin skepticism, Huawei Ascend R2 rumors, Cursor Composer 2 / Kimi K2.5 attribution fight, and CISA Advisory AA26-251A.
 - **Word Budget:** **5,200–6,000 words total** (hard floor 5,200w; hard ceiling 6,000w).

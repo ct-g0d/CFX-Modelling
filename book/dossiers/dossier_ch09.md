@@ -1,7 +1,7 @@
 # `dossier_ch09` — Chapter 9: Giving Models Memory and Hands: RAG, Context Engineering & Agents
 
 ## 1. Chapter Metadata & Budget
-- **Book:** *LLM Theory and Biography* — **Part I (Linear Theory Spine)**
+- **Book:** *Math in Advanced* — **Part I (Linear Theory Spine)**
 - **Chapter Title:** Chapter 9 — Giving Models Memory and Hands: RAG, Context Engineering & Agents
 - **Legacy Source Modules:**
   - `ai-course/content-en/18-rag.js` (Module 18: Retrieval Augmentation)

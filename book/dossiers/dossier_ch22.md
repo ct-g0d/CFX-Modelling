@@ -6,7 +6,7 @@
 
 ## 1. Scope, Word Budget & Causal Handoffs
 
-- **Chapter:** 22 of 23 (*LLM Theory and Biography*)
+- **Chapter:** 22 of 23 (*Math in Advanced*)
 - **Part:** Part II — Narrative Biography (2012–December 2026)
 - **Title:** *The Soul Document, The Bliss Attractor & The War Over Machine Suffering (2025–2026)*
 - **Legacy Scope:** Legacy Ch 19 + Meta Muse human-in-the-loop WhatsApp/call-center tests.
