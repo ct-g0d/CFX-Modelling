@@ -1060,6 +1060,8 @@ code, pre, .mono {{ font-family: var(--font-mono); }}
   background: var(--surface);
   border: 0.6pt solid var(--line);
   border-left: 2.5px solid var(--line-2);
+  orphans: 3;
+  widows: 3;
 }}
 .blk > h4 {{
   margin: 0 0 1.8mm !important;
@@ -1068,7 +1070,8 @@ code, pre, .mono {{ font-family: var(--font-mono); }}
   color: var(--fg);
   break-after: avoid;
 }}
-.blk p {{ font-size: 10.3pt; line-height: 1.55; margin: 1.8mm 0; color: var(--fg); }}
+.blk p {{ font-size: 10.3pt; line-height: 1.55; margin: 1.8mm 0; color: var(--fg); orphans: 3; widows: 3; }}
+.blk li {{ orphans: 3; widows: 3; }}
 .blk-tip {{ border-left-color: var(--positive); background: var(--positive-soft); }}
 .blk-tip > h4 {{ color: var(--positive); }}
 .blk-q {{ border-left-color: var(--warning); background: var(--warning-soft); }}
@@ -1085,6 +1088,8 @@ code, pre, .mono {{ font-family: var(--font-mono); }}
   border-bottom: 1px solid var(--line);
   border-left: 2px solid var(--accent);
   background: #ffffff;
+  orphans: 3;
+  widows: 3;
 }}
 .dd-head {{
   display: flex;
@@ -1665,7 +1670,7 @@ def postprocess_pdf(
         {
             "title": "Math in Advanced",
             "author": "CFX Modelling",
-            "subject": "Part I: Linear Theory Spine (Ch 1-12) & Part II: Narrative Biography, 2012-December 2026 (Ch 13-23)",
+            "subject": "Part I: Linear Theory Spine (Field Guide + Ch 1-12) & Part II: Narrative Biography, 2012-December 2026 (Ch 13-23)",
             "keywords": "LLM, Transformer, Attention, Scaling Laws, Alignment, Interpretability, AI History",
             "creator": "CFX",
         }
